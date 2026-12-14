@@ -1,92 +1,254 @@
-# Audio-first video pipeline
+# Agent Video Pipeline
 
-LangGraph builds one video; Dagster decides when and how often; Postgres remembers; S3/MinIO holds
-every input and output.
+Turn a topic and a folder of images into a narrated, captioned video. The pipeline analyzes the
+images, develops a fact-grounded story, writes narration, plans visuals, generates speech, renders
+scenes, and assembles the final video with synchronized subtitles and optional background music.
 
-```text
-video_pipeline/     ai/ (providers), prompts, pipeline (LangGraph), service, audio, visuals, assembler
-orchestration/dagster/   definitions, jobs, schedules, sensors, resources
-storage/            base (interfaces, local), s3, postgres
-```
+LangGraph runs the generation workflow. The command-line interface supports local development;
+Dagster, PostgreSQL, and S3-compatible storage are available for durable, queued jobs.
 
-Requires Python 3.11+, FFmpeg with libass, and an OpenRouter key or Google Cloud credentials.
+## Requirements
 
-## Quick start (local, no infrastructure)
+- Python 3.11 or newer
+- FFmpeg and `ffprobe`, with FFmpeg's `libass` subtitles filter
+- Credentials for at least one configured AI provider:
+  - Google Vertex AI and Google Cloud Text-to-Speech, or
+  - OpenRouter
+- Docker Compose, only if using the local PostgreSQL and MinIO services
 
-```bash
-./dev_start.sh --input-dir photos --topic "What is a CDP" --language vi
-```
+Input images can be `.jpg`, `.jpeg`, `.png`, `.webp`, `.bmp`, `.tif`, or `.tiff`. The default
+maximum is 40 images per job; see `MAX_IMAGES` in `.env.example`.
 
-On its first run, the script copies `.env.example` to `.env`, creates `.venv`, installs
-`requirements-dev.txt`, and starts `main.py`. Set your AI credentials in `.env` and leave the
-storage lines commented out for local mode.
+## Quick start
 
-Artifacts go to `.video_store/`. Running the same command again returns the same video without new
-AI calls. Use `--revision 2` to force a new one.
-
-## Orchestrated (Postgres + MinIO/S3 + Dagster)
+Create a working environment and local configuration:
 
 ```bash
-# uncomment the storage lines in .env, then:
-docker compose up -d
-export DAGSTER_HOME=$PWD
-set -a; source .env; set +a
-dagster dev -m orchestration.dagster.definitions      # UI at http://localhost:3000
-python main.py --input-dir photos --topic "What is a CDP" --submit-only
+cp .env.example .env
 ```
 
-| Ways to request a video | |
+Edit `.env` and configure the provider credentials you plan to use. For example, for OpenRouter:
+
+```dotenv
+AI_PROVIDER=openrouter
+OPENROUTER_API_KEY=your-openrouter-api-key
+```
+
+Keep credentials in `.env`; do not commit that file.
+
+For Google, leave `AI_PROVIDER=google`, set `GOOGLE_CLOUD_PROJECT`, and configure Google
+Application Default Credentials with the required Vertex AI and Text-to-Speech permissions.
+
+Put images in a folder such as `photos/`, then run:
+
+```bash
+./dev_start.sh \
+  --input-dir photos \
+  --topic "What is a customer data platform?" \
+  --language en \
+  --output output/cdp.mp4
+```
+
+`dev_start.sh` runs from the project directory, copies `.env.example` to `.env` if needed, creates
+`.venv` if needed, installs `requirements-dev.txt`, and forwards its arguments to `main.py`. It
+installs requirements each time it runs. To install once and invoke the CLI directly instead:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python main.py --input-dir photos --topic "What is a customer data platform?" --language en
+```
+
+The CLI writes the video to `output/video.mp4` by default and writes the full narration beside it
+as `narration_full.mp3`. It creates parent output directories as needed.
+
+## CLI options
+
+| Option | Description |
 |---|---|
-| CLI | `--submit-only` queues; `--job-id vid-...` runs or resumes one job here |
-| S3 inbox | upload images, then `inbox/name.json`: `{"topic": "...", "images": ["inbox/x/1.png"]}` |
+| `--input-dir DIR` | Directory containing source images. Required unless `--job-id` is used. |
+| `--topic TEXT` | Video topic. Required unless `--job-id` is used. |
+| `--keywords WORD...` | Optional keywords to guide the content. |
+| `--source-notes TEXT` | Optional source context for the content. |
+| `--output FILE` | Video output path; defaults to `output/video.mp4`. |
+| `--type TYPE` | Narrative profile: `learning` (default), `creative_ad`, `business_report`, or `book_summary`. |
+| `--language CODE` | Narration language: `vi` (default), `en`, `ja`, `ko`, `zh`, `fr`, `de`, `es`, `th`, or `id`. |
+| `--voice NAME` | Override the configured text-to-speech voice. |
+| `--music FILE` | Optional local background music file. |
+| `--provider NAME` | Override `AI_PROVIDER` for this invocation: `google` or `openrouter`. |
+| `--tts-provider NAME` | Override `TTS_PROVIDER` for this invocation: `google` or `openrouter`. |
+| `--revision TEXT` | Change the job identity to generate a new video from otherwise identical inputs. |
+| `--submit-only` | Queue the job for Dagster; requires PostgreSQL and S3-compatible storage. |
+| `--job-id ID` | Execute or resume a previously submitted job by ID. |
 
-Inbox manifests also take `keywords`, `video_type`, `language`, `voice`, `source_notes`, `music`
-(an S3 key) and `revision`. Keys are relative to `S3_PREFIX`.
-
-## How duplicates and rework are prevented
-
-| Layer | Mechanism |
-|---|---|
-| Job ID | SHA-256 of topic, options, input file contents and output settings |
-| Submission | `INSERT ... ON CONFLICT DO NOTHING` |
-| Execution | Postgres advisory lock per job, released automatically if the worker dies |
-| Workflow | LangGraph `PostgresSaver`, `thread_id = job_id`, written before the next node starts |
-| Nodes | Skip when their artifact exists; rendering resumes per scene, TTS per sentence |
-
-A call that returns just before a crash, but before its artifact is saved, is paid for again.
-Settings are frozen into the job at submit time, so all workers render it the same way. Bump
-`PIPELINE_VERSION` when a code change should produce new videos.
-
-## Recovery
-
-- **Step error:** Dagster retries the op 3 times, resuming at the failed node.
-- **Still failing:** a schedule requeues it every 30 minutes, up to `VIDEO_MAX_ATTEMPTS`.
-- **Killed worker:** `orphaned_jobs_sensor` sees `running` with a free lock, closes the dead run and
-  requeues the job.
-
-LangGraph tables and `video_jobs` live in the `video` database; Dagster run history in `dagster`.
-Nothing deletes old artifacts, so add an S3 lifecycle rule. `cache/tts/` is shared between jobs.
-
-## Artifacts per job (`jobs/<job_id>/`)
-
-`inputs/`, `vision.json`, `content.json`, `narration_plan.json`, `visual_plan.json`, `audio/`,
-`render/`, `video.mp4`, `subtitles.ass`, `usage.json`, `result.json`
-
-## AI providers
-
-`AI_PROVIDER=google|openrouter`; `TTS_PROVIDER` may differ. OpenRouter speech is raw PCM, assumed
-`OPENROUTER_PCM_RATE` (24000). To add a vendor, subclass `ai.LLMProvider` / `ai.TTSProvider` and
-register it in `video_pipeline/ai/__init__.py`. A new LLM task subclasses `prompts.PromptTask`.
-
-## Tests
+Example with optional inputs:
 
 ```bash
-pip install -r requirements-dev.txt
-pytest                       # in-memory backends; AI is faked
-TEST_DATABASE_URL=postgresql://video:video@localhost:5432/video \
-TEST_S3_ENDPOINT_URL=http://localhost:9000 \
-AWS_ACCESS_KEY_ID=minio AWS_SECRET_ACCESS_KEY=change-me-please pytest   # also real Postgres + S3
+./dev_start.sh \
+  --input-dir photos \
+  --topic "The history of flight" \
+  --keywords aviation engineering \
+  --source-notes "Focus on the key engineering milestones." \
+  --type learning \
+  --language en \
+  --music music/theme.mp3 \
+  --output output/flight.mp4
+```
+
+## AI provider configuration
+
+`AI_PROVIDER` selects the language/vision model provider. `TTS_PROVIDER` selects the speech
+provider; if it is empty, the pipeline uses the same provider as `AI_PROVIDER`. Both providers
+must have their own credentials configured if they differ.
+
+### Google
+
+Set `AI_PROVIDER=google` and configure `GOOGLE_CLOUD_PROJECT`. The application uses Vertex AI
+Gemini for image understanding and content generation, and Google Cloud Text-to-Speech for
+narration. Configure Google Application Default Credentials in the environment where the pipeline
+runs. Relevant model and region settings are in `.env.example`.
+
+### OpenRouter
+
+Set `AI_PROVIDER=openrouter` and provide `OPENROUTER_API_KEY`. The default base URL and model
+settings are in `.env.example`. Set `OPENROUTER_REASONING=false` for models that do not support
+reasoning options. OpenRouter text-to-speech expects raw PCM audio; `OPENROUTER_PCM_RATE` defaults
+to 24000 Hz.
+
+To use one provider for generation and another for speech, set `AI_PROVIDER` and `TTS_PROVIDER`
+separately. For example, using OpenRouter for generation and Google for speech also requires
+Google project configuration and credentials.
+
+## Local storage and job behavior
+
+Without `DATABASE_URL` and `S3_BUCKET`, the CLI uses:
+
+- `.video_store/` for input files, intermediate artifacts, and generated outputs
+- In-memory job records and LangGraph checkpoints
+
+This mode is intended for local, single-process runs. Artifacts remain on disk between runs, but
+job records and checkpoints do not. Use PostgreSQL and S3-compatible storage for durable queued
+jobs or multiple workers.
+
+Job IDs are deterministic for the same job specification, including input image contents and
+generation settings. A different `--revision` forces a distinct job. Completed pipeline stages
+are recognized from their saved artifacts, allowing work to resume without repeating completed
+stages. To make a code change produce different outputs for existing inputs, update
+`PIPELINE_VERSION` in `video_pipeline/jobs.py`.
+
+## Durable runs with Dagster, PostgreSQL, and MinIO
+
+The included Compose setup starts PostgreSQL and MinIO for local orchestration. It is for local
+development; replace its sample credentials before using shared or production infrastructure.
+
+1. In `.env`, configure the storage settings for the Compose services:
+
+   ```dotenv
+   DATABASE_URL=postgresql://video:video@localhost:5432/video
+   DAGSTER_PG_URL=postgresql://video:video@localhost:5432/dagster
+   S3_BUCKET=videos
+   S3_ENDPOINT_URL=http://localhost:9000
+   S3_CREATE_BUCKET=true
+   ```
+
+   Keep the `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` values aligned with the MinIO
+   credentials in `docker-compose.yml`. For AWS S3, omit `S3_ENDPOINT_URL` and provision the
+   bucket with your infrastructure tooling.
+
+2. Start the services:
+
+   ```bash
+   docker compose up -d
+   ```
+
+3. Activate the Python environment, export `.env` settings for Dagster, and start its UI:
+
+   ```bash
+   source .venv/bin/activate
+   set -a
+   source .env
+   set +a
+   export DAGSTER_HOME="$PWD"
+   dagster dev -m orchestration.dagster.definitions
+   ```
+
+   Dagster uses the repository's `dagster.yaml` for its PostgreSQL run history and concurrency
+   settings. The UI is available at <http://localhost:3000>.
+
+4. In another terminal, with the same environment variables exported, submit a job:
+
+   ```bash
+   source .venv/bin/activate
+   set -a
+   source .env
+   set +a
+   python main.py --input-dir photos --topic "What is a CDP?" --submit-only
+   ```
+
+Dagster's queued-job sensor launches submitted jobs. The workflow includes retry and recovery
+handling for failed or interrupted runs. `VIDEO_MAX_ATTEMPTS` controls the requeue limit, and
+`VIDEO_RETRY_DELAY` sets the initial Dagster retry delay.
+
+## S3 inbox requests
+
+When using S3 or MinIO with Dagster, the inbox sensor can create jobs from JSON manifests. Upload
+the input images, then upload a manifest under `inbox/`, for example:
+
+```json
+{
+  "topic": "What is a customer data platform?",
+  "images": ["inbox/cdp/01.png", "inbox/cdp/02.png"],
+  "keywords": ["data", "customers"],
+  "video_type": "learning",
+  "language": "en",
+  "voice": "Kore",
+  "source_notes": "Explain the concept for a general audience.",
+  "music": "music/background.mp3",
+  "revision": ""
+}
+```
+
+Only `topic` and `images` are needed. Optional fields are `keywords`, `video_type`, `language`,
+`voice`, `source_notes`, `music` (an S3 key), and `revision`. Object keys are relative to
+`S3_PREFIX`.
+
+## Where outputs are stored
+
+The artifact store organizes each job under `jobs/<job_id>/`. It contains the original inputs,
+intermediate analysis and plans, audio, rendered scenes, subtitles, usage data, and final video.
+The CLI also downloads the final MP4 and narration MP3 to the paths specified by `--output`.
+
+## Development and tests
+
+Install the development dependencies and run the test suite:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-dev.txt
+pytest
 ruff check .
 ```
 
-Use a disposable database for tests: queued test jobs would be picked up by a running Dagster daemon.
+The tests use fake AI providers. Tests that require PostgreSQL and S3-compatible storage are
+skipped unless `TEST_DATABASE_URL` and `TEST_S3_ENDPOINT_URL` are set. FFmpeg integration tests
+require FFmpeg with `libass`; to omit tests marked as integration, run:
+
+```bash
+pytest -m "not integration"
+```
+
+Use disposable test databases and buckets. Do not point tests at a database or bucket used by a
+running Dagster deployment.
+
+## Troubleshooting
+
+- **`ffmpeg` or `ffprobe` not found:** install FFmpeg and ensure both executables are on `PATH`.
+- **FFmpeg has no `subtitles` filter:** install an FFmpeg build compiled with `libass`.
+- **Google reports a missing project:** set `GOOGLE_CLOUD_PROJECT` and configure valid Google
+  Application Default Credentials.
+- **OpenRouter reports a missing API key:** set `OPENROUTER_API_KEY` in `.env` or the process
+  environment.
+- **`--submit-only` rejects the storage configuration:** set both `DATABASE_URL` and `S3_BUCKET`;
+  queued jobs require durable storage.

@@ -9,3 +9,4 @@ output/
 /schedules/
 /.telemetry/
 .pytest_cache/
+graphify-out
