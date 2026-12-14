@@ -11,7 +11,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from .ai import LLM_PROVIDERS, TTS_PROVIDERS
-from .config import LANGUAGES, PROFILES, SUPPORTED_EXTENSIONS, Settings
+from .config import LANGUAGE_ALIASES, LANGUAGES, PROFILES, SUPPORTED_EXTENSIONS, Settings, normalize_language
 from .runtime import open_service
 
 
@@ -23,7 +23,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--source-notes", default="")
     p.add_argument("--output", default=Path("output/video.mp4"), type=Path)
     p.add_argument("--type", choices=list(PROFILES), default="learning")
-    p.add_argument("--language", choices=list(LANGUAGES), default="vi")
+    p.add_argument("--language", choices=[*LANGUAGES, *LANGUAGE_ALIASES], type=normalize_language, default="vi")
     p.add_argument("--voice")
     p.add_argument("--music", type=Path)
     p.add_argument("--provider", choices=list(LLM_PROVIDERS), help="overrides AI_PROVIDER")

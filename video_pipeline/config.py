@@ -15,6 +15,16 @@ LANGUAGES = {
     "id": ("Indonesian", "id-ID"),
 }
 
+LANGUAGE_ALIASES = {
+    "vn": "vi",
+}
+
+
+def normalize_language(value: str) -> str:
+    """Normalize supported language aliases to canonical job language codes."""
+    normalized = value.strip().lower()
+    return LANGUAGE_ALIASES.get(normalized, normalized)
+
 
 @dataclass(frozen=True)
 class Profile:

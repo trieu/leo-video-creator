@@ -79,6 +79,18 @@ def test_cli_reads_inputs(tmp_path):
     assert "voice" not in fields  # the service applies TTS_VOICE
 
 
+def test_cli_accepts_vn_and_normalizes_to_vi(tmp_path):
+    (tmp_path / "a.png").write_bytes(b"png")
+    args = build_parser().parse_args([
+        "--input-dir", str(tmp_path),
+        "--topic", "Vietnamese content",
+        "--language", "vn",
+    ])
+    fields = read_inputs(args)
+    assert args.language == "vi"
+    assert fields["language"] == "vi"
+
+
 def test_cli_provider_override(tmp_path):
     args = build_parser().parse_args(["--input-dir", str(tmp_path), "--topic", "T", "--provider", "openrouter"])
     settings = apply_overrides(Settings(), args)

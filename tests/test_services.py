@@ -82,6 +82,13 @@ def test_source_metadata_is_persisted_in_job_spec(request_factory):
     )
 
 
+def test_job_spec_normalizes_vn_language_alias(request_factory):
+    spec = request_factory(language="VN")
+    assert spec.language == "vi"
+    assert spec.language_name == "Vietnamese"
+    assert spec.locale == "vi-VN"
+
+
 def test_pipeline_node_logs_status(env, caplog):
     record, _ = env.submit()
     pipeline = env.service().pipeline(JobSpec.model_validate(record.spec))

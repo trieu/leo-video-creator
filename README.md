@@ -77,7 +77,7 @@ website. Update that file before production renders to change the attribution fo
 | `--source-notes TEXT` | Optional source context for the content. |
 | `--output FILE` | Video output path; defaults to `output/video.mp4`. |
 | `--type TYPE` | Narrative profile: `learning` (default), `creative_ad`, `business_report`, or `book_summary`. |
-| `--language CODE` | Narration language: `vi` (default), `en`, `ja`, `ko`, `zh`, `fr`, `de`, `es`, `th`, or `id`. |
+| `--language CODE` | Narration language: `vi` (default), `en`, `ja`, `ko`, `zh`, `fr`, `de`, `es`, `th`, or `id`. `vn` is accepted as an alias for Vietnamese and normalized to `vi`. |
 | `--voice NAME` | Override the configured text-to-speech voice. |
 | `--music FILE` | Optional local background music file. |
 | `--provider NAME` | Override `AI_PROVIDER` for this invocation: `google` or `openrouter`. |

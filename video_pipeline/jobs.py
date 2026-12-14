@@ -8,7 +8,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .config import LANGUAGES, PROFILES, Profile, Settings
+from .config import LANGUAGES, PROFILES, Profile, Settings, normalize_language
 
 PIPELINE_VERSION = "4"  # bump when a code change should produce new videos for old inputs
 
@@ -106,6 +106,7 @@ class JobSpec(BaseModel):
     @field_validator("language")
     @classmethod
     def known_language(cls, value: str) -> str:
+        value = normalize_language(value)
         if value not in LANGUAGES:
             raise ValueError(f"Unsupported language: {value}")
         return value
