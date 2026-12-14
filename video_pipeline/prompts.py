@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from pathlib import Path
@@ -189,6 +190,15 @@ class VisualPlanPrompt(PromptTask[VisualPlan]):
         if [s.segment_id for s in result.scenes] != [s.segment_id for s in self.narration.segments]:
             raise ValueError("Visual plan must map one-to-one to narration segments")
         for scene in result.scenes:
+            fields = " ".join((scene.title, scene.caption, scene.highlight))
+            lowered = fields.casefold()
+            if (any(marker in lowered for marker in ("author:", "email:", "website:"))
+                    or re.search(r"\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b", fields, re.IGNORECASE)
+                    or re.search(r"https?://", fields, re.IGNORECASE)):
+                raise ValueError(
+                    f"Segment {scene.segment_id} duplicates author attribution; "
+                    "leave source credits for the renderer"
+                )
             index = scene.image_index
             if scene.visual_type == "text_card":
                 scene.image_index = None  # harmless model slip
@@ -203,6 +213,5 @@ Vary motion between consecutive scenes; use static for screenshots, tables and d
 Narration: {to_json(self.narration.model_dump())}
 Image evidence: {to_json(self.vision.model_dump())}
 Image manifest: {to_json([a.manifest() for a in self.assets])}
-Opening attribution metadata: {to_json(self.request.source_metadata.model_dump())}
-The first visual is the opening of the video and must present this metadata exactly: author, email and website. The renderer will add the exact credit, so do not translate or alter it and do not repeat it in later scene text.
-Return exactly one visual scene for every narration segment, preserving segment_id and order. Keep title <= 7 words and caption <= 14 words."""
+The opening credit (author, email and website) is rendered automatically in a dedicated lower-third card. Never include source attribution, contact details, credit labels, email addresses, or website URLs in title, caption or highlight for any scene. For the first scene, use a strong topic title, one short framing sentence, and a distinct hook highlight. Avoid long captions because the lower third and subtitles reserve their own safe areas.
+Return exactly one visual scene for every narration segment, preserving segment_id and order. Keep title <= 7 words and caption <= 14 words. Do not repeat the same idea or text across highlight, title and caption; each field must add distinct information or remain concise."""

@@ -12,6 +12,7 @@ import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated
 
@@ -63,7 +64,10 @@ class VideoPipeline:
     def __init__(self, spec: JobSpec, settings: Settings, llm: LLMProvider, speech: TTSProvider,
                  store: ArtifactStore, ffmpeg: FFmpeg | None = None):
         self.spec, self.settings, self.llm, self.speech = spec, settings, llm, speech
-        self.store, self.ffmpeg = store, ffmpeg or FFmpeg()
+        self.store, self.ffmpeg = store, ffmpeg or FFmpeg(
+            max_workers=settings.render_workers,
+            cpu_limit=settings.render_cpu_threads,
+        )
 
     def key(self, name: str) -> str:
         return f"jobs/{self.spec.job_id}/{name}"
@@ -151,14 +155,50 @@ class VideoPipeline:
         keys = []
         with self.workdir() as work:
             images = self.images(work)
+            render_jobs = []
             for i, segment in enumerate(narration.segments, 1):
                 keys.append(self.key(f"render/visual_{i:03d}.mp4"))
                 if self.store.exists(keys[-1]):
                     log.info("%s: scene %d/%d already rendered", self.spec.job_id, i, len(narration.segments))
                     continue
                 log.info("%s: rendering scene %d/%d", self.spec.job_id, i, len(narration.segments))
-                path = renderer.render(scenes[segment.segment_id], images, segment.frame_count(s.fps), i, work)
-                self.store.put_file(keys[-1], path)
+                render_key = keys[-1]
+
+                def render_scene(*, index=i, planned=segment, key=render_key):
+                    path = renderer.render(
+                        scenes[planned.segment_id],
+                        images,
+                        planned.frame_count(s.fps),
+                        index,
+                        work,
+                    )
+                    self.store.put_file(key, path)
+                    return key
+
+                render_jobs.append(render_scene)
+            self.ffmpeg.map_concurrent(render_jobs, f"{self.spec.job_id}: scene rendering")
+            closing_index = len(narration.segments) + 1
+            closing_meta_key = self.key("render/closing.json")
+            if self.store.exists(closing_meta_key):
+                generated_at = datetime.fromisoformat(self.store.get_json(closing_meta_key)["generated_at"])
+            else:
+                generated_at = datetime.now(timezone.utc)  # noqa: UP017 - Python 3.10 support
+                self.store.put_json(closing_meta_key, {"generated_at": generated_at.isoformat()})
+            closing_key = self.key(f"render/visual_{closing_index:03d}.mp4")
+            keys.append(closing_key)
+            if self.store.exists(closing_key):
+                log.info("%s: closing scene already rendered", self.spec.job_id)
+            else:
+                log.info("%s: rendering closing scene %d with CTA", self.spec.job_id, closing_index)
+                spoken_frames = sum(segment.frame_count(s.fps) for segment in narration.segments)
+                closing_frames = round(narration.duration * s.fps) - spoken_frames
+                closing = renderer.render_closing(
+                    closing_frames,
+                    generated_at,
+                    closing_index,
+                    work,
+                )
+                self.store.put_file(closing_key, closing)
         self.store.put_json(self.key(self.ARTIFACTS["render_scenes"]), {"scenes": keys})
 
     def assemble(self) -> None:

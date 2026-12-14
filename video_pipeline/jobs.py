@@ -15,7 +15,7 @@ PIPELINE_VERSION = "4"  # bump when a code change should produce new videos for 
 # Settings that affect operations or hold secrets, not the produced video.
 _OPERATIONAL = {"openrouter_api_key", "openrouter_base_url", "project_id", "gemini_api_key",
                 "gemini_location", "tts_region", "http_timeout", "max_retries", "tts_concurrency",
-                "card_font_path"}
+                "card_font_path", "render_workers", "render_cpu_threads"}
 
 
 class SourceMetadata(BaseModel):
@@ -24,8 +24,10 @@ class SourceMetadata(BaseModel):
     author: str
     email: str
     website: str
+    final_title: str
+    call_to_action: str
 
-    @field_validator("author", "email", "website")
+    @field_validator("author", "email", "website", "final_title", "call_to_action")
     @classmethod
     def present(cls, value: str) -> str:
         value = value.strip()

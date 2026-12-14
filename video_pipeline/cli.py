@@ -5,6 +5,7 @@ import argparse
 import json
 import logging
 import os
+import uuid
 from dataclasses import replace
 from pathlib import Path
 
@@ -29,6 +30,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--provider", choices=list(LLM_PROVIDERS), help="overrides AI_PROVIDER")
     p.add_argument("--tts-provider", choices=list(TTS_PROVIDERS), help="overrides TTS_PROVIDER")
     p.add_argument("--revision", default="", help="change to force a new video from the same inputs")
+    p.add_argument("-f", "--force", "--overwrite", dest="overwrite", action="store_true",
+                   help="rerender and replace the output even when the identical request succeeded before")
     p.add_argument("--submit-only", action="store_true", help="queue for Dagster instead of running here")
     p.add_argument("--job-id", help="execute or resume an already submitted job")
     return p
@@ -45,8 +48,11 @@ def read_inputs(args: argparse.Namespace) -> dict:
         raise FileNotFoundError(f"Input directory not found: {args.input_dir}")
     images = [(p.name, p.read_bytes()) for p in args.input_dir.iterdir()
               if p.is_file() and p.suffix.lower() in SUPPORTED_EXTENSIONS]
+    revision = args.revision
+    if getattr(args, "overwrite", False):
+        revision = f"overwrite-{uuid.uuid4().hex}"
     fields = dict(images=images, topic=args.topic, keywords=tuple(args.keywords), video_type=args.type,
-                  language=args.language, source_notes=args.source_notes, revision=args.revision,
+                  language=args.language, source_notes=args.source_notes, revision=revision,
                   music=(args.music.name, args.music.read_bytes()) if args.music else None)
     if args.voice:
         fields["voice"] = args.voice
@@ -64,6 +70,8 @@ def main(argv: list[str] | None = None) -> None:
         service.settings = apply_overrides(service.settings, args)
         job_id = args.job_id
         if not job_id:
+            if args.overwrite:
+                logging.info("Overwrite requested: creating a fresh job revision")
             record, created = service.submit(**read_inputs(args))
             job_id = record.job_id
             logging.info("Job %s %s (%s)", job_id, "created" if created else "already exists", record.status)

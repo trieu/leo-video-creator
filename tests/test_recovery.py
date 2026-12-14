@@ -20,7 +20,13 @@ def test_identical_requests_share_one_job(env):
 
 def test_job_id_ignores_operational_settings_and_secrets(env):
     first = env.submit()[0]
-    env.settings = type(env.settings)(**{**env.settings.__dict__, "openrouter_api_key": "sk-x", "max_retries": 9})
+    env.settings = type(env.settings)(**{
+        **env.settings.__dict__,
+        "openrouter_api_key": "sk-x",
+        "max_retries": 9,
+        "render_workers": 2,
+        "render_cpu_threads": 8,
+    })
     assert env.submit()[0].job_id == first.job_id
     assert "sk-x" not in str(env.jobs.get(first.job_id).spec)
 

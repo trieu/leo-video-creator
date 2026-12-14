@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 import pytest
 from PIL import Image
 
@@ -50,3 +52,17 @@ def test_opening_credit_adds_visible_source_metadata():
     result = composer.opening_credit(overlay, SourceMetadata.load())
     credit_area = result.crop((0, int(settings.height * 0.67), settings.width, int(settings.height * 0.82)))
     assert credit_area.getbbox() is not None
+    assert result.getbbox()[1] >= int(settings.height * 0.66)
+
+
+def test_closing_overlay_brands_title_cta_and_timestamp():
+    settings = Settings(width=270, height=480, supersample=1)
+    composer = FrameComposer(settings, FontProvider("en"))
+    result = composer.closing_overlay(
+        SourceMetadata.load(),
+        datetime(2026, 12, 14, 12, 30, tzinfo=timezone.utc),  # noqa: UP017
+    )
+
+    assert result.getbbox() is not None
+    bottom = result.crop((0, int(settings.height * 0.9), settings.width, settings.height))
+    assert bottom.getbbox() is not None

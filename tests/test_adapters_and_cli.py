@@ -91,6 +91,19 @@ def test_cli_accepts_vn_and_normalizes_to_vi(tmp_path):
     assert fields["language"] == "vi"
 
 
+@pytest.mark.parametrize("flag", ["--force", "--overwrite", "-f"])
+def test_cli_force_flags_create_fresh_revision(tmp_path, flag):
+    (tmp_path / "a.png").write_bytes(b"png")
+    args = build_parser().parse_args([
+        "--input-dir", str(tmp_path),
+        "--topic", "Fresh render",
+        flag,
+    ])
+    fields = read_inputs(args)
+    assert args.overwrite is True
+    assert fields["revision"].startswith("overwrite-")
+
+
 def test_cli_provider_override(tmp_path):
     args = build_parser().parse_args(["--input-dir", str(tmp_path), "--topic", "T", "--provider", "openrouter"])
     settings = apply_overrides(Settings(), args)

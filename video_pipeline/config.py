@@ -98,6 +98,7 @@ class Settings:
     sentence_pause: float = 0.12
     scene_tail: float = 0.18
     min_scene: float = 1.0
+    final_scene_seconds: float = 3.0
     subtitle_font: str = "DejaVu Sans"
     subtitle_font_size: int = 72
     subtitle_margin_v: int = 120
@@ -107,13 +108,20 @@ class Settings:
     overlay_fade: float = 0.35
     video_preset: str = "medium"
     video_crf: int = 18
+    render_workers: int = 0          # 0 = automatic, bounded by available CPU
+    render_cpu_threads: int = 0      # 0 = use all available CPUs for this job
     max_retries: int = 3
 
     def __post_init__(self) -> None:
         if self.width < 64 or self.height < 64 or self.width % 2 or self.height % 2:
             raise ValueError("VIDEO_WIDTH and VIDEO_HEIGHT must be even numbers >= 64")
-        if self.fps < 1 or self.supersample < 1 or self.tts_concurrency < 1 or self.max_retries < 1:
-            raise ValueError("fps, supersample, tts_concurrency and max_retries must be >= 1")
+        if (self.fps < 1 or self.supersample < 1 or self.tts_concurrency < 1
+                or self.max_retries < 1 or self.final_scene_seconds <= 0
+                or self.render_workers < 0 or self.render_cpu_threads < 0):
+            raise ValueError(
+                "fps, supersample, tts_concurrency and max_retries must be >= 1; "
+                "final_scene_seconds must be > 0; render concurrency limits must be >= 0"
+            )
         for level in (self.gemini_thinking_level, self.narration_thinking_level):
             if level not in THINKING_LEVELS:
                 raise ValueError(f"Thinking level must be one of {THINKING_LEVELS}, got {level!r}")

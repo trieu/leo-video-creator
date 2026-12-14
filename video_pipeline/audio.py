@@ -104,4 +104,8 @@ class NarrationBuilder:
             full = track if full is None else full + track
         if full is None:
             raise ValueError("Narration plan has no segments")
-        return Narration(tuple(segments), full.write(audio_dir / "narration_full.wav"), full.duration)
+        target_duration = round(
+            (full.duration + self.settings.final_scene_seconds) * self.settings.fps
+        ) / self.settings.fps
+        final = full + full.silence(target_duration - full.duration)
+        return Narration(tuple(segments), final.write(audio_dir / "narration_full.wav"), final.duration)

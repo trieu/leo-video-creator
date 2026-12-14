@@ -7,6 +7,7 @@ import shutil
 import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
@@ -205,18 +206,106 @@ class FrameComposer:
         return overlay
 
     def opening_credit(self, overlay: Image.Image, metadata: SourceMetadata) -> Image.Image:
-        """Add fixed source attribution to the opening scene, above the subtitle safe area."""
+        """Add source attribution in a compact card between content and subtitles."""
         w, h = self.size
         unit = min(h, w * 16 // 9)
         draw = ImageDraw.Draw(overlay)
-        font = self.fonts.get(max(9, int(unit * 0.018)))
-        y = int(h * 0.68)
-        for line in metadata.credit_lines():
-            text_width = draw.textlength(line, font=font)
-            x = max(0, (w - int(text_width)) // 2)
-            draw.text((x, y), line, font=font, fill=(245, 245, 245, 255),
-                      stroke_width=2, stroke_fill=(0, 0, 0, 220))
-            y += int(font.size * 1.25)
+        margin = int(w * 0.10)
+        label_font = self.fonts.get(max(8, int(unit * 0.016)))
+        value_font = self.fonts.get(max(9, int(unit * 0.020)))
+        rows = (
+            ("AUTHOR", metadata.author, True),
+            ("EMAIL", metadata.email, False),
+            ("WEBSITE", metadata.website, False),
+        )
+        leading = int(value_font.size * 1.3)
+        padding = max(12, int(unit * 0.014))
+        panel_height = padding * 2 + leading * len(rows)
+        top = int(h * 0.67)
+        draw.rounded_rectangle(
+            (margin, top, w - margin, top + panel_height),
+            radius=max(8, int(unit * 0.012)),
+            fill=(8, 12, 20, 215),
+            outline=(255, 210, 110, 180),
+            width=max(1, int(unit * 0.002)),
+        )
+        y = top + padding
+        label_width = max(draw.textlength(label, font=label_font) for label, _, _ in rows)
+        value_x = margin + padding + int(label_width) + max(12, int(unit * 0.018))
+        for label, value, bold in rows:
+            text_font = self.fonts.get(max(9, int(unit * 0.020)), bold)
+            draw.text(
+                (margin + padding, y + max(0, (leading - label_font.size) // 2)),
+                label,
+                font=label_font,
+                fill=(255, 210, 110, 255),
+            )
+            draw.text(
+                (value_x, y),
+                value,
+                font=text_font,
+                fill=(245, 245, 245, 255),
+                stroke_width=1,
+                stroke_fill=(0, 0, 0, 180),
+            )
+            y += leading
+        return overlay
+
+    def closing_overlay(self, metadata: SourceMetadata, generated_at: datetime) -> Image.Image:
+        """Render a branded closing card with the CTA and generation timestamp."""
+        w, h = self.size
+        unit = min(h, w * 16 // 9)
+        overlay = Image.new("RGBA", self.size, (0, 0, 0, 0))
+        draw = ImageDraw.Draw(overlay)
+        margin = int(w * 0.10)
+        top = int(h * 0.24)
+        title_font = self.fonts.get(max(18, int(unit * 0.058)))
+        cta_font = self.fonts.get(max(12, int(unit * 0.025)))
+        timestamp_font = self.fonts.get(max(8, int(unit * 0.014)))
+
+        title_lines = self._lines(draw, metadata.final_title, title_font, w - 2 * margin, 3)
+        title_y = top
+        for line in title_lines:
+            text_width = draw.textlength(line, font=title_font)
+            draw.text(
+                ((w - int(text_width)) // 2, title_y),
+                line,
+                font=title_font,
+                fill=(255, 255, 255, 255),
+                stroke_width=2,
+                stroke_fill=(0, 0, 0, 180),
+            )
+            title_y += int(title_font.size * 1.18)
+        rule_y = title_y + int(unit * 0.025)
+        rule_width = int(w * 0.14)
+        draw.rounded_rectangle(
+            ((w - rule_width) // 2, rule_y,
+             (w + rule_width) // 2, rule_y + max(3, h // 300)),
+            radius=max(2, h // 600),
+            fill=(255, 210, 110, 255),
+        )
+
+        cta_lines = self._lines(draw, metadata.call_to_action, cta_font, w - 2 * margin, 4)
+        cta_y = rule_y + int(unit * 0.06)
+        for line in cta_lines:
+            text_width = draw.textlength(line, font=cta_font)
+            draw.text(
+                ((w - int(text_width)) // 2, cta_y),
+                line,
+                font=cta_font,
+                fill=(255, 210, 110, 255),
+                stroke_width=1,
+                stroke_fill=(0, 0, 0, 180),
+            )
+            cta_y += int(cta_font.size * 1.3)
+        timestamp = f"Generated {generated_at.strftime('%Y-%m-%d %H:%M %Z').strip()}"
+        timestamp_width = draw.textlength(timestamp, font=timestamp_font)
+        draw.text(
+            (max(margin, (w - int(timestamp_width)) // 2), h - int(h * 0.07)),
+            timestamp,
+            font=timestamp_font,
+            fill=(185, 195, 210, 255),
+        )
         return overlay
 
 
@@ -275,4 +364,25 @@ class SceneRenderer:
             # Near-lossless intermediate: the final pass does the only lossy delivery encode.
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-r", str(s.fps), str(output)],
             label=f"render scene {index}")
+        return output
+
+    def render_closing(self, frames: int, generated_at: datetime, index: int,
+                       render_dir: Path) -> Path:
+        s = self.settings
+        background = self.composer.card_background()
+        overlay = self.composer.closing_overlay(self.source_metadata, generated_at)
+        bg_path = render_dir / f"background_{index:03d}.png"
+        overlay_path = render_dir / f"overlay_{index:03d}.png"
+        output = render_dir / f"visual_{index:03d}.mp4"
+        background.save(bg_path, compress_level=1)
+        overlay.save(overlay_path, compress_level=1)
+        self.ffmpeg.run([
+            "-i", str(bg_path), "-loop", "1", "-framerate", str(s.fps), "-i", str(overlay_path),
+            "-filter_complex",
+            f"[0:v]scale={s.width}:{s.height},setsar=1[bg];"
+            "[1:v]format=rgba[fg];[bg][fg]overlay=0:0:format=auto,format=yuv420p[v]",
+            "-map", "[v]", "-frames:v", str(frames), "-an",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "12",
+            "-r", str(s.fps), str(output),
+        ], label=f"render closing scene {index}")
         return output

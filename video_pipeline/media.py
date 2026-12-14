@@ -2,13 +2,19 @@
 from __future__ import annotations
 
 import logging
+import os
 import shlex
 import shutil
 import subprocess
+import threading
 import time
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import TypeVar
 
 log = logging.getLogger(__name__)
+T = TypeVar("T")
 
 
 class FFmpegError(RuntimeError):
@@ -33,6 +39,55 @@ class FFmpegError(RuntimeError):
 
 
 class FFmpeg:
+    def __init__(self, max_workers: int = 0, cpu_limit: int = 0):
+        if max_workers < 0 or cpu_limit < 0:
+            raise ValueError("FFmpeg worker and CPU limits must be >= 0")
+        self.max_workers = max_workers
+        self.cpu_limit = cpu_limit
+        self._thread_context = threading.local()
+
+    @staticmethod
+    def available_cpus() -> int:
+        try:
+            return max(1, len(os.sched_getaffinity(0)))
+        except (AttributeError, OSError):
+            return max(1, os.cpu_count() or 1)
+
+    def allocation(self, job_count: int) -> tuple[int, int]:
+        """Return worker count and FFmpeg threads per worker within the job CPU budget."""
+        cpus = self.available_cpus()
+        cpu_budget = min(cpus, self.cpu_limit) if self.cpu_limit else cpus
+        requested_workers = self.max_workers or min(4, cpu_budget)
+        workers = max(1, min(job_count, requested_workers, cpu_budget))
+        threads = max(1, cpu_budget // workers)
+        return workers, threads
+
+    def map_concurrent(self, jobs: Sequence[Callable[[], T]], label: str) -> list[T]:
+        """Run independent FFmpeg jobs with bounded workers and per-worker CPU threads."""
+        if not jobs:
+            return []
+        workers, threads = self.allocation(len(jobs))
+        log.info("%s: starting %d jobs with %d workers × %d CPU threads",
+                 label, len(jobs), workers, threads)
+
+        def run_job(job: Callable[[], T]) -> T:
+            self._thread_context.threads = threads
+            try:
+                return job()
+            finally:
+                self._thread_context.threads = 1
+
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="ffmpeg") as pool:
+            results = list(pool.map(run_job, jobs))
+        log.info("%s: completed %d jobs", label, len(jobs))
+        return results
+
+    def _cpu_threads(self) -> int:
+        override = getattr(self._thread_context, "threads", 0)
+        if override:
+            return override
+        return min(self.available_cpus(), self.cpu_limit) if self.cpu_limit else self.available_cpus()
+
     def require(self) -> None:
         for tool in ("ffmpeg", "ffprobe"):
             if not shutil.which(tool):
@@ -55,9 +110,16 @@ class FFmpeg:
 
     def run(self, args: list[str], cwd: Path | None = None, timeout: float = 3600,
             label: str = "media operation") -> None:
-        cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y", *args]
+        cpu_threads = self._cpu_threads()
+        output = args[-1:]
+        output_args = args[:-1]
+        cmd = [
+            "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error",
+            "-filter_threads", str(cpu_threads), "-y", *output_args,
+            "-threads", str(cpu_threads), *output,
+        ]
         started = time.monotonic()
-        log.info("FFmpeg started: %s", label)
+        log.info("FFmpeg started: %s (CPU threads=%d)", label, cpu_threads)
         try:
             result = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, timeout=timeout)
         except subprocess.TimeoutExpired as error:

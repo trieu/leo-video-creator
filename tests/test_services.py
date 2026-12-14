@@ -56,15 +56,31 @@ def test_planner_retries_with_feedback_then_succeeds(request_factory):
     assert "Invalid image index" in llm.prompts[1] and len(usage) == 2
 
 
-def test_visual_prompt_includes_source_metadata(request_factory):
+def test_visual_prompt_reserves_source_metadata_for_renderer(request_factory):
     table = responses()
     task = VisualPlanPrompt(request_factory(), Settings(), table[NarrationPlan],
                             table[VisionResult], [_Asset()])
     prompt = task.render()
-    assert '"author": "Trieu"' in prompt
-    assert '"email": "trieu@leocdp.com"' in prompt
-    assert '"website": "http://leocdp.com/"' in prompt
-    assert "first visual is the opening" in prompt
+    assert "source attribution, contact details" in prompt
+    assert "rendered automatically in a dedicated lower-third card" in prompt
+    assert "trieu@leocdp.com" not in prompt
+    assert "http://leocdp.com/" not in prompt
+
+
+@pytest.mark.parametrize("duplicated", [
+    "Author: Trieu",
+    "Email: trieu@leocdp.com",
+    "Website: http://leocdp.com/",
+])
+def test_visual_prompt_rejects_duplicate_attribution(request_factory, duplicated):
+    table = responses()
+    bad = table[VisualPlan].model_copy(deep=True)
+    bad.scenes[0].caption = duplicated
+    task = VisualPlanPrompt(request_factory(), Settings(), table[NarrationPlan],
+                            table[VisionResult], [_Asset()])
+
+    with pytest.raises(ValueError, match="duplicates author attribution"):
+        task.validate(bad)
 
 
 def test_source_metadata_is_persisted_in_job_spec(request_factory):
@@ -74,6 +90,8 @@ def test_source_metadata_is_persisted_in_job_spec(request_factory):
         "author": "Trieu",
         "email": "trieu@leocdp.com",
         "website": "http://leocdp.com/",
+        "final_title": "LEO Context Data Platform",
+        "call_to_action": "Learn more about LEO Context Data Platform at http://leocdp.com/",
     }
     assert spec.source_metadata.credit_lines() == (
         "Author: Trieu",

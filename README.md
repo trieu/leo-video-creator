@@ -70,6 +70,19 @@ The CLI writes the video to `output/video.mp4` by default and writes the full na
 as `narration_full.mp3`. It creates parent output directories as needed.
 The opening scene displays the source credit from `source-metadata.json`: author, email, and
 website. Update that file before production renders to change the attribution for new jobs.
+The final scene centers `final_title` as the brand, displays `call_to_action`, and adds a small
+generation date/time. Set `FINAL_SCENE_SECONDS` to control its duration.
+
+Independent scenes render concurrently. `RENDER_WORKERS` limits parallel FFmpeg jobs per video,
+and `RENDER_CPU_THREADS` limits the total CPU budget for that video. A value of `0` auto-detects
+available CPUs; FFmpeg threads are divided across workers automatically. For example:
+
+```dotenv
+RENDER_WORKERS=2
+RENDER_CPU_THREADS=8
+```
+
+With these values, each of two concurrent renderers receives at most four FFmpeg CPU threads.
 
 ## CLI options
 
@@ -87,6 +100,7 @@ website. Update that file before production renders to change the attribution fo
 | `--provider NAME` | Override `AI_PROVIDER` for this invocation: `google` or `openrouter`. |
 | `--tts-provider NAME` | Override `TTS_PROVIDER` for this invocation: `google` or `openrouter`. |
 | `--revision TEXT` | Change the job identity to generate a new video from otherwise identical inputs. |
+| `-f`, `--force`, `--overwrite` | Generate a fresh job revision and replace the requested output, even if an identical successful job already exists. |
 | `--submit-only` | Queue the job for Dagster; requires PostgreSQL and S3-compatible storage. |
 | `--job-id ID` | Execute or resume a previously submitted job by ID. |
 
@@ -102,6 +116,17 @@ Example with optional inputs:
   --language en \
   --music music/theme.mp3 \
   --output output/flight.mp4
+```
+
+To rerender and replace an older result:
+
+```bash
+./create-video.sh \
+  --input-dir photos \
+  --topic "What is a customer data platform?" \
+  --language en \
+  --overwrite \
+  --output output/cdp.mp4
 ```
 
 ## AI provider configuration
