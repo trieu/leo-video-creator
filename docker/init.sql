@@ -1,1 +1,2 @@
+CREATE DATABASE agent_video;
 CREATE DATABASE dagster;

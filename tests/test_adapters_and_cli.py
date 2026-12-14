@@ -6,7 +6,7 @@ from conftest import responses, wav_bytes
 from PIL import Image
 
 from video_pipeline.ai import create_llm, create_tts
-from video_pipeline.ai.google import GoogleLLM, GoogleTTS
+from video_pipeline.ai.google import GoogleLLM, GoogleTTS, _ensure_adc
 from video_pipeline.cli import apply_overrides, build_parser, read_inputs
 from video_pipeline.config import Settings
 from video_pipeline.models import VisionResult
@@ -25,6 +25,38 @@ def test_gemini_adapter(tmp_path):
         "p", VisionResult, images=[tmp_path / "a.jpg"], media="HIGH", thinking="MEDIUM", label="vision")
     assert result.image_facts[0].i == 0 and usage["node"] == "vision"
     assert len(seen["contents"]) == 2 and seen["model"] == "m"
+
+
+def test_gemini_api_key_adapter(monkeypatch):
+    import google.genai as genai
+
+    seen = {}
+
+    def client(**kwargs):
+        seen.update(kwargs)
+        return SimpleNamespace(models=SimpleNamespace(generate_content=lambda **_: None))
+
+    monkeypatch.setattr(genai, "Client", client)
+    adapter = GoogleLLM.from_settings(Settings(
+        gemini_api_key="gemini-secret",
+        gemini_text_model_id="gemini-3.5-flash-lite",
+    ))
+    assert seen == {"api_key": "gemini-secret"}
+    assert adapter.model == "gemini-3.5-flash-lite"
+    assert "gemini-secret" not in repr(adapter)
+
+
+def test_expired_adc_has_actionable_error(monkeypatch):
+    import google.auth
+    from google.auth.exceptions import RefreshError
+
+    class ExpiredCredentials:
+        def refresh(self, request):
+            raise RefreshError("refresh token revoked")
+
+    monkeypatch.setattr(google.auth, "default", lambda: (ExpiredCredentials(), "leocdp"))
+    with pytest.raises(RuntimeError, match="gcloud auth application-default login"):
+        _ensure_adc("leocdp")
 
 
 def test_tts_adapter_requests_lossless_audio():

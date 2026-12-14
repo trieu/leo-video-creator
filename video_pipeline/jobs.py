@@ -12,8 +12,9 @@ from .config import LANGUAGES, PROFILES, Profile, Settings
 PIPELINE_VERSION = "3"  # bump when a code change should produce new videos for old inputs
 
 # Settings that affect operations or hold secrets, not the produced video.
-_OPERATIONAL = {"openrouter_api_key", "openrouter_base_url", "project_id", "gemini_location", "tts_region",
-                "http_timeout", "max_retries", "tts_concurrency", "card_font_path"}
+_OPERATIONAL = {"openrouter_api_key", "openrouter_base_url", "project_id", "gemini_api_key",
+                "gemini_location", "tts_region", "http_timeout", "max_retries", "tts_concurrency",
+                "card_font_path"}
 
 
 class InputFile(BaseModel):

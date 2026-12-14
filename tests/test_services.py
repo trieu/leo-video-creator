@@ -73,9 +73,22 @@ class _Asset:
 
 
 def test_settings_from_env():
-    s = Settings.from_env({"VIDEO_WIDTH": "720", "GOOGLE_CLOUD_PROJECT": "p", "SCENE_TAIL_SECONDS": "0.5",
+    s = Settings.from_env({"VIDEO_WIDTH": "720", "GOOGLE_CLOUD_PROJECT": "p", "GEMINI_API_KEY": "gemini-key",
+                           "GEMINI_TEXT_MODEL_ID": "gemini-3.5-flash-lite", "SCENE_TAIL_SECONDS": "0.5",
                            "GEMINI_THINKING_LEVEL": "high"})
-    assert (s.width, s.project_id, s.scene_tail, s.gemini_thinking_level) == (720, "p", 0.5, "HIGH")
+    assert (s.width, s.project_id, s.gemini_api_key, s.gemini_text_model_id,
+            s.scene_tail, s.gemini_thinking_level) == (
+                720, "p", "gemini-key", "gemini-3.5-flash-lite", 0.5, "HIGH")
+
+
+def test_settings_supports_legacy_gemini_model():
+    s = Settings.from_env({"GEMINI_MODEL": "gemini-custom"})
+    assert s.gemini_text_model_id == "gemini-custom"
+
+
+def test_gemini_cloud_tts_default():
+    s = Settings()
+    assert s.tts_model == "gemini-3.1-flash-tts-preview"
 
 
 @pytest.mark.parametrize("env", [{"VIDEO_WIDTH": "1081"}, {"GEMINI_THINKING_LEVEL": "MAX"}])

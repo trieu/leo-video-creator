@@ -48,6 +48,8 @@ _ENV_NAMES = {
     "width": "VIDEO_WIDTH", "height": "VIDEO_HEIGHT", "fps": "VIDEO_FPS",
     "scene_tail": "SCENE_TAIL_SECONDS", "min_scene": "MIN_SCENE_SECONDS",
     "sentence_pause": "SENTENCE_PAUSE_SECONDS",
+    "gemini_api_key": "GEMINI_API_KEY",
+    "gemini_text_model_id": "GEMINI_TEXT_MODEL_ID",
 }
 
 
@@ -63,11 +65,13 @@ class Settings:
     openrouter_reasoning: bool = True
     http_timeout: float = 180.0
     project_id: str = ""
+    gemini_api_key: str = field(default="", repr=False)
     gemini_location: str = "global"
-    gemini_model: str = "gemini-3.8-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_text_model_id: str = "gemini-3.5-flash-lite"
     gemini_thinking_level: str = "LOW"      # vision + visual planning
     narration_thinking_level: str = "MEDIUM"  # content + narration
-    tts_model: str = "gemini-2.5-flash-tts"
+    tts_model: str = "gemini-3.1-flash-tts-preview"
     tts_region: str = "global"
     tts_voice: str = "Kore"
     tts_concurrency: int = 4
@@ -122,4 +126,7 @@ class Settings:
             if f.name.endswith(("thinking_level", "media_resolution")):
                 value = value.upper()
             values[f.name] = value
+        legacy_model = env.get("GEMINI_MODEL")
+        if "gemini_text_model_id" not in values and legacy_model:
+            values["gemini_text_model_id"] = legacy_model.strip()
         return cls(**values)

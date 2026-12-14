@@ -36,8 +36,9 @@ OPENROUTER_API_KEY=your-openrouter-api-key
 
 Keep credentials in `.env`; do not commit that file.
 
-For Google, leave `AI_PROVIDER=google`, set `GOOGLE_CLOUD_PROJECT`, and configure Google
-Application Default Credentials with the required Vertex AI and Text-to-Speech permissions.
+For Google, leave `AI_PROVIDER=google` and set `GEMINI_API_KEY` to use the Gemini Developer API.
+Alternatively, leave `GEMINI_API_KEY` empty, set `GOOGLE_CLOUD_PROJECT`, and configure Google
+Application Default Credentials for Vertex AI and Google Cloud Text-to-Speech.
 
 Put images in a folder such as `photos/`, then run:
 
@@ -104,10 +105,17 @@ must have their own credentials configured if they differ.
 
 ### Google
 
-Set `AI_PROVIDER=google` and configure `GOOGLE_CLOUD_PROJECT`. The application uses Vertex AI
-Gemini for image understanding and content generation, and Google Cloud Text-to-Speech for
-narration. Configure Google Application Default Credentials in the environment where the pipeline
-runs. Relevant model and region settings are in `.env.example`.
+Set `AI_PROVIDER=google` and configure `GEMINI_API_KEY` plus `GEMINI_TEXT_MODEL_ID` for the Gemini
+Developer API. Use `GEMINI_TEXT_MODEL_ID=gemini-3.5-flash-lite` unless you explicitly choose another
+model. For Vertex AI instead, leave `GEMINI_API_KEY` empty and set `GOOGLE_CLOUD_PROJECT`; configure
+Google Application Default Credentials and optionally `GEMINI_LOCATION`. Google Cloud
+Text-to-Speech still requires Google project credentials. Relevant settings are in `.env.example`.
+For Cloud TTS, `TTS_MODEL` defaults to `gemini-3.1-flash-tts-preview`. It may be changed to
+`gemini-2.5-flash-tts`, `gemini-2.5-pro-tts`, or `gemini-2.5-flash-lite-preview-tts`. The
+`gemini-3.8-flash-tts` and `gemini-3.8-flash-lite-tts` models are Agent Platform models and are not
+available through the Cloud Text-to-Speech API.
+See [Google Cloud Gemini-TTS documentation](https://docs.cloud.google.com/text-to-speech/docs/gemini-tts)
+for regional availability, voices, languages, and API limits.
 
 ### OpenRouter
 
@@ -137,23 +145,28 @@ are recognized from their saved artifacts, allowing work to resume without repea
 stages. To make a code change produce different outputs for existing inputs, update
 `PIPELINE_VERSION` in `video_pipeline/jobs.py`.
 
-## Durable runs with Dagster, PostgreSQL, and MinIO
+## Durable runs with Dagster, PostgreSQL, and Silo/MinIO
 
-The included Compose setup starts PostgreSQL and MinIO for local orchestration. It is for local
-development; replace its sample credentials before using shared or production infrastructure.
+The included Compose setup can start `pgsql18_vector` for PostgreSQL/PostGIS and Silo/MinIO for
+object storage. `dev_start.sh` checks `pgsql18_vector`: it starts an existing stopped container or
+creates and starts it from Compose, then ensures `agent_video` and `dagster` exist. It is for local
+development; replace the sample credentials before using shared or production infrastructure.
 
 1. In `.env`, configure the storage settings for the Compose services:
 
    ```dotenv
-   DATABASE_URL=postgresql://video:video@localhost:5432/video
-   DAGSTER_PG_URL=postgresql://video:video@localhost:5432/dagster
+   PG_DSN=postgresql://postgres:password@localhost:5433/agent_video
+   DATABASE_URL=postgresql://postgres:password@localhost:5433/agent_video
+   DAGSTER_PG_URL=postgresql://postgres:password@localhost:5433/dagster
    S3_BUCKET=videos
    S3_ENDPOINT_URL=http://localhost:9000
    S3_CREATE_BUCKET=true
    ```
 
-   Keep the `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` values aligned with the MinIO
-   credentials in `docker-compose.yml`. For AWS S3, omit `S3_ENDPOINT_URL` and provision the
+   Keep `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` aligned with `MINIO_ROOT_USER` and
+   `MINIO_ROOT_PASSWORD`. `.env.example` includes the values for the local Silo/MinIO-compatible
+   service. Silo is an S3-compatible replacement for the containerized MinIO service; set
+   `SILO_VERSION` to pin a specific release. For AWS S3, omit `S3_ENDPOINT_URL` and provision the
    bucket with your infrastructure tooling.
 
 2. Start the services:
@@ -248,6 +261,11 @@ running Dagster deployment.
 - **FFmpeg has no `subtitles` filter:** install an FFmpeg build compiled with `libass`.
 - **Google reports a missing project:** set `GOOGLE_CLOUD_PROJECT` and configure valid Google
   Application Default Credentials.
+- **Google reports an expired or revoked refresh token:** set `GEMINI_API_KEY` to use the
+  Gemini Developer API, or refresh user ADC with
+  `gcloud auth application-default login --project leocdp`.
+- **Google service-account ADC fails:** set `GOOGLE_APPLICATION_CREDENTIALS` to a valid service-account
+  JSON key file and verify that the account can use Gemini and Text-to-Speech.
 - **OpenRouter reports a missing API key:** set `OPENROUTER_API_KEY` in `.env` or the process
   environment.
 - **`--submit-only` rejects the storage configuration:** set both `DATABASE_URL` and `S3_BUCKET`;

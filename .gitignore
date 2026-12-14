@@ -10,3 +10,5 @@ output/
 /.telemetry/
 .pytest_cache/
 graphify-out
+
+photos
