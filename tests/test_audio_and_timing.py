@@ -1,0 +1,30 @@
+from pathlib import Path
+
+import pytest
+from conftest import FakeTTS, responses, wav_bytes
+
+from video_pipeline.audio import NarrationBuilder, Pcm
+from video_pipeline.config import Settings
+from video_pipeline.models import NarrationPlan, SegmentAudio
+
+
+def test_timeline_is_contiguous_and_sample_accurate(tmp_path, request_factory):
+    settings = Settings(sentence_pause=0.1, scene_tail=0.2, min_scene=2.0)
+    narration = NarrationBuilder(FakeTTS(0.5), settings).build(
+        responses()[NarrationPlan], request_factory(), tmp_path / "a")
+    first, second = narration.segments[:2]
+    assert first.duration == pytest.approx(2.0)          # padded to MIN_SCENE_SECONDS
+    assert first.sentences[1].start == pytest.approx(0.6)
+    assert second.start == pytest.approx(first.end)
+    assert Pcm.from_wav(narration.path.read_bytes()).duration == pytest.approx(narration.duration)
+
+
+def test_frame_rounding_does_not_accumulate():
+    segments = [SegmentAudio(i, Path("x"), i * 3.0166, 3.0166, ()) for i in range(100)]
+    frames = sum(s.frame_count(30) for s in segments)
+    assert abs(frames / 30 - 301.66) <= 1 / 30
+
+
+def test_mismatched_audio_formats_are_rejected():
+    with pytest.raises(ValueError, match="format mismatch"):
+        Pcm.from_wav(wav_bytes(0.1, 24000)) + Pcm.from_wav(wav_bytes(0.1, 16000))

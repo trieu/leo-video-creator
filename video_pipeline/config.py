@@ -1,0 +1,125 @@
+"""Runtime settings, request validation, language and profile tables."""
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass, field, fields
+
+SUPPORTED_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"})
+THINKING_LEVELS = ("LOW", "MEDIUM", "HIGH")
+
+LANGUAGES = {
+    "vi": ("Vietnamese", "vi-VN"), "en": ("English", "en-US"), "ja": ("Japanese", "ja-JP"),
+    "ko": ("Korean", "ko-KR"), "zh": ("Chinese", "cmn-CN"), "fr": ("French", "fr-FR"),
+    "de": ("German", "de-DE"), "es": ("Spanish", "es-ES"), "th": ("Thai", "th-TH"),
+    "id": ("Indonesian", "id-ID"),
+}
+
+
+@dataclass(frozen=True)
+class Profile:
+    label: str
+    goal: str
+    voice: str
+
+
+PROFILES = {
+    "learning": Profile(
+        "Educational explainer",
+        "Explain concepts progressively using plain language, concrete examples, causal links and memorable takeaways.",
+        "A clear, warm educator. Natural pauses. Emphasize key concepts without sounding theatrical."),
+    "creative_ad": Profile(
+        "Creative advertising",
+        "Build a persuasive narrative with a strong hook, audience need, value, evidence and CTA. Never invent claims or product specifications.",
+        "Confident, expressive commercial narrator. Energetic but credible."),
+    "business_report": Profile(
+        "Business report",
+        "Explain verified context, metrics, findings, implications, risks and next steps. Never invent or estimate KPIs.",
+        "Measured executive presenter. Enunciate numbers and units carefully."),
+    "book_summary": Profile(
+        "Book summary",
+        "Explain thesis, concepts, relationships, applications and takeaways using only supplied source evidence. Do not infer contents from a cover.",
+        "Thoughtful educator. Calm pace, clear conceptual emphasis."),
+}
+
+# Field name -> environment variable, where it differs from the upper-cased field name.
+_ENV_NAMES = {
+    "project_id": "GOOGLE_CLOUD_PROJECT", "tts_region": "GOOGLE_CLOUD_REGION",
+    "width": "VIDEO_WIDTH", "height": "VIDEO_HEIGHT", "fps": "VIDEO_FPS",
+    "scene_tail": "SCENE_TAIL_SECONDS", "min_scene": "MIN_SCENE_SECONDS",
+    "sentence_pause": "SENTENCE_PAUSE_SECONDS",
+}
+
+
+@dataclass(frozen=True)
+class Settings:
+    ai_provider: str = "google"             # google | openrouter
+    tts_provider: str = ""                  # empty = same as ai_provider
+    openrouter_api_key: str = field(default="", repr=False)
+    openrouter_base_url: str = "https://openrouter.ai/api/v1"
+    openrouter_model: str = "google/gemini-3.8-flash"
+    openrouter_tts_model: str = "google/gemini-2.5-flash-tts"
+    openrouter_pcm_rate: int = 24000
+    openrouter_reasoning: bool = True
+    http_timeout: float = 180.0
+    project_id: str = ""
+    gemini_location: str = "global"
+    gemini_model: str = "gemini-3.8-flash"
+    gemini_thinking_level: str = "LOW"      # vision + visual planning
+    narration_thinking_level: str = "MEDIUM"  # content + narration
+    tts_model: str = "gemini-2.5-flash-tts"
+    tts_region: str = "global"
+    tts_voice: str = "Kore"
+    tts_concurrency: int = 4
+    width: int = 1080
+    height: int = 1920
+    fps: int = 30
+    image_max_edge: int = 1400
+    image_media_resolution: str = "LOW"
+    ocr_media_resolution: str = "HIGH"
+    max_images: int = 40
+    voice_volume: float = 1.0
+    music_volume: float = 0.18
+    loudness_lufs: float = -14.0
+    sentence_pause: float = 0.12
+    scene_tail: float = 0.18
+    min_scene: float = 1.0
+    subtitle_font: str = "DejaVu Sans"
+    subtitle_font_size: int = 72
+    subtitle_margin_v: int = 430
+    subtitle_outline: int = 5
+    card_font_path: str = ""
+    supersample: int = 2
+    overlay_fade: float = 0.35
+    video_preset: str = "medium"
+    video_crf: int = 18
+    max_retries: int = 3
+
+    def __post_init__(self) -> None:
+        if self.width < 64 or self.height < 64 or self.width % 2 or self.height % 2:
+            raise ValueError("VIDEO_WIDTH and VIDEO_HEIGHT must be even numbers >= 64")
+        if self.fps < 1 or self.supersample < 1 or self.tts_concurrency < 1 or self.max_retries < 1:
+            raise ValueError("fps, supersample, tts_concurrency and max_retries must be >= 1")
+        for level in (self.gemini_thinking_level, self.narration_thinking_level):
+            if level not in THINKING_LEVELS:
+                raise ValueError(f"Thinking level must be one of {THINKING_LEVELS}, got {level!r}")
+        for res in (self.image_media_resolution, self.ocr_media_resolution):
+            if res not in THINKING_LEVELS:
+                raise ValueError(f"Invalid media resolution: {res}")
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str] | None = None) -> Settings:
+        env = os.environ if env is None else env
+        values = {}
+        for f in fields(cls):
+            raw = env.get(_ENV_NAMES.get(f.name, f.name.upper()))
+            if raw is None or raw == "":
+                continue
+            kind = type(f.default)
+            value = raw.strip().lower() in ("1", "true", "yes", "on") if kind is bool else kind(raw)
+            if f.name.endswith("_provider"):
+                value = value.lower()
+            if f.name.endswith(("thinking_level", "media_resolution")):
+                value = value.upper()
+            values[f.name] = value
+        return cls(**values)

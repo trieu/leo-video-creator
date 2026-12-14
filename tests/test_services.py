@@ -1,0 +1,90 @@
+import pytest
+from conftest import FakeLLM, FakeTTS, responses, scene
+
+from storage import LocalArtifactStore
+from video_pipeline.ai import CachingTTS
+from video_pipeline.ai.base import with_retry
+from video_pipeline.config import Settings
+from video_pipeline.models import NarrationPlan, VisionResult, VisualPlan
+from video_pipeline.prompts import PromptRunner, PromptTask, VisualPlanPrompt
+
+
+class ApiError(Exception):
+    def __init__(self, code):
+        self.code = code
+
+
+def test_retry_only_transient_errors():
+    calls = []
+
+    def flaky():
+        calls.append(1)
+        if len(calls) < 3:
+            raise ApiError(429)
+        return "ok"
+
+    assert with_retry(flaky, 3, sleep=lambda _: None) == "ok"
+
+    def denied():
+        calls.append(1)
+        raise ApiError(403)
+
+    calls.clear()
+    with pytest.raises(ApiError):
+        with_retry(denied, 3, sleep=lambda _: None)
+    assert len(calls) == 1
+
+
+def test_tts_cache_is_keyed_by_voice(tmp_path):
+    inner = FakeTTS(0.05)
+    tts = CachingTTS(inner, LocalArtifactStore(tmp_path))
+    for voice in ("Kore", "Kore", "Puck"):
+        tts.synthesize("hi", "en-US", voice, "calm")
+    assert len(inner.calls) == 2
+
+
+def test_planner_retries_with_feedback_then_succeeds(request_factory):
+    table = responses()
+    bad = VisualPlan(style="s", scenes=[scene(1, "image", 9), scene(2), scene(3)])
+    table[VisualPlan] = [bad, table[VisualPlan]]
+    llm, usage = FakeLLM(table), []
+    task = VisualPlanPrompt(request_factory(), Settings(), table[NarrationPlan], table[VisionResult], [_Asset()])
+    assert PromptRunner(llm, usage).run(task).scenes[0].image_index == 0
+    assert "Invalid image index" in llm.prompts[1] and len(usage) == 2
+
+
+def test_malformed_json_is_retried_and_still_counted(request_factory):
+    table = responses()
+    table[VisualPlan] = ["not json", "```json\n" + table[VisualPlan].model_dump_json() + "\n```"]
+    llm, usage = FakeLLM(table), []
+    task = VisualPlanPrompt(request_factory(), Settings(), table[NarrationPlan], table[VisionResult], [_Asset()])
+    assert len(PromptRunner(llm, usage).run(task).scenes) == 3
+    assert len(usage) == 2
+
+
+def test_prompt_base_class_is_abstract(request_factory):
+    with pytest.raises(TypeError):
+        PromptTask(request_factory(), Settings())
+
+
+class _Asset:
+    def manifest(self):
+        return {"i": 0}
+
+
+def test_settings_from_env():
+    s = Settings.from_env({"VIDEO_WIDTH": "720", "GOOGLE_CLOUD_PROJECT": "p", "SCENE_TAIL_SECONDS": "0.5",
+                           "GEMINI_THINKING_LEVEL": "high"})
+    assert (s.width, s.project_id, s.scene_tail, s.gemini_thinking_level) == (720, "p", 0.5, "HIGH")
+
+
+@pytest.mark.parametrize("env", [{"VIDEO_WIDTH": "1081"}, {"GEMINI_THINKING_LEVEL": "MAX"}])
+def test_settings_reject_bad_values(env):
+    with pytest.raises(ValueError):
+        Settings.from_env(env)
+
+
+@pytest.mark.parametrize("override", [{"language": "xx"}, {"video_type": "xx"}, {"topic": " "}])
+def test_request_validation(request_factory, override):
+    with pytest.raises(ValueError):
+        request_factory(**override)

@@ -1,0 +1,21 @@
+[project]
+name = "gemini-video-pipeline"
+version = "3.0.0"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "tests"]
+addopts = "-q --strict-markers"
+markers = ["integration: runs real FFmpeg (deselect with -m 'not integration')"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E501", "B905"]  # long prompt strings; zip lengths are equal by construction
+
+[tool.dagster]
+module_name = "orchestration.dagster.definitions"

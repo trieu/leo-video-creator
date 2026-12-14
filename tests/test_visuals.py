@@ -1,0 +1,42 @@
+import pytest
+from PIL import Image
+
+from video_pipeline.config import Settings
+from video_pipeline.visuals import MOTIONS, FontProvider, FrameComposer, ImageLibrary
+
+
+def test_wide_image_is_contained_not_cropped(tmp_path):
+    image = Image.new("RGB", (1600, 900), "white")
+    image.paste((255, 0, 0), (0, 0, 100, 900))   # left edge marker
+    image.paste((0, 0, 255), (1500, 0, 1600, 900))
+    image.save(tmp_path / "wide.png")
+    settings = Settings(width=540, height=960, supersample=1)
+    frame = FrameComposer(settings, FontProvider("en")).image_background(tmp_path / "wide.png")
+    colours = {c for _, c in frame.getcolors(frame.width * frame.height)}
+    assert frame.size == (540, 960)
+    assert (255, 0, 0) in colours and (0, 0, 255) in colours
+
+
+def test_exif_rotation_and_natural_order(tmp_path):
+    exif = Image.Exif()
+    exif[0x0112] = 6  # rotate 90 degrees
+    Image.new("RGB", (80, 40)).save(tmp_path / "img10.jpg", exif=exif)
+    Image.new("RGB", (80, 40)).save(tmp_path / "img2.jpg")
+    assets = ImageLibrary(Settings()).load(tmp_path, tmp_path / "work")
+    assert [a.name for a in assets] == ["img2.jpg", "img10.jpg"]
+    assert (assets[1].width, assets[1].height) == (40, 80)
+
+
+def test_zoom_spans_the_whole_scene_however_long():
+    assert "(on/599)" in MOTIONS["zoom_in"].filter(600, 1080, 1920, 30)
+
+
+def test_japanese_prefers_a_cjk_font():
+    assert "CJK" in FontProvider("ja").candidates(True)[0][0]
+
+
+def test_missing_glyphs_fail_loudly_instead_of_drawing_boxes(monkeypatch):
+    provider = FontProvider("th")
+    monkeypatch.setattr(provider, "supports", lambda font: False)
+    with pytest.raises(RuntimeError, match="CARD_FONT_PATH"):
+        provider.get(20)

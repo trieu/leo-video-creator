@@ -1,0 +1,257 @@
+"""Image preparation, text overlays, camera motion and per-scene rendering."""
+from __future__ import annotations
+
+import logging
+import re
+import shutil
+import subprocess
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
+
+from .config import SUPPORTED_EXTENSIONS, Settings
+from .media import FFmpeg
+from .models import ImageAsset, VisualScene
+from .text import wrap
+
+log = logging.getLogger(__name__)
+CARD_TOP, CARD_BOTTOM = (18, 22, 30), (32, 42, 62)
+# A character every usable font for that language must have.
+GLYPH_SAMPLES = {"ja": "あ", "ko": "한", "zh": "中", "th": "ก", "vi": "ệ"}
+
+
+def natural_key(path: Path):
+    return [int(x) if x.isdigit() else x.lower() for x in re.split(r"(\d+)", path.name)]
+
+
+def open_upright(path: Path) -> Image.Image:
+    """RGB image with EXIF rotation applied (phone photos)."""
+    with Image.open(path) as im:
+        return ImageOps.exif_transpose(im).convert("RGB")
+
+
+class ImageLibrary:
+    def __init__(self, settings: Settings):
+        self.settings = settings
+
+    def load(self, input_dir: Path, work_dir: Path) -> list[ImageAsset]:
+        if not input_dir.is_dir():
+            raise FileNotFoundError(f"Input directory not found: {input_dir}")
+        files = sorted((p for p in input_dir.iterdir()
+                        if p.is_file() and p.suffix.lower() in SUPPORTED_EXTENSIONS), key=natural_key)
+        if len(files) > self.settings.max_images:
+            raise ValueError(f"Image count {len(files)} exceeds MAX_IMAGES={self.settings.max_images}")
+        work_dir.mkdir(parents=True, exist_ok=True)
+        assets = []
+        for i, source in enumerate(files):
+            image = open_upright(source)
+            image.thumbnail((self.settings.image_max_edge,) * 2, Image.Resampling.LANCZOS)
+            target = work_dir / f"image_{i:03d}.jpg"
+            image.save(target, "JPEG", quality=90, optimize=True)
+            assets.append(ImageAsset(i, source.name, source.resolve(), target.resolve(), *image.size))
+        if not assets:
+            log.warning("No images supplied: visuals will be concept cards only")
+        return assets
+
+
+class FontProvider:
+    """Pick a font that actually has glyphs for the narration language."""
+
+    _CJK_INDEX = {"ja": 0, "ko": 1, "zh": 2}  # face order inside NotoSansCJK-*.ttc
+
+    def __init__(self, language: str, override: str = ""):
+        self.language, self.override = language, override
+
+    def candidates(self, bold: bool) -> list[tuple[str, int]]:
+        weight = "Bold" if bold else "Regular"
+        found = [(self.override, 0)] if self.override else []
+        if self.language in self._CJK_INDEX:
+            index = self._CJK_INDEX[self.language]
+            found += [(f"/usr/share/fonts/opentype/noto/NotoSansCJK-{weight}.ttc", index),
+                      ("/System/Library/Fonts/PingFang.ttc", 0), ("C:/Windows/Fonts/msyh.ttc", 0)]
+        if self.language == "th":
+            found += [(f"/usr/share/fonts/truetype/noto/NotoSansThai-{weight}.ttf", 0),
+                      ("/usr/share/fonts/truetype/tlwg/Garuda-Bold.ttf", 0), ("C:/Windows/Fonts/leelawui.ttf", 0)]
+        dejavu = "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
+        return found + [(f"/usr/share/fonts/truetype/dejavu/{dejavu}", 0),
+                        (f"/usr/share/fonts/truetype/noto/NotoSans-{weight}.ttf", 0),
+                        ("/System/Library/Fonts/Supplemental/Arial Unicode.ttf", 0),
+                        ("C:/Windows/Fonts/arial.ttf", 0)]
+
+    def system_match(self) -> list[tuple[str, int]]:
+        """Ask fontconfig for any installed font covering this language."""
+        if not shutil.which("fc-match"):
+            return []
+        lang = "zh-cn" if self.language == "zh" else self.language
+        out = subprocess.run(["fc-match", "-f", "%{file}\n%{index}", f"sans:lang={lang}:weight=bold"],
+                             capture_output=True, text=True).stdout.split("\n")
+        return [(out[0], int(out[1]))] if len(out) == 2 and out[0] else []
+
+    def supports(self, font) -> bool:
+        sample = GLYPH_SAMPLES.get(self.language)
+        if not sample:
+            return True
+        missing = font.getmask("\U0010ffff")
+        glyph = font.getmask(sample)
+        return (glyph.size, bytes(glyph)) != (missing.size, bytes(missing))
+
+    def get(self, size: int, bold: bool = True):
+        for source in (self.candidates(bold), self.system_match()):
+            for path, index in source:
+                if Path(path).exists():
+                    font = ImageFont.truetype(path, size, index=index)
+                    if self.supports(font):
+                        return font
+        raise RuntimeError(f"No installed font can draw {self.language!r} text. "
+                           "Install a Noto font for it or set CARD_FONT_PATH.")
+
+
+class FrameComposer:
+    def __init__(self, settings: Settings, fonts: FontProvider):
+        self.settings, self.fonts = settings, fonts
+        self.size = (settings.width, settings.height)
+
+    def image_background(self, source: Path) -> Image.Image:
+        """Fill the frame if little is lost; otherwise show the whole image over a blurred copy."""
+        s = self.settings
+        w, h = s.width * s.supersample, s.height * s.supersample
+        image = open_upright(source)
+        ratio = (image.width / image.height) / (w / h)
+        if min(ratio, 1 / ratio) >= 0.8:
+            return ImageOps.fit(image, (w, h), Image.Resampling.LANCZOS)
+        small = ImageOps.fit(image, (max(2, s.width // 8), max(2, s.height // 8)))
+        backdrop = small.filter(ImageFilter.GaussianBlur(6)).resize((w, h), Image.Resampling.BICUBIC)
+        backdrop = ImageEnhance.Brightness(backdrop).enhance(0.45)
+        # Safe area: below the title panel, above the subtitles, with room for camera motion.
+        subtitle_top = 1 - (s.subtitle_margin_v / 1920) - 3 * s.subtitle_font_size / 1920
+        top, bottom = int(h * 0.25), int(h * max(0.62, min(0.92, subtitle_top)))
+        front = ImageOps.contain(image, (int(w * 0.85), bottom - top), Image.Resampling.LANCZOS)
+        backdrop.paste(front, ((w - front.width) // 2, top + (bottom - top - front.height) // 2))
+        return backdrop
+
+    def card_background(self) -> Image.Image:
+        gradient = Image.new("RGB", (1, 2))
+        gradient.putpixel((0, 0), CARD_TOP)
+        gradient.putpixel((0, 1), CARD_BOTTOM)
+        return gradient.resize(self.size, Image.Resampling.BILINEAR)
+
+    def _lines(self, draw, text, font, max_width, limit) -> list[str]:
+        lines = wrap(text, max_width, lambda t: draw.textlength(t, font=font))
+        if len(lines) > limit:
+            lines = lines[:limit]
+            lines[-1] = lines[-1].rstrip(".,;:") + "…"
+        return lines
+
+    def _block(self, draw, lines: Sequence[str], font, x: int, y: int, fill, leading: float = 1.25) -> int:
+        for line in lines:
+            draw.text((x, y), line, font=font, fill=fill, stroke_width=2, stroke_fill=(0, 0, 0, 180))
+            y += int(font.size * leading)
+        return y
+
+    def title_overlay(self, scene: VisualScene) -> Image.Image:
+        w, h = self.size
+        unit = min(h, w * 16 // 9)
+        overlay = Image.new("RGBA", self.size, (0, 0, 0, 0))
+        draw = ImageDraw.Draw(overlay)
+        panel = int(h * 0.27)
+        for y in range(panel):
+            draw.line((0, y, w, y), fill=(0, 0, 0, int(200 * (1 - y / panel))))
+        margin, y = int(w * 0.065), int(h * 0.045)
+        if scene.highlight:
+            font = self.fonts.get(max(10, int(unit * 0.025)))
+            text = self._lines(draw, scene.highlight, font, w - 2 * margin - 24, 1)
+            if text:
+                box = draw.textbbox((margin + 12, y), text[0], font=font)
+                draw.rounded_rectangle((margin, box[1] - 10, box[2] + 12, box[3] + 10), radius=12,
+                                       fill=(255, 255, 255, 40))
+                draw.text((margin + 12, y), text[0], font=font, fill=(255, 230, 130, 255))
+                y = box[3] + int(unit * 0.025)
+        for text, size, bold, color in ((scene.title, 0.045, True, "white"),
+                                        (scene.caption, 0.024, False, (240, 240, 240, 255))):
+            font = self.fonts.get(max(10, int(unit * size)), bold)
+            y = self._block(draw, self._lines(draw, text, font, w - 2 * margin, 2), font, margin, y, color)
+        return overlay
+
+    def card_overlay(self, scene: VisualScene) -> Image.Image:
+        w, h = self.size
+        unit = min(h, w * 16 // 9)
+        overlay = Image.new("RGBA", self.size, (0, 0, 0, 0))
+        draw = ImageDraw.Draw(overlay)
+        margin = int(w * 0.10)
+        top, bottom = int(h * 0.10), int(h * 0.64)
+        scale = 1.0
+        while True:  # shrink until the text clears the subtitle area
+            blocks = []
+            for text, size, bold, color in ((scene.highlight, 0.040, True, (255, 210, 110, 255)),
+                                            (scene.title, 0.062, True, "white"),
+                                            (scene.caption, 0.032, False, (205, 215, 225, 255))):
+                font = self.fonts.get(max(8, int(unit * size * scale)), bold)
+                lines = self._lines(draw, text, font, w - 2 * margin, 3)
+                if lines:
+                    blocks.append((lines, font, color))
+            gap = int(unit * 0.03 * scale)
+            height = sum(len(t) * int(f.size * 1.25) + gap for t, f, _ in blocks)
+            if height <= bottom - top or scale < 0.5:
+                break
+            scale -= 0.1
+        y = top + max(0, (bottom - top - height) // 2)
+        draw.rectangle((margin, y - gap, margin + int(w * 0.12), y - gap + max(3, h // 240)),
+                       fill=(255, 210, 110, 255))
+        for lines, font, color in blocks:
+            y = self._block(draw, lines, font, margin, y + gap // 2, color) + gap // 2
+        return overlay
+
+
+@dataclass(frozen=True)
+class Motion:
+    """zoompan expressions; `{p}` is eased progress 0..1 spanning the whole scene."""
+    zoom: str = "1"
+    x: str = "iw/2-iw/zoom/2"
+    y: str = "ih/2-ih/zoom/2"
+
+    def filter(self, frames: int, width: int, height: int, fps: int) -> str:
+        t = f"(on/{max(1, frames - 1)})"
+        p = f"({t}*{t}*(3-2*{t}))"
+        z, x, y = (e.replace("{p}", p) for e in (self.zoom, self.x, self.y))
+        return f"zoompan=z='{z}':x='{x}':y='{y}':d={frames}:s={width}x{height}:fps={fps}"
+
+
+MOTIONS = {
+    "static": Motion(),
+    "zoom_in": Motion(zoom="1+0.08*{p}"),
+    "zoom_out": Motion(zoom="1.08-0.08*{p}"),
+    "pan_left": Motion(zoom="1.08", x="(iw-iw/zoom)*(1-{p})"),
+    "pan_right": Motion(zoom="1.08", x="(iw-iw/zoom)*{p}"),
+}
+
+
+class SceneRenderer:
+    def __init__(self, settings: Settings, composer: FrameComposer, ffmpeg: FFmpeg):
+        self.settings, self.composer, self.ffmpeg = settings, composer, ffmpeg
+
+    def render(self, scene: VisualScene, images: Sequence[ImageAsset], frames: int,
+               index: int, render_dir: Path) -> Path:
+        s = self.settings
+        if scene.visual_type == "image":
+            background = self.composer.image_background(images[scene.image_index].path)
+            overlay, motion = self.composer.title_overlay(scene), MOTIONS[scene.motion]
+        else:
+            background = self.composer.card_background()
+            overlay, motion = self.composer.card_overlay(scene), MOTIONS["static"]
+        bg_path = render_dir / f"background_{index:03d}.png"
+        overlay_path = render_dir / f"overlay_{index:03d}.png"
+        background.save(bg_path, compress_level=1)
+        overlay.save(overlay_path, compress_level=1)
+        output = render_dir / f"visual_{index:03d}.mp4"
+        fade = f",fade=t=in:st=0:d={s.overlay_fade}:alpha=1" if s.overlay_fade > 0 else ""
+        graph = (f"[0:v]{motion.filter(frames, s.width, s.height, s.fps)},setsar=1[bg];"
+                 f"[1:v]format=rgba{fade}[fg];"
+                 "[bg][fg]overlay=0:0:format=auto,format=yuv420p[v]")
+        self.ffmpeg.run([
+            "-i", str(bg_path), "-loop", "1", "-framerate", str(s.fps), "-i", str(overlay_path),
+            "-filter_complex", graph, "-map", "[v]", "-frames:v", str(frames), "-an",
+            # Near-lossless intermediate: the final pass does the only lossy delivery encode.
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-r", str(s.fps), str(output)])
+        return output

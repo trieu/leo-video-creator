@@ -1,0 +1,16 @@
+langgraph>=1.0.0
+google-genai>=2.33.0
+google-cloud-texttospeech>=2.29.0
+google-api-core>=2.25.0
+pydantic>=2.10.0
+python-dotenv>=1.0.1
+Pillow>=11.0.0
+typing-extensions>=4.12.0
+
+httpx>=0.28
+langgraph-checkpoint-postgres>=3.0
+psycopg[binary]>=3.2
+boto3>=1.35
+dagster>=1.11,<2
+dagster-webserver>=1.11,<2
+dagster-postgres>=0.27

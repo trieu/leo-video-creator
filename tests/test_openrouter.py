@@ -1,0 +1,82 @@
+import base64
+import json
+
+import httpx
+import pytest
+from conftest import responses
+from PIL import Image
+
+from video_pipeline.ai.base import is_transient
+from video_pipeline.ai.openrouter import OpenRouterError, OpenRouterLLM, OpenRouterTTS
+from video_pipeline.audio import Pcm
+from video_pipeline.models import VisionResult
+
+
+def client(handler):
+    return httpx.Client(base_url="https://openrouter.ai/api/v1/", transport=httpx.MockTransport(handler))
+
+
+def test_llm_sends_schema_image_and_reasoning(tmp_path):
+    Image.new("RGB", (8, 8)).save(tmp_path / "a.jpg")
+    seen = {}
+
+    def handler(request):
+        seen.update(path=request.url.path, body=json.loads(request.content))
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": responses()[VisionResult].model_dump_json()}}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15, "cost": 0.001}})
+
+    result, usage = OpenRouterLLM(client(handler), "google/x").generate(
+        "p", VisionResult, images=[tmp_path / "a.jpg"], media="HIGH", thinking="MEDIUM")
+    body = seen["body"]
+    assert seen["path"] == "/api/v1/chat/completions"
+    assert body["response_format"]["json_schema"]["strict"] is True
+    assert body["reasoning"] == {"effort": "medium"} and body["provider"]["require_parameters"]
+    url = body["messages"][0]["content"][1]["image_url"]["url"]
+    assert base64.b64decode(url.split(",")[1]) == (tmp_path / "a.jpg").read_bytes()
+    assert result.image_facts[0].i == 0 and usage["cost"] == 0.001
+
+
+def _objects(node):
+    if isinstance(node, dict):
+        if node.get("type") == "object":
+            yield node
+        for value in node.values():
+            yield from _objects(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _objects(value)
+
+
+@pytest.mark.parametrize("schema", list(responses()))
+def test_every_schema_meets_strict_mode_rules(schema):
+    for node in _objects(schema.model_json_schema()):
+        assert node["additionalProperties"] is False
+        assert set(node["required"]) == set(node["properties"])
+
+
+@pytest.mark.parametrize("status,body,transient", [
+    (429, {"error": {"message": "slow down"}}, True),
+    (401, {"error": {"message": "bad key"}}, False),
+    (200, {"error": {"code": 502, "message": "upstream"}}, True),
+])
+def test_errors_are_classified(status, body, transient):
+    llm = OpenRouterLLM(client(lambda _: httpx.Response(status, json=body)), "m", max_retries=1)
+    with pytest.raises(OpenRouterError) as caught:
+        llm.generate("p", VisionResult)
+    assert is_transient(caught.value) is transient
+
+
+@pytest.mark.parametrize("content_type,rate", [("audio/pcm", 24000), ("audio/pcm;rate=16000", 16000)])
+def test_tts_wraps_pcm_as_wav(content_type, rate):
+    seen = {}
+
+    def handler(request):
+        seen.update(json.loads(request.content))
+        return httpx.Response(200, content=bytes(rate), headers={"content-type": content_type})
+
+    audio = OpenRouterTTS(client(handler), "tts").synthesize("hi", "vi-VN", "Kore", "calm")
+    pcm = Pcm.from_wav(audio)
+    assert pcm.rate == rate and pcm.duration == pytest.approx(0.5)
+    assert seen == {"model": "tts", "input": "hi", "voice": "Kore", "instructions": "calm",
+                    "response_format": "pcm"}

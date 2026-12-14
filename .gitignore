@@ -1,0 +1,11 @@
+.env
+.venv/
+__pycache__/
+.video_store/
+output/
+/storage_local/
+/history/
+/logs/
+/schedules/
+/.telemetry/
+.pytest_cache/

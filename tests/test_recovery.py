@@ -1,0 +1,92 @@
+"""Deduplication, locking, checkpoint resume and idempotency, on both backends."""
+import pytest
+from conftest import png_bytes
+
+from video_pipeline.jobs import JobSpec
+from video_pipeline.models import VisualPlan
+from video_pipeline.service import JobBusy
+from video_pipeline.visuals import SceneRenderer
+
+pytestmark = pytest.mark.integration
+
+
+def test_identical_requests_share_one_job(env):
+    first, created = env.submit()
+    second, created_again = env.submit()
+    assert created and not created_again and first.job_id == second.job_id
+    for change in ({"images": [("1.png", png_bytes("red"))]}, {"voice": "Puck"}, {"revision": "2"}):
+        assert env.submit(**change)[0].job_id != first.job_id
+
+
+def test_job_id_ignores_operational_settings_and_secrets(env):
+    first = env.submit()[0]
+    env.settings = type(env.settings)(**{**env.settings.__dict__, "openrouter_api_key": "sk-x", "max_retries": 9})
+    assert env.submit()[0].job_id == first.job_id
+    assert "sk-x" not in str(env.jobs.get(first.job_id).spec)
+
+
+def test_failed_job_resumes_without_repeating_ai_calls(env):
+    good, original = env.llm.table[VisualPlan], env.llm._complete
+    failures = [RuntimeError("provider down")]
+
+    def complete(request):
+        if request.schema is VisualPlan and failures:
+            env.llm.prompts.append(request.prompt)
+            raise failures.pop()
+        return original(request)
+
+    env.llm.table[VisualPlan], env.llm._complete = good, complete
+    record, _ = env.submit()
+    with pytest.raises(RuntimeError, match="provider down"):
+        env.service().execute(record.job_id)
+    assert env.jobs.get(record.job_id).status == "failed"
+    assert len(env.llm.prompts) == 4 and not env.tts.calls
+
+    snapshot = env.service().pipeline(JobSpec.model_validate(record.spec)).build_graph(env.saver).get_state(
+        {"configurable": {"thread_id": record.job_id}})
+    assert snapshot.next == ("plan_visuals",)          # LangGraph checkpoint points at the failed node
+
+    env.service().execute(record.job_id)
+    assert len(env.llm.prompts) == 5                   # only plan_visuals ran again
+    done = env.jobs.get(record.job_id)
+    assert done.status == "succeeded" and done.attempts == 2 and done.error is None
+
+
+def test_render_resumes_scene_by_scene_and_tts_is_not_repeated(env, monkeypatch):
+    original, rendered = SceneRenderer.render, []
+
+    def crash_on_third(self, scene, images, frames, index, directory):
+        if index == 3 and 3 not in rendered:
+            rendered.append(3)
+            raise OSError("disk full")
+        rendered.append(index)
+        return original(self, scene, images, frames, index, directory)
+
+    monkeypatch.setattr(SceneRenderer, "render", crash_on_third)
+    record, _ = env.submit()
+    with pytest.raises(OSError):
+        env.service().execute(record.job_id)
+    llm_calls, tts_calls = len(env.llm.prompts), len(env.tts.calls)
+    env.service().execute(record.job_id)
+    assert rendered == [1, 2, 3, 3]
+    assert (len(env.llm.prompts), len(env.tts.calls)) == (llm_calls, tts_calls)
+
+
+def test_finished_job_does_no_work_and_lost_checkpoint_is_harmless(env):
+    record, _ = env.submit()
+    first = env.service().execute(record.job_id)
+    calls = len(env.llm.prompts), len(env.tts.calls)
+    assert env.service().execute(record.job_id) == first
+    env.saver.delete_thread(record.job_id)
+    env.jobs.update(record.job_id, status="queued")
+    assert env.service().execute(record.job_id) == first
+    assert (len(env.llm.prompts), len(env.tts.calls)) == calls
+
+
+def test_two_workers_cannot_run_the_same_job(env):
+    record, _ = env.submit()
+    with env.jobs.lock(record.job_id) as held:
+        assert held
+        with pytest.raises(JobBusy):
+            env.service().execute(record.job_id)
+    assert not env.llm.prompts

@@ -1,0 +1,107 @@
+"""Sample-accurate narration timeline built from PCM WAV clips."""
+from __future__ import annotations
+
+import io
+import math
+import wave
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+
+from .ai import TTSProvider
+from .config import Settings
+from .jobs import JobSpec
+from .models import NarrationPlan, SegmentAudio, SentenceClip
+from .text import split_sentences
+
+
+@dataclass(frozen=True)
+class Pcm:
+    data: bytes
+    rate: int
+    channels: int = 1
+    width: int = 2
+
+    @property
+    def frame_size(self) -> int:
+        return self.channels * self.width
+
+    @property
+    def duration(self) -> float:
+        return len(self.data) / self.frame_size / self.rate
+
+    @property
+    def format(self) -> tuple[int, int, int]:
+        return self.rate, self.channels, self.width
+
+    @classmethod
+    def from_wav(cls, payload: bytes) -> Pcm:
+        with wave.open(io.BytesIO(payload)) as w:
+            pcm = cls(w.readframes(w.getnframes()), w.getframerate(), w.getnchannels(), w.getsampwidth())
+        if not pcm.data:
+            raise ValueError("Audio clip contains no samples")
+        return pcm
+
+    def silence(self, seconds: float) -> Pcm:
+        frames = max(0, math.ceil(seconds * self.rate))
+        return Pcm(bytes(frames * self.frame_size), *self.format)
+
+    def __add__(self, other: Pcm) -> Pcm:
+        if self.format != other.format:
+            raise ValueError(f"Audio format mismatch: {self.format} vs {other.format}")
+        return Pcm(self.data + other.data, *self.format)
+
+    def write(self, path: Path) -> Path:
+        with wave.open(str(path), "wb") as w:
+            w.setnchannels(self.channels)
+            w.setsampwidth(self.width)
+            w.setframerate(self.rate)
+            w.writeframes(self.data)
+        return path
+
+
+@dataclass(frozen=True)
+class Narration:
+    segments: tuple[SegmentAudio, ...]
+    path: Path
+    duration: float
+
+
+class NarrationBuilder:
+    def __init__(self, engine: TTSProvider, settings: Settings):
+        self.engine, self.settings = engine, settings
+
+    def build(self, plan: NarrationPlan, request: JobSpec, audio_dir: Path) -> Narration:
+        audio_dir.mkdir(parents=True, exist_ok=True)
+        texts = [split_sentences(s.narration) for s in plan.segments]
+
+        def speak(text: str) -> Pcm:
+            return Pcm.from_wav(self.engine.synthesize(text, request.locale, request.voice, request.profile.voice))
+
+        with ThreadPoolExecutor(self.settings.tts_concurrency) as pool:
+            clips = iter(list(pool.map(speak, [t for group in texts for t in group])))
+
+        segments: list[SegmentAudio] = []
+        full: Pcm | None = None
+        cursor = 0.0
+        for planned, sentences in zip(plan.segments, texts):
+            track: Pcm | None = None
+            timed = []
+            for text in sentences:
+                clip = next(clips)
+                if track is not None:
+                    track += track.silence(self.settings.sentence_pause)
+                offset = track.duration if track is not None else 0.0
+                timed.append(SentenceClip(text, cursor + offset, clip.duration))
+                track = clip if track is None else track + clip
+            if track is None:
+                raise ValueError(f"Segment {planned.segment_id} has no speakable text")
+            track += track.silence(max(self.settings.scene_tail, self.settings.min_scene - track.duration))
+            path = track.write(audio_dir / f"segment_{planned.segment_id:03d}.wav")
+            segments.append(SegmentAudio(planned.segment_id, path, cursor, track.duration,
+                                         tuple(timed), tuple(planned.emphasis_words)))
+            cursor += track.duration
+            full = track if full is None else full + track
+        if full is None:
+            raise ValueError("Narration plan has no segments")
+        return Narration(tuple(segments), full.write(audio_dir / "narration_full.wav"), full.duration)
