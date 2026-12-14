@@ -52,6 +52,10 @@ Put images in a folder such as `photos/`, then run:
   --output output/cdp.mp4
 ```
 
+<center>
+<img src="cdp-demo-screenshot.png" alt="cdp.mp4" height="450" />
+</center>
+
 `create-video.sh` validates the setup, forwards its arguments to `main.py`, and reports start,
 success, or failure status. To invoke the CLI directly after setup:
 
