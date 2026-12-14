@@ -110,26 +110,76 @@ Example with optional inputs:
 provider; if it is empty, the pipeline uses the same provider as `AI_PROVIDER`. Both providers
 must have their own credentials configured if they differ.
 
-### Google
+| Language/vision provider | Speech provider | Configuration |
+|---|---|---|
+| Gemini Developer API | Google Cloud TTS | `AI_PROVIDER=google`, `GEMINI_API_KEY=...`, `TTS_PROVIDER=google` |
+| Vertex AI | Google Cloud TTS | `AI_PROVIDER=google`, `GEMINI_API_KEY=`, `GOOGLE_CLOUD_PROJECT=...`, `TTS_PROVIDER=google` |
+| OpenRouter | OpenRouter | `AI_PROVIDER=openrouter`, `OPENROUTER_API_KEY=...`, `TTS_PROVIDER=openrouter` |
+| OpenRouter | Google Cloud TTS | `AI_PROVIDER=openrouter`, `OPENROUTER_API_KEY=...`, `TTS_PROVIDER=google` |
 
-Set `AI_PROVIDER=google` and configure `GEMINI_API_KEY` plus `GEMINI_TEXT_MODEL_ID` for the Gemini
-Developer API. Use `GEMINI_TEXT_MODEL_ID=gemini-3.5-flash-lite` unless you explicitly choose another
-model. For Vertex AI instead, leave `GEMINI_API_KEY` empty and set `GOOGLE_CLOUD_PROJECT`; configure
-Google Application Default Credentials and optionally `GEMINI_LOCATION`. Google Cloud
-Text-to-Speech still requires Google project credentials. Relevant settings are in `.env.example`.
-For Cloud TTS, `TTS_MODEL` defaults to `gemini-3.1-flash-tts-preview`. It may be changed to
-`gemini-2.5-flash-tts`, `gemini-2.5-pro-tts`, or `gemini-2.5-flash-lite-preview-tts`. The
-`gemini-3.8-flash-tts` and `gemini-3.8-flash-lite-tts` models are Agent Platform models and are not
-available through the Cloud Text-to-Speech API.
+### Gemini Developer API
+
+Use a Gemini API key for direct Gemini API authentication:
+
+```dotenv
+AI_PROVIDER=google
+GEMINI_API_KEY=your-gemini-api-key
+GEMINI_TEXT_MODEL_ID=gemini-3.5-flash-lite
+TTS_PROVIDER=google
+GOOGLE_CLOUD_PROJECT=your-gcp-project-id
+```
+
+`GEMINI_API_KEY` takes precedence over Application Default Credentials for text and vision.
+Google Cloud Text-to-Speech still requires Google project configuration and credentials.
+
+### Vertex AI
+
+To use Vertex AI instead, leave the Gemini Developer API key empty:
+
+```dotenv
+AI_PROVIDER=google
+GEMINI_API_KEY=
+GOOGLE_CLOUD_PROJECT=your-gcp-project-id
+GEMINI_LOCATION=global
+TTS_PROVIDER=google
+```
+
+Configure Google Application Default Credentials before running the pipeline:
+
+```bash
+gcloud auth application-default login --project your-gcp-project-id
+```
+
+### Google Cloud TTS model
+
+`TTS_MODEL` defaults to `gemini-3.1-flash-tts-preview`. Supported Cloud TTS choices include:
+
+- `gemini-3.1-flash-tts-preview`
+- `gemini-2.5-flash-tts`
+- `gemini-2.5-pro-tts`
+- `gemini-2.5-flash-lite-preview-tts`
+
+Gemini 3.8 TTS models are Agent Platform models and are not available through Cloud Text-to-Speech.
 See [Google Cloud Gemini-TTS documentation](https://docs.cloud.google.com/text-to-speech/docs/gemini-tts)
 for regional availability, voices, languages, and API limits.
 
 ### OpenRouter
 
-Set `AI_PROVIDER=openrouter` and provide `OPENROUTER_API_KEY`. The default base URL and model
-settings are in `.env.example`. Set `OPENROUTER_REASONING=false` for models that do not support
-reasoning options. OpenRouter text-to-speech expects raw PCM audio; `OPENROUTER_PCM_RATE` defaults
-to 24000 Hz.
+Use OpenRouter for language, vision, and optionally speech:
+
+```dotenv
+AI_PROVIDER=openrouter
+OPENROUTER_API_KEY=your-openrouter-api-key
+OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
+OPENROUTER_MODEL=google/gemini-3.8-flash
+TTS_PROVIDER=openrouter
+OPENROUTER_TTS_MODEL=google/gemini-2.5-flash-tts
+OPENROUTER_PCM_RATE=24000
+OPENROUTER_REASONING=true
+```
+
+Set `OPENROUTER_REASONING=false` for models that do not support reasoning options.
+OpenRouter speech uses raw PCM audio, so `OPENROUTER_PCM_RATE` should match the returned sample rate.
 
 To use one provider for generation and another for speech, set `AI_PROVIDER` and `TTS_PROVIDER`
 separately. For example, using OpenRouter for generation and Google for speech also requires
