@@ -12,6 +12,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
 from .config import SUPPORTED_EXTENSIONS, Settings
+from .jobs import SourceMetadata
 from .media import FFmpeg
 from .models import ImageAsset, VisualScene
 from .text import wrap
@@ -203,6 +204,21 @@ class FrameComposer:
             y = self._block(draw, lines, font, margin, y + gap // 2, color) + gap // 2
         return overlay
 
+    def opening_credit(self, overlay: Image.Image, metadata: SourceMetadata) -> Image.Image:
+        """Add fixed source attribution to the opening scene, above the subtitle safe area."""
+        w, h = self.size
+        unit = min(h, w * 16 // 9)
+        draw = ImageDraw.Draw(overlay)
+        font = self.fonts.get(max(9, int(unit * 0.018)))
+        y = int(h * 0.68)
+        for line in metadata.credit_lines():
+            text_width = draw.textlength(line, font=font)
+            x = max(0, (w - int(text_width)) // 2)
+            draw.text((x, y), line, font=font, fill=(245, 245, 245, 255),
+                      stroke_width=2, stroke_fill=(0, 0, 0, 220))
+            y += int(font.size * 1.25)
+        return overlay
+
 
 @dataclass(frozen=True)
 class Motion:
@@ -228,8 +244,10 @@ MOTIONS = {
 
 
 class SceneRenderer:
-    def __init__(self, settings: Settings, composer: FrameComposer, ffmpeg: FFmpeg):
+    def __init__(self, settings: Settings, composer: FrameComposer, ffmpeg: FFmpeg,
+                 source_metadata: SourceMetadata):
         self.settings, self.composer, self.ffmpeg = settings, composer, ffmpeg
+        self.source_metadata = source_metadata
 
     def render(self, scene: VisualScene, images: Sequence[ImageAsset], frames: int,
                index: int, render_dir: Path) -> Path:
@@ -240,6 +258,8 @@ class SceneRenderer:
         else:
             background = self.composer.card_background()
             overlay, motion = self.composer.card_overlay(scene), MOTIONS["static"]
+        if index == 1:
+            overlay = self.composer.opening_credit(overlay, self.source_metadata)
         bg_path = render_dir / f"background_{index:03d}.png"
         overlay_path = render_dir / f"overlay_{index:03d}.png"
         background.save(bg_path, compress_level=1)
@@ -253,5 +273,6 @@ class SceneRenderer:
             "-i", str(bg_path), "-loop", "1", "-framerate", str(s.fps), "-i", str(overlay_path),
             "-filter_complex", graph, "-map", "[v]", "-frames:v", str(frames), "-an",
             # Near-lossless intermediate: the final pass does the only lossy delivery encode.
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-r", str(s.fps), str(output)])
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-r", str(s.fps), str(output)],
+            label=f"render scene {index}")
         return output

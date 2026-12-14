@@ -203,4 +203,6 @@ Vary motion between consecutive scenes; use static for screenshots, tables and d
 Narration: {to_json(self.narration.model_dump())}
 Image evidence: {to_json(self.vision.model_dump())}
 Image manifest: {to_json([a.manifest() for a in self.assets])}
+Opening attribution metadata: {to_json(self.request.source_metadata.model_dump())}
+The first visual is the opening of the video and must present this metadata exactly: author, email and website. The renderer will add the exact credit, so do not translate or alter it and do not repeat it in later scene text.
 Return exactly one visual scene for every narration segment, preserving segment_id and order. Keep title <= 7 words and caption <= 14 words."""

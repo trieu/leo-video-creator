@@ -39,5 +39,5 @@ class VideoAssembler:
         args += ["-filter_complex", graph, "-map", "[v]", "-map", "[a]",
                  "-c:v", "libx264", "-preset", s.video_preset, "-crf", str(s.video_crf), "-r", str(s.fps),
                  "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(output.resolve())]
-        self.ffmpeg.run(args, cwd=work_dir)
+        self.ffmpeg.run(args, cwd=work_dir, label="assemble final MP4")
         return output

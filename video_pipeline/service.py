@@ -10,7 +10,7 @@ from storage import ArtifactStore, JobRecord, JobStore
 
 from .ai import LLMProvider, TTSProvider, create_llm, create_tts
 from .config import Settings
-from .jobs import InputFile, JobSpec, generation_settings
+from .jobs import InputFile, JobSpec, SourceMetadata, generation_settings
 from .media import FFmpeg
 from .pipeline import VideoPipeline
 from .visuals import FontProvider
@@ -45,6 +45,8 @@ class VideoService:
             return InputFile(name=item[0], sha256=hashlib.sha256(item[1]).hexdigest())
 
         fields.setdefault("voice", self.settings.tts_voice)
+        # Freeze attribution into the persisted job so queued workers render the same opening.
+        fields.setdefault("source_metadata", SourceMetadata.load())
         spec = JobSpec(images=tuple(describe(i) for i in sorted(images)),
                        music=describe(music) if music else None,
                        generation=generation_settings(self.settings), **fields)

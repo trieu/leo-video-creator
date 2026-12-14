@@ -49,4 +49,10 @@ def test_style_uses_outline_setting_and_landscape_font(tmp_path):
     writer = AssSubtitleWriter(Settings(width=1920, height=1080, subtitle_outline=8))
     path = writer.write([], tmp_path / "s.ass")
     assert writer.font_size == 72
+    assert writer.margin_v == 68
     assert re.search(r"Style: Main,DejaVu Sans,72,.*,1,8,2,2,", path.read_text(encoding="utf-8-sig"))
+
+
+def test_default_subtitles_use_bottom_margin():
+    writer = AssSubtitleWriter(Settings())
+    assert writer.margin_v == 120

@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT_DIR"
+
+log() {
+    printf '[create-video] %s\n' "$*"
+}
+
+if [[ ! -f .env ]]; then
+    log "ERROR: .env is missing; run ./setup-dev.sh first"
+    exit 1
+fi
+
+if [[ ! -x .venv/bin/python ]]; then
+    log "ERROR: .venv is missing; run ./setup-dev.sh first"
+    exit 1
+fi
+
+log "Starting video pipeline"
+log "Arguments: $*"
+SECONDS=0
+
+set +e
+.venv/bin/python main.py "$@"
+status=$?
+set -e
+
+if [[ $status -eq 0 ]]; then
+    log "Video job completed successfully (${SECONDS}s)"
+else
+    log "Video job failed (exit code $status, ${SECONDS}s)"
+fi
+
+exit "$status"

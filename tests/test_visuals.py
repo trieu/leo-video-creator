@@ -2,6 +2,7 @@ import pytest
 from PIL import Image
 
 from video_pipeline.config import Settings
+from video_pipeline.jobs import SourceMetadata
 from video_pipeline.visuals import MOTIONS, FontProvider, FrameComposer, ImageLibrary
 
 
@@ -40,3 +41,12 @@ def test_missing_glyphs_fail_loudly_instead_of_drawing_boxes(monkeypatch):
     monkeypatch.setattr(provider, "supports", lambda font: False)
     with pytest.raises(RuntimeError, match="CARD_FONT_PATH"):
         provider.get(20)
+
+
+def test_opening_credit_adds_visible_source_metadata():
+    settings = Settings(width=270, height=480, supersample=1)
+    composer = FrameComposer(settings, FontProvider("en"))
+    overlay = Image.new("RGBA", (settings.width, settings.height), (0, 0, 0, 0))
+    result = composer.opening_credit(overlay, SourceMetadata.load())
+    credit_area = result.crop((0, int(settings.height * 0.67), settings.width, int(settings.height * 0.82)))
+    assert credit_area.getbbox() is not None

@@ -107,7 +107,7 @@ class FakeLLM(LLMProvider):
 @pytest.fixture
 def small_settings():
     return Settings(width=270, height=480, fps=15, supersample=1, video_preset="ultrafast",
-                    subtitle_margin_v=430)
+                    subtitle_margin_v=120)
 
 
 @pytest.fixture

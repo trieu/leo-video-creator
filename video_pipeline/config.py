@@ -90,7 +90,7 @@ class Settings:
     min_scene: float = 1.0
     subtitle_font: str = "DejaVu Sans"
     subtitle_font_size: int = 72
-    subtitle_margin_v: int = 430
+    subtitle_margin_v: int = 120
     subtitle_outline: int = 5
     card_font_path: str = ""
     supersample: int = 2

@@ -60,6 +60,8 @@ class AssSubtitleWriter:
         self.width, self.height, self.font = s.width, s.height, s.subtitle_font
         self.font_size = max(12, round(s.subtitle_font_size * scale))
         self.outline = max(1, round(s.subtitle_outline * scale))
+        # MarginV is distance from the bottom edge. Keep it low so the
+        # burned-in subtitles sit near the bottom instead of overlapping credits.
         self.margin_v = round(s.subtitle_margin_v * s.height / 1920)
         self.margin_h = round(SIDE_MARGIN * s.width / 1080)
         self.line_units = max(8, int((s.width - 2 * self.margin_h) / (self.font_size * 0.55)))

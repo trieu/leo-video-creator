@@ -1,3 +1,5 @@
+import logging
+
 import pytest
 from conftest import FakeLLM, FakeTTS, responses, scene
 
@@ -5,6 +7,7 @@ from storage import LocalArtifactStore
 from video_pipeline.ai import CachingTTS
 from video_pipeline.ai.base import with_retry
 from video_pipeline.config import Settings
+from video_pipeline.jobs import JobSpec, SourceMetadata
 from video_pipeline.models import NarrationPlan, VisionResult, VisualPlan
 from video_pipeline.prompts import PromptRunner, PromptTask, VisualPlanPrompt
 
@@ -51,6 +54,43 @@ def test_planner_retries_with_feedback_then_succeeds(request_factory):
     task = VisualPlanPrompt(request_factory(), Settings(), table[NarrationPlan], table[VisionResult], [_Asset()])
     assert PromptRunner(llm, usage).run(task).scenes[0].image_index == 0
     assert "Invalid image index" in llm.prompts[1] and len(usage) == 2
+
+
+def test_visual_prompt_includes_source_metadata(request_factory):
+    table = responses()
+    task = VisualPlanPrompt(request_factory(), Settings(), table[NarrationPlan],
+                            table[VisionResult], [_Asset()])
+    prompt = task.render()
+    assert '"author": "Trieu"' in prompt
+    assert '"email": "trieu@leocdp.com"' in prompt
+    assert '"website": "http://leocdp.com/"' in prompt
+    assert "first visual is the opening" in prompt
+
+
+def test_source_metadata_is_persisted_in_job_spec(request_factory):
+    spec = request_factory()
+    assert spec.source_metadata == SourceMetadata.load()
+    assert spec.model_dump()["source_metadata"] == {
+        "author": "Trieu",
+        "email": "trieu@leocdp.com",
+        "website": "http://leocdp.com/",
+    }
+    assert spec.source_metadata.credit_lines() == (
+        "Author: Trieu",
+        "Email: trieu@leocdp.com",
+        "Website: http://leocdp.com/",
+    )
+
+
+def test_pipeline_node_logs_status(env, caplog):
+    record, _ = env.submit()
+    pipeline = env.service().pipeline(JobSpec.model_validate(record.spec))
+    caplog.set_level(logging.INFO)
+
+    pipeline._node("analyze_images")({"job_id": record.job_id})
+
+    assert "[1/7] Analyze source images started" in caplog.text
+    assert "[1/7] Analyze source images completed" in caplog.text
 
 
 def test_malformed_json_is_retried_and_still_counted(request_factory):

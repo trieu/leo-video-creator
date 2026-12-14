@@ -21,13 +21,15 @@ maximum is 40 images per job; see `MAX_IMAGES` in `.env.example`.
 
 ## Quick start
 
-Create a working environment and local configuration:
+Create the development environment and local configuration:
 
 ```bash
-cp .env.example .env
+./setup-dev.sh
 ```
 
-Edit `.env` and configure the provider credentials you plan to use. For example, for OpenRouter:
+`setup-dev.sh` creates `.env` from `.env.example`, creates `.venv`, installs
+`requirements-dev.txt`, and starts/configures PostgreSQL with `pgsql18_vector`. Edit `.env` and
+configure the provider credentials you plan to use. For example, for OpenRouter:
 
 ```dotenv
 AI_PROVIDER=openrouter
@@ -43,16 +45,15 @@ Application Default Credentials for Vertex AI and Google Cloud Text-to-Speech.
 Put images in a folder such as `photos/`, then run:
 
 ```bash
-./dev_start.sh \
+./create-video.sh \
   --input-dir photos \
   --topic "What is a customer data platform?" \
   --language en \
   --output output/cdp.mp4
 ```
 
-`dev_start.sh` runs from the project directory, copies `.env.example` to `.env` if needed, creates
-`.venv` if needed, installs `requirements-dev.txt`, and forwards its arguments to `main.py`. It
-installs requirements each time it runs. To install once and invoke the CLI directly instead:
+`create-video.sh` validates the setup, forwards its arguments to `main.py`, and reports start,
+success, or failure status. To invoke the CLI directly after setup:
 
 ```bash
 python3 -m venv .venv
@@ -63,6 +64,8 @@ python main.py --input-dir photos --topic "What is a customer data platform?" --
 
 The CLI writes the video to `output/video.mp4` by default and writes the full narration beside it
 as `narration_full.mp3`. It creates parent output directories as needed.
+The opening scene displays the source credit from `source-metadata.json`: author, email, and
+website. Update that file before production renders to change the attribution for new jobs.
 
 ## CLI options
 
@@ -86,7 +89,7 @@ as `narration_full.mp3`. It creates parent output directories as needed.
 Example with optional inputs:
 
 ```bash
-./dev_start.sh \
+./create-video.sh \
   --input-dir photos \
   --topic "The history of flight" \
   --keywords aviation engineering \
@@ -148,7 +151,7 @@ stages. To make a code change produce different outputs for existing inputs, upd
 ## Durable runs with Dagster, PostgreSQL, and Silo/MinIO
 
 The included Compose setup can start `pgsql18_vector` for PostgreSQL/PostGIS and Silo/MinIO for
-object storage. `dev_start.sh` checks `pgsql18_vector`: it starts an existing stopped container or
+object storage. `setup-dev.sh` checks `pgsql18_vector`: it starts an existing stopped container or
 creates and starts it from Compose, then ensures `agent_video` and `dagster` exist. It is for local
 development; replace the sample credentials before using shared or production infrastructure.
 

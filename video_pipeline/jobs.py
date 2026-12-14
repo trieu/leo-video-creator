@@ -4,17 +4,60 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import asdict
+from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .config import LANGUAGES, PROFILES, Profile, Settings
 
-PIPELINE_VERSION = "3"  # bump when a code change should produce new videos for old inputs
+PIPELINE_VERSION = "4"  # bump when a code change should produce new videos for old inputs
 
 # Settings that affect operations or hold secrets, not the produced video.
 _OPERATIONAL = {"openrouter_api_key", "openrouter_base_url", "project_id", "gemini_api_key",
                 "gemini_location", "tts_region", "http_timeout", "max_retries", "tts_concurrency",
                 "card_font_path"}
+
+
+class SourceMetadata(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    author: str
+    email: str
+    website: str
+
+    @field_validator("author", "email", "website")
+    @classmethod
+    def present(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Source metadata values must not be empty")
+        return value
+
+    @field_validator("email")
+    @classmethod
+    def email_format(cls, value: str) -> str:
+        if "@" not in value:
+            raise ValueError("Source metadata email must contain @")
+        return value
+
+    @field_validator("website")
+    @classmethod
+    def website_format(cls, value: str) -> str:
+        if not value.startswith(("http://", "https://")):
+            raise ValueError("Source metadata website must start with http:// or https://")
+        return value
+
+    @classmethod
+    def load(cls, path: Path | None = None) -> SourceMetadata:
+        path = path or Path(__file__).resolve().parents[1] / "source-metadata.json"
+        return cls.model_validate_json(path.read_text(encoding="utf-8"))
+
+    def credit_lines(self) -> tuple[str, str, str]:
+        return (
+            f"Author: {self.author}",
+            f"Email: {self.email}",
+            f"Website: {self.website}",
+        )
 
 
 class InputFile(BaseModel):
@@ -39,6 +82,7 @@ class JobSpec(BaseModel):
     language: str = "vi"
     voice: str = "Kore"
     source_notes: str = ""
+    source_metadata: SourceMetadata = Field(default_factory=SourceMetadata.load)
     images: tuple[InputFile, ...] = ()
     music: InputFile | None = None
     generation: dict = {}       # settings frozen at submit time, so every worker renders the same video

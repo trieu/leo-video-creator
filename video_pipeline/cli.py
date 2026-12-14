@@ -74,5 +74,7 @@ def main(argv: list[str] | None = None) -> None:
         output = args.output.resolve()
         service.store.get_file(result["video"], output)
         service.store.get_file(result["voiceover"], output.with_name("narration_full.mp3"))
-    print(json.dumps({"job_id": job_id, "video": str(output), **{k: result[k] for k in ("segments", "duration")}},
-                     indent=2))
+        
+    # Output the final result as JSON
+    rs = {"job_id": job_id, "video": str(output), **{k: result[k] for k in ("segments", "duration")}}
+    print(json.dumps(rs, indent=2))
