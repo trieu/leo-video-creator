@@ -41,6 +41,7 @@ def _job_record(row: object) -> JobRecord:
 
 
 class PostgresJobStore(JobStore):
+    """PostgreSQL job metadata store with session-scoped advisory locks."""
     def __init__(self, url: str):
         self.url = url
 

@@ -13,25 +13,33 @@ from dotenv import load_dotenv
 
 from .ai import LLM_PROVIDERS, TTS_PROVIDERS
 from .config import LANGUAGE_ALIASES, LANGUAGES, PROFILES, SUPPORTED_EXTENSIONS, Settings, normalize_language
+from .jobs import PipelineRequest
 from .runtime import open_service
 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Audio-first narration-to-video pipeline")
+    p.add_argument("--source-metadata", type=Path, help="JSON file containing metadata and CLI defaults")
     p.add_argument("--input-dir", type=Path)
     p.add_argument("--topic")
-    p.add_argument("--keywords", nargs="*", default=[])
-    p.add_argument("--source-notes", default="")
-    p.add_argument("--output", default=Path("output/video.mp4"), type=Path)
-    p.add_argument("--type", choices=list(PROFILES), default="learning")
-    p.add_argument("--language", choices=[*LANGUAGES, *LANGUAGE_ALIASES], type=normalize_language, default="vi")
+    p.add_argument("--keywords", nargs="*")
+    p.add_argument("--source-notes")
+    p.add_argument("--output", type=Path)
+    p.add_argument("--type", choices=list(PROFILES))
+    p.add_argument("--language", choices=[*LANGUAGES, *LANGUAGE_ALIASES], type=normalize_language)
     p.add_argument("--voice")
-    p.add_argument("--music", type=Path, help="override background_music from source-metadata.json")
+    p.add_argument("--music", "--background-music", type=Path,
+                   help="override background_music from source-metadata.json")
+    p.add_argument("--author")
+    p.add_argument("--email")
+    p.add_argument("--website")
+    p.add_argument("--final-title")
+    p.add_argument("--call-to-action", "--cal-to-action", dest="call_to_action")
     p.add_argument("--provider", choices=list(LLM_PROVIDERS), help="overrides AI_PROVIDER")
     p.add_argument("--tts-provider", choices=list(TTS_PROVIDERS), help="overrides TTS_PROVIDER")
-    p.add_argument("--revision", default="", help="change to force a new video from the same inputs")
+    p.add_argument("--revision", help="change to force a new video from the same inputs")
     p.add_argument("-f", "--force", "--overwrite", dest="overwrite", action="store_true",
-                   help="rerender and replace the output even when the identical request succeeded before")
+                   default=None, help="rerender and replace the output even when the identical request succeeded before")
     p.add_argument("--job-id", help="execute or resume an already submitted job")
     return p
 
@@ -41,10 +49,77 @@ def apply_overrides(settings: Settings, args: argparse.Namespace) -> Settings:
     return replace(settings, **{k: v for k, v in changes.items() if v})
 
 
+def resolve_request(args: argparse.Namespace) -> argparse.Namespace:
+    if getattr(args, "request_config", None) is not None:
+        return args
+
+    resolved = argparse.Namespace(**vars(args))
+    config_path = resolved.source_metadata.resolve() if resolved.source_metadata else None
+    cli_overrides = {}
+
+    def cli_path(value: Path) -> str:
+        path = value.expanduser()
+        return str((path if path.is_absolute() else Path.cwd() / path).resolve())
+
+    for arg_name, config_name in (
+        ("topic", "topic"),
+        ("keywords", "keywords"),
+        ("source_notes", "source_notes"),
+        ("voice", "voice"),
+        ("provider", "provider"),
+        ("tts_provider", "tts_provider"),
+        ("revision", "revision"),
+        ("job_id", "job_id"),
+        ("author", "author"),
+        ("email", "email"),
+        ("website", "website"),
+        ("final_title", "final_title"),
+        ("call_to_action", "call_to_action"),
+    ):
+        value = getattr(resolved, arg_name)
+        if value is not None:
+            cli_overrides[config_name] = value
+
+    if resolved.input_dir is not None:
+        cli_overrides["input_dir"] = cli_path(resolved.input_dir)
+    if resolved.output is not None:
+        cli_overrides["output"] = cli_path(resolved.output)
+    if resolved.type is not None:
+        cli_overrides["type"] = resolved.type
+    if resolved.language is not None:
+        cli_overrides["language"] = normalize_language(resolved.language)
+    if resolved.music is not None:
+        cli_overrides["background_music"] = cli_path(resolved.music)
+    if resolved.overwrite is not None:
+        cli_overrides["overwrite"] = resolved.overwrite
+
+    request = PipelineRequest.resolve(config_path, cli_overrides)
+    resolved.request_config = request
+    resolved.source_metadata = request.source_metadata
+    resolved.input_dir = request.input_dir
+    resolved.topic = request.topic
+    resolved.keywords = list(request.keywords)
+    resolved.source_notes = request.source_notes
+    resolved.output = request.output
+    resolved.type = request.video_type
+    resolved.language = request.language
+    resolved.voice = request.voice
+    resolved.music = Path(request.background_music) if request.background_music else None
+    resolved.provider = request.provider
+    resolved.tts_provider = request.tts_provider
+    resolved.revision = request.revision
+    resolved.overwrite = request.overwrite
+    resolved.job_id = request.job_id
+    return resolved
+
+
 def read_inputs(args: argparse.Namespace) -> dict:
     """Arguments for VideoService.submit."""
+    args = resolve_request(args)
     if not args.input_dir.is_dir():
         raise FileNotFoundError(f"Input directory not found: {args.input_dir}")
+    if not args.topic:
+        raise ValueError("--topic is required when creating a video")
     images = [(p.name, p.read_bytes()) for p in args.input_dir.iterdir()
               if p.is_file() and p.suffix.lower() in SUPPORTED_EXTENSIONS]
     revision = args.revision
@@ -52,7 +127,8 @@ def read_inputs(args: argparse.Namespace) -> dict:
         revision = f"overwrite-{uuid.uuid4().hex}"
     fields = dict(images=images, topic=args.topic, keywords=tuple(args.keywords), video_type=args.type,
                   language=args.language, source_notes=args.source_notes, revision=revision,
-                  music=(args.music.name, args.music.read_bytes()) if args.music else None)
+                  music=(args.music.name, args.music.read_bytes()) if args.music else None,
+                  source_metadata=args.source_metadata)
     if args.voice:
         fields["voice"] = args.voice
     return fields
@@ -63,6 +139,7 @@ def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s | %(levelname)s | %(message)s")
     parser = build_parser()
     args = parser.parse_args(argv)
+    args = resolve_request(args)
     if not args.job_id and not (args.input_dir and args.topic):
         parser.error("--input-dir and --topic are required unless --job-id is given")
     with open_service() as service:

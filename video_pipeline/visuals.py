@@ -35,6 +35,7 @@ def open_upright(path: Path) -> Image.Image:
 
 
 class ImageLibrary:
+    """Loads and normalizes source images for scene rendering."""
     def __init__(self, settings: Settings):
         self.settings = settings
 
@@ -59,6 +60,7 @@ class ImageLibrary:
 
 
 class FontProvider:
+    """Resolves a language-appropriate font or a configured font file."""
     """Pick a font that actually has glyphs for the narration language."""
 
     _CJK_INDEX = {"ja": 0, "ko": 1, "zh": 2}  # face order inside NotoSansCJK-*.ttc
@@ -111,6 +113,7 @@ class FontProvider:
 
 
 class FrameComposer:
+    """Composes source imagery, typography, overlays, and transitions."""
     def __init__(self, settings: Settings, fonts: FontProvider):
         self.settings, self.fonts = settings, fonts
         self.size = (settings.width, settings.height)
@@ -311,6 +314,7 @@ class FrameComposer:
 
 @dataclass(frozen=True)
 class Motion:
+    """Applies supported camera motion to a composed frame."""
     """zoompan expressions; `{p}` is eased progress 0..1 spanning the whole scene."""
     zoom: str = "1"
     x: str = "iw/2-iw/zoom/2"
@@ -333,6 +337,7 @@ MOTIONS = {
 
 
 class SceneRenderer:
+    """Renders narration scenes and the closing call-to-action scene."""
     def __init__(self, settings: Settings, composer: FrameComposer, ffmpeg: FFmpeg,
                  source_metadata: SourceMetadata):
         self.settings, self.composer, self.ffmpeg = settings, composer, ffmpeg
@@ -342,6 +347,8 @@ class SceneRenderer:
                index: int, render_dir: Path) -> Path:
         s = self.settings
         if scene.visual_type == "image":
+            if scene.image_index is None:
+                raise ValueError("Image visuals require image_index")
             background = self.composer.image_background(images[scene.image_index].path)
             overlay, motion = self.composer.title_overlay(scene), MOTIONS[scene.motion]
         else:

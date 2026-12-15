@@ -46,6 +46,7 @@ def _ensure_adc(project: str) -> None:
 
 
 class GoogleLLM(LLMProvider):
+    """Google Gemini implementation for structured text and vision requests."""
     name = "google"
 
     def __init__(self, client, model: str, max_retries: int = 3):
@@ -92,6 +93,7 @@ class GoogleLLM(LLMProvider):
 
 
 class GoogleTTS(TTSProvider):
+    """Google Cloud Text-to-Speech implementation."""
     name = "google"
 
     def __init__(self, client, model: str, max_retries: int = 3):
@@ -108,6 +110,9 @@ class GoogleTTS(TTSProvider):
         options = ClientOptions(api_endpoint=f"{prefix}texttospeech.googleapis.com")
         client = texttospeech.TextToSpeechClient(client_options=options)
         return cls(client, settings.tts_model, settings.max_retries)
+
+    def resolve_voice(self, locale: str, requested: str) -> str:
+        return requested
 
     def _speak(self, text, locale, voice, style):
         try:

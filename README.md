@@ -4,8 +4,8 @@ Turn a topic and a folder of images into a narrated, captioned video. The pipeli
 images, develops a fact-grounded story, writes narration, plans visuals, generates speech, renders
 scenes, and assembles the final video with synchronized subtitles and optional background music.
 
-LangGraph runs the generation workflow. The command-line interface runs jobs synchronously and
-stores all generated artifacts locally.
+LangGraph runs the generation workflow. The CLI executes one job synchronously, persists completed
+stages for recovery, and stores generated artifacts in a local directory.
 
 ## Requirements
 
@@ -69,7 +69,8 @@ python main.py --input-dir photos --topic "What is a customer data platform?" --
 The CLI writes the video to `output/video.mp4` by default and writes the full narration beside it
 as `narration_full.mp3`. It creates parent output directories as needed.
 The opening scene displays the source credit from `source-metadata.json`: author, email, and
-website. Update that file before production renders to change the attribution for new jobs.
+website. Update that file before production renders to change the attribution for new jobs. The
+same JSON file can contain request defaults, so a complete run can be invoked with one option.
 The final scene centers `final_title` as the brand, displays `call_to_action`, and adds a small
 generation date/time. Set `FINAL_SCENE_SECONDS` to control its duration.
 
@@ -88,15 +89,21 @@ With these values, each of two concurrent renderers receives at most four FFmpeg
 
 | Option | Description |
 |---|---|
-| `--input-dir DIR` | Directory containing source images. Required unless `--job-id` is used. |
-| `--topic TEXT` | Video topic. Required unless `--job-id` is used. |
+| `--source-metadata FILE` | Load attribution and request defaults from a JSON file. |
+| `--input-dir DIR` | Directory containing source images. Required unless supplied by metadata or `--job-id`. |
+| `--topic TEXT` | Video topic. Required unless supplied by metadata or `--job-id`. |
 | `--keywords WORD...` | Optional keywords to guide the content. |
 | `--source-notes TEXT` | Optional source context for the content. |
 | `--output FILE` | Video output path; defaults to `output/video.mp4`. |
 | `--type TYPE` | Narrative profile: `learning` (default), `creative_ad`, `business_report`, or `book_summary`. |
 | `--language CODE` | Narration language: `vi` (default), `en`, `ja`, `ko`, `zh`, `fr`, `de`, `es`, `th`, or `id`. `vn` is accepted as an alias for Vietnamese and normalized to `vi`. |
-| `--voice NAME` | Override the configured text-to-speech voice. |
-| `--music FILE` | Optional local background music file. |
+| `--voice NAME` | Override `TTS_VOICE` for this job. Provider-specific voice resolution is applied later. |
+| `--music FILE`, `--background-music FILE` | Override `background_music` from the JSON configuration. |
+| `--author TEXT` | Override source attribution author. |
+| `--email TEXT` | Override source attribution email. |
+| `--website URL` | Override source attribution website. |
+| `--final-title TEXT` | Override the closing scene title. |
+| `--call-to-action TEXT` | Override the closing call to action. |
 | `--provider NAME` | Override `AI_PROVIDER` for this invocation: `google` or `openrouter`. |
 | `--tts-provider NAME` | Override `TTS_PROVIDER` for this invocation: `google` or `openrouter`. |
 | `--revision TEXT` | Change the job identity to generate a new video from otherwise identical inputs. |
@@ -107,6 +114,11 @@ Example with optional inputs:
 
 ```bash
 ./create-video.sh \
+  --author Trieu \
+  --email trieu@leocdp.com \
+  --website http://leocdp.com \
+  --final-title "LEO Context Data Platform" \
+  --call-to-action "Learn more about LEO Context Data Platform at http://leocdp.com" \
   --input-dir photos \
   --topic "The history of flight" \
   --keywords aviation engineering \
@@ -116,6 +128,36 @@ Example with optional inputs:
   --music music/theme.mp3 \
   --output output/flight.mp4
 ```
+
+To keep the request reproducible, put the same fields in `source-metadata.json`:
+
+```json
+{
+  "author": "Trieu",
+  "email": "trieu@leocdp.com",
+  "website": "http://leocdp.com",
+  "final_title": "LEO Context Data Platform",
+  "call_to_action": "Learn more about LEO Context Data Platform at http://leocdp.com",
+  "background_music": "sounds/pufino-thoughtful.mp3",
+  "input_dir": "photos",
+  "topic": "The history of flight",
+  "keywords": ["aviation", "engineering"],
+  "source_notes": "Focus on the key engineering milestones.",
+  "type": "learning",
+  "language": "en",
+  "output": "output/flight.mp4"
+}
+```
+
+Then run:
+
+```bash
+./create-video.sh --source-metadata source-metadata.json
+```
+
+Relative paths in the JSON are resolved from that file's directory. Explicit CLI flags override
+values from the JSON file and may repair invalid metadata before the merged request is validated.
+The JSON parser rejects duplicate keys and unknown or incorrectly typed configuration values.
 
 To rerender and replace an older result:
 
@@ -203,7 +245,11 @@ OPENROUTER_REASONING=true
 ```
 
 Set `OPENROUTER_REASONING=false` for models that do not support reasoning options.
-OpenRouter speech uses raw PCM audio, so `OPENROUTER_PCM_RATE` should match the returned sample rate.
+OpenRouter speech uses raw PCM audio, so `OPENROUTER_PCM_RATE` should match the returned sample
+rate. TTS providers resolve voices independently: when a Qwen TTS model receives a Gemini voice
+such as `Kore`, the pipeline selects a compatible Qwen voice for the requested language and omits
+unsupported instruction fields. Explicit Qwen voices are preserved. Google TTS keeps the requested
+Google voice.
 
 To use one provider for generation and another for speech, set `AI_PROVIDER` and `TTS_PROVIDER`
 separately. For example, using OpenRouter for generation and Google for speech also requires
@@ -211,10 +257,10 @@ Google project configuration and credentials.
 
 ## Storage and job behavior
 
-The CLI always stores generated artifacts under:
+The CLI always stores generated artifacts under `ARTIFACT_DIR`, which defaults to `.video_store/`:
 
-- `.video_store/` for input files, intermediate artifacts, and generated outputs
-- Additional job state and LangGraph checkpoints according to `STORAGE_BACKEND`
+- Input files, intermediate stage artifacts, and generated outputs are local files.
+- Job state and LangGraph checkpoints use `STORAGE_BACKEND`.
 
 Select a backend in `.env`:
 
@@ -224,18 +270,19 @@ Select a backend in `.env`:
 | `sqlite` | `SQLITE_PATH` and related SQLite files | Durable local runs without Docker |
 | `postgres` | `DATABASE_URL` | Shared durable database state |
 
-The default is `sqlite`. If `STORAGE_BACKEND` is omitted, the pipeline preserves compatibility by
-using `postgres` when `DATABASE_URL` is set, otherwise `memory`.
+`setup-dev.sh` writes `STORAGE_BACKEND=sqlite` in `.env.example`, so newly configured projects use
+SQLite by default. At runtime, if `STORAGE_BACKEND` is omitted, `DATABASE_URL` selects `postgres`;
+otherwise the fallback is `memory`.
 
 Job IDs are deterministic for the same job specification, including input image contents and
-generation settings. A different `--revision` forces a distinct job. Completed pipeline stages
-are recognized from their saved artifacts, allowing work to resume without repeating completed
-stages. To make a code change produce different outputs for existing inputs, update
-`PIPELINE_VERSION` in `video_pipeline/jobs.py`.
+generation settings. A different `--revision` forces a distinct job. Completed pipeline stages are
+recognized from their marker and referenced artifacts. Missing deliverables cause only the
+affected stage to be regenerated. To make a code change produce
+different outputs for existing inputs, update `PIPELINE_VERSION` in `video_pipeline/jobs.py`.
 
 ## Durable state
 
-SQLite is the zero-configuration durable option:
+SQLite is the zero-service durable option included in the generated `.env`:
 
 ```dotenv
 STORAGE_BACKEND=sqlite

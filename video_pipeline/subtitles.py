@@ -54,6 +54,7 @@ def render_line(text: str, mask: Sequence[bool], span: Span) -> str:
 
 
 class AssSubtitleWriter:
+    """Writes timed ASS subtitles with emphasis and sentence timing."""
     def __init__(self, settings: Settings):
         s = settings
         scale = min(s.width, s.height) / 1080

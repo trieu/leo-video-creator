@@ -28,6 +28,7 @@ def default_providers(settings: Settings) -> tuple[LLMProvider, TTSProvider]:
 
 
 class VideoService:
+    """Application service for submitting, executing, and resuming jobs."""
     def __init__(self, settings: Settings, jobs: JobStore, store: ArtifactStore, checkpointer,
                  providers: ProviderFactory = default_providers):
         self.settings, self.jobs, self.store = settings, jobs, store
@@ -77,7 +78,7 @@ class VideoService:
             record = self.jobs.get(job_id)
             cached_result = record.result
             if (record.status == "succeeded" and cached_result is not None
-                    and self.store.exists(cached_result["video"])):
+                    and all(self.store.exists(cached_result.get(key, "")) for key in ("video", "voiceover"))):
                 return cached_result
             self.jobs.update(job_id, status="running", attempts=record.attempts + 1, error=None)
             try:

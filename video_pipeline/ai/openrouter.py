@@ -13,9 +13,17 @@ from .base import LLMProvider, LLMResponse, TTSProvider
 from .google import image_mime
 
 _DETAIL = {"LOW": "low", "MEDIUM": "auto", "HIGH": "high"}
+_QWEN_VOICES = frozenset({
+    "qwen-audio-3.1-tts-flash-may_vi",
+    "longanhuan_v3.1",
+    "longanlingxin_v3.1",
+    "longanfengyue_v3.1",
+    "xunanchuan_v3.1",
+})
 
 
 class OpenRouterError(RuntimeError):
+    """Normalized OpenRouter HTTP or upstream provider failure."""
     def __init__(self, code: int | None, message: str):
         super().__init__(f"OpenRouter error {code}: {message}")
         self.code = code
@@ -46,6 +54,7 @@ def check(response: httpx.Response) -> httpx.Response:
 
 
 class OpenRouterLLM(LLMProvider):
+    """OpenRouter implementation for structured text and vision requests."""
     name = "openrouter"
 
     def __init__(self, client: httpx.Client, model: str, max_retries: int = 3, reasoning: bool = True):
@@ -90,7 +99,7 @@ class OpenRouterLLM(LLMProvider):
 
 
 class OpenRouterTTS(TTSProvider):
-    """Requests raw PCM (the only format Gemini voices offer here) and wraps it as WAV."""
+    """Requests raw 16-bit PCM and wraps the response as WAV."""
 
     name = "openrouter"
 
@@ -107,21 +116,50 @@ class OpenRouterTTS(TTSProvider):
     def cache_id(self) -> str:
         return f"{self.name}:{self.model}:{self.sample_rate}"
 
-    def _speak(self, text, locale, voice, style):
+    @property
+    def is_qwen(self) -> bool:
+        return self.model.lower().startswith("qwen/")
+
+    def resolve_voice(self, locale: str, requested: str) -> str:
+        if not self.is_qwen or requested in _QWEN_VOICES:
+            return requested
+        fallback = "qwen-audio-3.1-tts-flash-may_vi" if locale.lower().startswith("vi") else "longanhuan_v3.1"
+        return fallback
+
+    @staticmethod
+    def _pcm_format(content_type: str, fallback_rate: int) -> tuple[int, int]:
+        rate_match = re.search(r"(?:^|[;,])\s*rate=(\d+)", content_type, re.IGNORECASE)
+        channels_match = re.search(r"(?:^|[;,])\s*channels=(\d+)", content_type, re.IGNORECASE)
+        rate = int(rate_match.group(1)) if rate_match else fallback_rate
+        channels = int(channels_match.group(1)) if channels_match else 1
+        if rate < 1 or channels < 1:
+            raise OpenRouterError(None, "Invalid PCM response format")
+        return rate, channels
+
+    def _speak(self, text, _locale, voice, style):
         # No locale parameter: the model detects the language from the text.
-        response = check(self.client.post("audio/speech", json={
+        del _locale
+        payload = {
             "model": self.model, "input": text, "voice": voice,
-            "instructions": style, "response_format": "pcm"}))
+            "response_format": "pcm",
+        }
+        if style and not self.is_qwen:
+            payload["instructions"] = style
+        response = check(self.client.post("audio/speech", json=payload))
         pcm = response.content
         if not pcm:
             return b""
-        if len(pcm) % 2:
-            raise OpenRouterError(None, "Audio is not 16-bit PCM")
-        declared = re.search(r"rate=(\d+)", response.headers.get("content-type", ""))
+        rate, channels = self._pcm_format(
+            response.headers.get("content-type", ""),
+            self.sample_rate,
+        )
+        frame_size = 2 * channels
+        if len(pcm) % frame_size:
+            raise OpenRouterError(None, f"Audio is not complete 16-bit PCM ({channels}-channel)")
         buffer = io.BytesIO()
         with wave.open(buffer, "wb") as w:
-            w.setnchannels(1)
+            w.setnchannels(channels)
             w.setsampwidth(2)
-            w.setframerate(int(declared.group(1)) if declared else self.sample_rate)
+            w.setframerate(rate)
             w.writeframes(pcm)
         return buffer.getvalue()

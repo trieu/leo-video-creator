@@ -25,6 +25,7 @@ def to_json(value) -> str:
 
 
 class PromptTask(ABC, Generic[R]):
+    """Validated prompt workflow for one structured LLM result."""
     schema: type[R]
     label: str
 
@@ -56,6 +57,7 @@ class PromptTask(ABC, Generic[R]):
 
 
 class PromptRunner:
+    """Executes prompt tasks with retries, validation, and usage capture."""
     """Executes tasks; a rejected answer gets one corrective retry."""
 
     def __init__(self, llm: LLMProvider, usage: list[dict]):
@@ -84,6 +86,7 @@ class PromptRunner:
 
 
 class VisionPrompt(PromptTask[VisionResult]):
+    """Extracts observable facts and visual context from input images."""
     schema, label = VisionResult, "vision"
 
     def __init__(self, request, settings, images: Sequence[ImageAsset]):
@@ -122,6 +125,7 @@ Return one fact record per image in input order. Describe only visible content; 
 
 
 class ContentPrompt(PromptTask[ContentResult]):
+    """Builds fact-grounded content from source vision output."""
     schema, label = ContentResult, "content_enrichment"
 
     def __init__(self, request, settings, vision: VisionResult):
@@ -144,6 +148,7 @@ Create a coherent learning path. Separate verified facts from interpretations. D
 
 
 class NarrationPrompt(PromptTask[NarrationPlan]):
+    """Writes a timed, evidence-based narration plan."""
     schema, label = NarrationPlan, "audio_first_narration"
 
     def __init__(self, request, settings, content: ContentResult):
@@ -179,6 +184,7 @@ For each segment choose 1-3 emphasis_words or short phrases that appear verbatim
 
 
 class VisualPlanPrompt(PromptTask[VisualPlan]):
+    """Maps narration segments to supported visual treatments."""
     schema, label = VisualPlan, "visual_alignment"
 
     def __init__(self, request, settings, narration: NarrationPlan, vision: VisionResult,

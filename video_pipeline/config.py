@@ -28,6 +28,7 @@ def normalize_language(value: str) -> str:
 
 @dataclass(frozen=True)
 class Profile:
+    """Narrative goal and voice direction for one video type."""
     label: str
     goal: str
     voice: str
@@ -65,6 +66,7 @@ _ENV_NAMES = {
 
 @dataclass(frozen=True)
 class Settings:
+    """Validated runtime and generation settings loaded from environment values."""
     ai_provider: str = "google"             # google | openrouter
     tts_provider: str = ""                  # empty = same as ai_provider
     openrouter_api_key: str = field(default="", repr=False)

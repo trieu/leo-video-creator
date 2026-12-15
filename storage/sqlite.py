@@ -40,6 +40,7 @@ def _job_record(row: sqlite3.Row) -> JobRecord:
 
 
 class SqliteJobStore(JobStore):
+    """Durable SQLite job store with independent per-job lock databases."""
     def __init__(self, path: str | Path):
         if str(path) == ":memory:":
             raise ValueError("SQLITE_PATH must name a file for durable storage")

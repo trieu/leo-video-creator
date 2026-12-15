@@ -43,6 +43,7 @@ def wav_bytes(seconds: float, rate: int = RATE) -> bytes:
 
 
 class FakeTTS(TTSProvider):
+    """Deterministic speech provider used by offline tests."""
     name = "fake"
 
     def __init__(self, seconds: float = 0.5):
@@ -52,6 +53,9 @@ class FakeTTS(TTSProvider):
     @classmethod
     def from_settings(cls, settings):
         return cls()
+
+    def resolve_voice(self, locale: str, requested: str) -> str:
+        return requested
 
     def _speak(self, text, locale, voice, style):
         self.calls.append(text)
@@ -126,7 +130,7 @@ def png_bytes(colour: str = "steelblue") -> bytes:
 
 @dataclass
 class Env:
-    """One 'deployment': durable storage that survives a simulated worker restart."""
+    """One deployment fixture that survives simulated worker restarts."""
 
     jobs: object
     store: object

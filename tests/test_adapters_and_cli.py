@@ -1,4 +1,5 @@
 """Build real SDK request objects against fake clients, so signature mistakes surface offline."""
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -51,6 +52,8 @@ def test_expired_adc_has_actionable_error(monkeypatch):
     from google.auth.exceptions import RefreshError
 
     class ExpiredCredentials:
+        """Expired Google credentials used to verify ADC error messaging."""
+
         def refresh(self, request):
             raise RefreshError("refresh token revoked")
 
@@ -76,7 +79,7 @@ def test_cli_reads_inputs(tmp_path):
     args = build_parser().parse_args(["--input-dir", str(tmp_path), "--topic", "T", "--keywords", "a", "b"])
     fields = read_inputs(args)
     assert fields["keywords"] == ("a", "b") and [n for n, _ in fields["images"]] == ["a.png"]
-    assert "voice" not in fields  # the service applies TTS_VOICE
+    assert "voice" not in fields
 
 
 def test_cli_accepts_vn_and_normalizes_to_vi(tmp_path):
@@ -102,6 +105,158 @@ def test_cli_force_flags_create_fresh_revision(tmp_path, flag):
     fields = read_inputs(args)
     assert args.overwrite is True
     assert fields["revision"].startswith("overwrite-")
+
+
+def test_cli_reads_complete_request_from_source_metadata(tmp_path):
+    photos = tmp_path / "photos"
+    photos.mkdir()
+    (photos / "a.png").write_bytes(b"png")
+    music = tmp_path / "theme.mp3"
+    music.write_bytes(b"music")
+    config = tmp_path / "project.json"
+    config.write_text(json.dumps({
+        "author": "Trieu",
+        "email": "trieu@example.com",
+        "website": "https://example.com",
+        "final_title": "Flight",
+        "call_to_action": "Learn more",
+        "background_music": "theme.mp3",
+        "input_dir": "photos",
+        "topic": "The history of flight",
+        "keywords": ["aviation", "engineering"],
+        "source_notes": "Milestones",
+        "output": "output/flight.mp4",
+        "type": "learning",
+        "language": "en",
+        "voice": "Kore",
+    }))
+    args = build_parser().parse_args(["--source-metadata", str(config)])
+
+    fields = read_inputs(args)
+
+    assert fields["topic"] == "The history of flight"
+    assert fields["keywords"] == ("aviation", "engineering")
+    assert fields["music"] == ("theme.mp3", b"music")
+    assert fields["source_metadata"].author == "Trieu"
+    assert fields["source_metadata"].final_title == "Flight"
+
+
+def test_explicit_cli_values_override_source_metadata(tmp_path):
+    photos = tmp_path / "photos"
+    photos.mkdir()
+    (photos / "a.png").write_bytes(b"png")
+    (tmp_path / "config.mp3").write_bytes(b"config")
+    override_music = tmp_path / "override.mp3"
+    override_music.write_bytes(b"override")
+    config = tmp_path / "project.json"
+    config.write_text(json.dumps({
+        "author": "Config",
+        "email": "config@example.com",
+        "website": "https://config.example",
+        "final_title": "Config title",
+        "call_to_action": "Config action",
+        "background_music": "config.mp3",
+        "input_dir": "photos",
+        "topic": "Config topic",
+        "language": "en",
+    }))
+    args = build_parser().parse_args([
+        "--source-metadata", str(config),
+        "--author", "CLI",
+        "--topic", "CLI topic",
+        "--language", "vi",
+        "--music", str(override_music),
+    ])
+
+    fields = read_inputs(args)
+
+    assert fields["topic"] == "CLI topic"
+    assert fields["language"] == "vi"
+    assert fields["music"] == ("override.mp3", b"override")
+    assert fields["source_metadata"].author == "CLI"
+    assert fields["source_metadata"].background_music == str(override_music.resolve())
+
+
+def test_relative_cli_path_uses_working_directory(monkeypatch, tmp_path):
+    photos = tmp_path / "photos"
+    photos.mkdir()
+    (photos / "a.png").write_bytes(b"png")
+    config = tmp_path / "project.json"
+    config.write_text(json.dumps({
+        "author": "Trieu",
+        "email": "trieu@example.com",
+        "website": "https://example.com",
+        "final_title": "Flight",
+        "call_to_action": "Learn more",
+        "input_dir": "other",
+        "topic": "Config topic",
+    }))
+    monkeypatch.chdir(tmp_path)
+    args = build_parser().parse_args([
+        "--source-metadata", str(config),
+        "--input-dir", "photos",
+    ])
+
+    fields = read_inputs(args)
+
+    assert [name for name, _ in fields["images"]] == ["a.png"]
+
+
+def test_cli_can_repair_invalid_metadata_before_validation(tmp_path):
+    photos = tmp_path / "photos"
+    photos.mkdir()
+    (photos / "a.png").write_bytes(b"png")
+    config = tmp_path / "project.json"
+    config.write_text(json.dumps({
+        "author": "Config",
+        "email": "not-an-email",
+        "website": "https://example.com",
+        "final_title": "Flight",
+        "call_to_action": "Learn more",
+        "input_dir": "photos",
+        "topic": "Flight",
+    }))
+    args = build_parser().parse_args([
+        "--source-metadata", str(config),
+        "--email", "trieu@example.com",
+    ])
+
+    fields = read_inputs(args)
+
+    assert fields["source_metadata"].email == "trieu@example.com"
+
+
+def test_source_metadata_rejects_duplicate_keys(tmp_path):
+    config = tmp_path / "duplicate.json"
+    config.write_text(
+        '{"author":"A","author":"B","email":"a@example.com","website":"https://example.com",'
+        '"final_title":"Title","call_to_action":"Go"}'
+    )
+    args = build_parser().parse_args(["--source-metadata", str(config)])
+
+    with pytest.raises(ValueError, match="Duplicate JSON key: author"):
+        read_inputs(args)
+
+
+def test_source_metadata_rejects_non_boolean_overwrite(tmp_path):
+    photos = tmp_path / "photos"
+    photos.mkdir()
+    (photos / "a.png").write_bytes(b"png")
+    config = tmp_path / "project.json"
+    config.write_text(json.dumps({
+        "author": "Trieu",
+        "email": "trieu@example.com",
+        "website": "https://example.com",
+        "final_title": "Flight",
+        "call_to_action": "Learn more",
+        "input_dir": "photos",
+        "topic": "Flight",
+        "overwrite": "false",
+    }))
+
+    args = build_parser().parse_args(["--source-metadata", str(config)])
+    with pytest.raises(Exception, match="overwrite"):
+        read_inputs(args)
 
 
 def test_cli_provider_override(tmp_path):

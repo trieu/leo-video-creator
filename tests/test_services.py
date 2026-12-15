@@ -1,4 +1,5 @@
 import logging
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ from video_pipeline.prompts import PromptRunner, PromptTask, VisualPlanPrompt
 
 
 class ApiError(Exception):
+    """Synthetic provider error carrying an HTTP-style status code."""
     def __init__(self, code):
         self.code = code
 
@@ -45,6 +47,36 @@ def test_tts_cache_is_keyed_by_voice(tmp_path):
     for voice in ("Kore", "Kore", "Puck"):
         tts.synthesize("hi", "en-US", voice, "calm")
     assert len(inner.calls) == 2
+
+
+def test_tts_cache_uses_provider_resolved_voice(tmp_path):
+    inner = FakeTTS(0.05)
+    inner.resolve_voice = lambda locale, requested: f"{locale}:{requested}".lower()
+    tts = CachingTTS(inner, LocalArtifactStore(tmp_path))
+
+    tts.synthesize("hi", "vi-VN", "Kore", "calm")
+    tts.synthesize("hi", "vi-VN", "different-gemini-voice", "calm")
+
+    assert len(inner.calls) == 2
+
+
+def test_service_applies_environment_voice_when_cli_omits_it(env):
+    env.settings = replace(env.settings, tts_voice="Puck")
+
+    record, _ = env.submit()
+
+    assert JobSpec.model_validate(record.spec).voice == "Puck"
+
+
+def test_succeeded_job_requires_video_and_voiceover(env):
+    record, _ = env.submit()
+    result = {"video": f"jobs/{record.job_id}/video.mp4",
+              "voiceover": f"jobs/{record.job_id}/audio/narration_full.mp3"}
+    for path in result.values():
+        env.store.put_bytes(path, b"data")
+    env.jobs.update(record.job_id, status="succeeded", result=result)
+
+    assert env.service().execute(record.job_id) == result
 
 
 def test_planner_retries_with_feedback_then_succeeds(request_factory):
@@ -84,21 +116,27 @@ def test_visual_prompt_rejects_duplicate_attribution(request_factory, duplicated
         task.validate(bad)
 
 
+@pytest.mark.parametrize("visual_type,image_index", [("image", None), ("text_card", 0)])
+def test_visual_scene_validates_image_index_contract(visual_type, image_index):
+    with pytest.raises(ValueError, match="image_index"):
+        scene(1, kind=visual_type, index=image_index)
+
+
 def test_source_metadata_is_persisted_in_job_spec(request_factory):
     spec = request_factory()
     assert spec.source_metadata == SourceMetadata.load()
     assert spec.model_dump()["source_metadata"] == {
         "author": "Trieu",
         "email": "trieu@leocdp.com",
-        "website": "http://leocdp.com/",
+        "website": "http://leocdp.com",
         "final_title": "LEO Context Data Platform",
-        "call_to_action": "Learn more about LEO Context Data Platform at http://leocdp.com/",
+        "call_to_action": "Learn more about LEO Context Data Platform at http://leocdp.com",
         "background_music": "./sounds/pufino-thoughtful.mp3",
     }
     assert spec.source_metadata.credit_lines() == (
         "Author: Trieu",
         "Email: trieu@leocdp.com",
-        "Website: http://leocdp.com/",
+        "Website: http://leocdp.com",
     )
     assert spec.source_metadata.background_music_path() == (
         Path(__file__).resolve().parents[1] / "sounds/pufino-thoughtful.mp3"
@@ -156,6 +194,7 @@ def test_prompt_base_class_is_abstract(request_factory):
 
 
 class _Asset:
+    """Minimal prompt-test image asset."""
     def manifest(self):
         return {"i": 0}
 

@@ -4,5 +4,12 @@
   "website": "http://leocdp.com",
   "final_title": "LEO Context Data Platform",
   "call_to_action": "Learn more about LEO Context Data Platform at http://leocdp.com",
-  "background_music": "./sounds/pufino-thoughtful.mp3"
+  "background_music": "./sounds/pufino-thoughtful.mp3",
+  "input_dir": "photos",
+  "topic": "What is a customer data platform?",
+  "keywords": ["customer data platform", "cdp", "customer 360"],
+  "source_notes": "",
+  "output": "output/video.mp4",
+  "type": "learning",
+  "language": "vi"
 }

@@ -45,6 +45,7 @@ def with_retry(fn: Callable[[], T], attempts: int, sleep: Callable[[float], None
 
 @dataclass(frozen=True)
 class LLMRequest:
+    """Inputs for one structured language-model call."""
     prompt: str
     schema: type[BaseModel]
     images: tuple[Path, ...] = ()
@@ -55,6 +56,7 @@ class LLMRequest:
 
 @dataclass(frozen=True)
 class LLMResponse:
+    """Normalized provider response and optional usage counters."""
     content: str | dict | BaseModel | None
     prompt_tokens: int | None = None
     output_tokens: int | None = None
@@ -127,11 +129,16 @@ class TTSProvider(ABC):
     def from_settings(cls, settings: Settings) -> TTSProvider: ...
 
     @abstractmethod
+    def resolve_voice(self, locale: str, requested: str) -> str:
+        """Return a provider-compatible voice for the requested locale."""
+
+    @abstractmethod
     def _speak(self, text: str, locale: str, voice: str, style: str) -> bytes:
         """One raw API call returning WAV bytes."""
 
     def synthesize(self, text: str, locale: str, voice: str, style: str) -> bytes:
-        audio = with_retry(lambda: self._speak(text, locale, voice, style), self.max_retries)
+        resolved_voice = self.resolve_voice(locale, voice)
+        audio = with_retry(lambda: self._speak(text, locale, resolved_voice, style), self.max_retries)
         if not audio:
             raise RuntimeError("TTS returned empty audio")
         return audio
@@ -151,12 +158,17 @@ class CachingTTS(TTSProvider):
 
     @classmethod
     def from_settings(cls, settings):
+        del settings
         raise TypeError("CachingTTS wraps another provider")
+
+    def resolve_voice(self, locale: str, requested: str) -> str:
+        return self.inner.resolve_voice(locale, requested)
 
     def _speak(self, text, locale, voice, style):
         return self.inner.synthesize(text, locale, voice, style)
 
     def synthesize(self, text, locale, voice, style):
+        voice = self.resolve_voice(locale, voice)
         key = json.dumps([self.cache_id, text, locale, voice, style], ensure_ascii=False)
         path = f"{self.prefix}/{hashlib.sha256(key.encode()).hexdigest()}.wav"
         if self.store.exists(path):

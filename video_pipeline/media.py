@@ -39,6 +39,8 @@ class FFmpegError(RuntimeError):
 
 
 class FFmpeg:
+    """Bounded FFmpeg process runner with contextual failures."""
+
     def __init__(self, max_workers: int = 0, cpu_limit: int = 0):
         if max_workers < 0 or cpu_limit < 0:
             raise ValueError("FFmpeg worker and CPU limits must be >= 0")

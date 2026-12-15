@@ -5,13 +5,15 @@ import hashlib
 import json
 from dataclasses import asdict
 from pathlib import Path
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, field_validator
 
 from .config import LANGUAGES, PROFILES, Profile, Settings, normalize_language
 
 PIPELINE_VERSION = "5"  # bump when a code change should produce new videos for old inputs
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_SOURCE_METADATA = PROJECT_ROOT / "source-metadata.json"
 
 # Settings that affect operations or hold secrets, not the produced video.
 _OPERATIONAL = {"openrouter_api_key", "openrouter_base_url", "project_id", "gemini_api_key",
@@ -19,8 +21,28 @@ _OPERATIONAL = {"openrouter_api_key", "openrouter_base_url", "project_id", "gemi
                 "card_font_path", "render_workers", "render_cpu_threads"}
 
 
+class DuplicateJsonKeyError(ValueError):
+    """Raised when a JSON object contains an ambiguous repeated key."""
+
+    pass
+
+
+def load_json_object(path: Path) -> dict:
+    def reject_duplicate_keys(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise DuplicateJsonKeyError(f"Duplicate JSON key: {key}")
+            result[key] = value
+        return result
+
+    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=reject_duplicate_keys)
+
+
 class SourceMetadata(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    """Attribution and presentation metadata persisted with each job."""
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
 
     author: str
     email: str
@@ -53,14 +75,14 @@ class SourceMetadata(BaseModel):
 
     @classmethod
     def load(cls, path: Path | None = None) -> SourceMetadata:
-        path = path or PROJECT_ROOT / "source-metadata.json"
-        return cls.model_validate_json(path.read_text(encoding="utf-8"))
+        path = path or DEFAULT_SOURCE_METADATA
+        return cls.model_validate(load_json_object(path))
 
-    def background_music_path(self) -> Path | None:
+    def background_music_path(self, base_dir: Path | None = None) -> Path | None:
         if not self.background_music.strip():
             return None
         path = Path(self.background_music).expanduser()
-        return path if path.is_absolute() else PROJECT_ROOT / path
+        return path if path.is_absolute() else (base_dir or PROJECT_ROOT) / path
 
     def credit_lines(self) -> tuple[str, str, str]:
         return (
@@ -70,7 +92,85 @@ class SourceMetadata(BaseModel):
         )
 
 
+class PipelineRequest(SourceMetadata):
+    """Validated, merged CLI and JSON request configuration."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
+
+    input_dir: Path | None = None
+    topic: StrictStr | None = None
+    keywords: tuple[StrictStr, ...] = ()
+    source_notes: StrictStr = ""
+    output: Path = Path("output/video.mp4")
+    video_type: Literal["learning", "creative_ad", "business_report", "book_summary"] = Field(
+        default="learning", alias="type"
+    )
+    language: StrictStr = "vi"
+    voice: StrictStr | None = None
+    provider: Literal["google", "openrouter"] | None = None
+    tts_provider: Literal["google", "openrouter"] | None = None
+    revision: StrictStr = ""
+    overwrite: StrictBool = False
+    job_id: StrictStr | None = None
+
+    @field_validator("language")
+    @classmethod
+    def normalize_language(cls, value: str) -> str:
+        normalized = normalize_language(value)
+        if normalized not in LANGUAGES:
+            raise ValueError(f"Unsupported language: {normalized}")
+        return normalized
+
+    @classmethod
+    def resolve(cls, config_path: Path | None = None,
+                cli_overrides: dict | None = None) -> PipelineRequest:
+        cli_overrides = cli_overrides or {}
+        default_values = load_json_object(DEFAULT_SOURCE_METADATA)
+        config_path = config_path.resolve() if config_path else None
+        if config_path and config_path != DEFAULT_SOURCE_METADATA:
+            config_values = load_json_object(config_path)
+            base_dir = config_path.parent
+        else:
+            config_values = default_values
+            base_dir = PROJECT_ROOT
+
+        values = {**default_values, **config_values, **cli_overrides}
+        cli_keys = set(cli_overrides)
+
+        for name in ("input_dir", "output", "background_music"):
+            if name not in values:
+                continue
+            value = values[name]
+            if value is None or value == "":
+                continue
+            path = Path(str(value)).expanduser()
+            if not path.is_absolute():
+                if name in cli_keys:
+                    origin = Path.cwd()
+                elif config_path and config_path != DEFAULT_SOURCE_METADATA and name in config_values:
+                    origin = base_dir
+                else:
+                    origin = PROJECT_ROOT
+                path = origin / path
+            values[name] = str(path.resolve())
+
+        return cls.model_validate(values)
+
+    @property
+    def source_metadata(self) -> SourceMetadata:
+        return SourceMetadata.model_validate({
+            "author": self.author,
+            "email": self.email,
+            "website": self.website,
+            "final_title": self.final_title,
+            "call_to_action": self.call_to_action,
+            "background_music": self.background_music,
+        })
+
+
 class InputFile(BaseModel):
+    """Immutable reference to one uploaded input by name and SHA-256."""
+
     model_config = ConfigDict(extra="forbid", frozen=True)
     name: str
     sha256: str
@@ -84,6 +184,8 @@ class InputFile(BaseModel):
 
 
 class JobSpec(BaseModel):
+    """Complete reproducible definition and identity of one video job."""
+
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     topic: str

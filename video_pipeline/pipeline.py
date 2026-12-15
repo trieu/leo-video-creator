@@ -10,12 +10,13 @@ import operator
 import tempfile
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated
 
+from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, StateGraph
 from typing_extensions import TypedDict
 
@@ -36,11 +37,13 @@ log = logging.getLogger(__name__)
 
 
 class State(TypedDict, total=False):
+    """LangGraph state for one video job."""
     job_id: str
     done: Annotated[list[str], operator.add]
 
 
 class VideoPipeline:
+    """Coordinates persisted, resumable video generation stages."""
     # node name -> artifact that proves it finished (always written last by the node)
     ARTIFACTS = {
         "analyze_images": "vision.json",
@@ -73,10 +76,24 @@ class VideoPipeline:
         return f"jobs/{self.spec.job_id}/{name}"
 
     def done(self, node: str) -> bool:
-        return self.store.exists(self.key(self.ARTIFACTS[node]))
+        if not self.store.exists(self.key(self.ARTIFACTS[node])):
+            return False
+        if node == "create_audio":
+            return all(self.store.exists(self.key(path)) for path in (
+                "audio/narration_full.wav",
+                "audio/narration_full.mp3",
+            ))
+        if node == "render_scenes":
+            marker = self.store.get_json(self.key(self.ARTIFACTS[node]))
+            scenes = marker.get("scenes")
+            return bool(scenes) and all(self.store.exists(key) for key in scenes)
+        if node == "assemble":
+            result = self.store.get_json(self.key(self.ARTIFACTS[node]))
+            return all(self.store.exists(result.get(key, "")) for key in ("video", "voiceover"))
+        return True
 
     @contextmanager
-    def workdir(self) -> Iterator[Path]:
+    def workdir(self) -> Generator[Path, None, None]:
         with tempfile.TemporaryDirectory(prefix="video-") as tmp:  # scratch only
             yield Path(tmp)
 
@@ -191,7 +208,7 @@ class VideoPipeline:
             else:
                 log.info("%s: rendering closing scene %d with CTA", self.spec.job_id, closing_index)
                 spoken_frames = sum(segment.frame_count(s.fps) for segment in narration.segments)
-                closing_frames = round(narration.duration * s.fps) - spoken_frames
+                closing_frames = max(1, round(narration.duration * s.fps) - spoken_frames)
                 closing = renderer.render_closing(
                     closing_frames,
                     generated_at,
@@ -230,6 +247,7 @@ class VideoPipeline:
 
     def _node(self, name: str):
         def node(state: State) -> State:
+            del state
             index = list(self.ARTIFACTS).index(name) + 1
             total = len(self.ARTIFACTS)
             label = self.PHASE_LABELS[name]
@@ -265,7 +283,7 @@ class VideoPipeline:
         log.info("%s: processing started (topic=%r, language=%s)",
                  self.spec.job_id, self.spec.topic, self.spec.language)
         graph = self.build_graph(checkpointer)
-        config = {"configurable": {"thread_id": self.spec.job_id}}
+        config: RunnableConfig = {"configurable": {"thread_id": self.spec.job_id}}
         snapshot = graph.get_state(config)
         finished = snapshot.values.get("done", [])
         resume = bool(snapshot.next) and all(self.done(n) for n in finished)

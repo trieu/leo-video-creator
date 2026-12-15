@@ -9,6 +9,7 @@ from .media import FFmpeg
 
 
 class VideoAssembler:
+    """Assembles rendered scenes, subtitles, narration, and optional music."""
     def __init__(self, settings: Settings, ffmpeg: FFmpeg):
         self.settings, self.ffmpeg = settings, ffmpeg
 

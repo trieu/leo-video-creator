@@ -6,7 +6,7 @@ import os
 import tempfile
 import threading
 from abc import ABC, abstractmethod
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -43,6 +43,7 @@ class ArtifactStore(ABC):
 
 
 class LocalArtifactStore(ArtifactStore):
+    """Filesystem artifact store with atomic writes and path traversal protection."""
     def __init__(self, root: Path):
         self.root = Path(root).resolve()
 
@@ -72,6 +73,7 @@ class LocalArtifactStore(ArtifactStore):
 
 @dataclass(frozen=True)
 class JobRecord:
+    """Persisted job identity, status, retry count, and result."""
     job_id: str
     spec: dict
     status: str = "queued"       # queued | running | succeeded | failed
@@ -81,6 +83,7 @@ class JobRecord:
 
 
 class JobStore(ABC):
+    """Persistence contract for job metadata and exclusive execution locks."""
     @abstractmethod
     def create(self, job_id: str, spec: dict) -> tuple[JobRecord, bool]:
         """Insert unless present. Returns (record, created)."""
@@ -93,7 +96,7 @@ class JobStore(ABC):
 
     @abstractmethod
     @contextmanager
-    def lock(self, job_id: str) -> Iterator[bool]:
+    def lock(self, job_id: str) -> Generator[bool, None, None]:
         """Non-blocking exclusive execution lock; yields False if someone else holds it."""
 
     def update(self, job_id: str, **changes) -> JobRecord:
@@ -106,6 +109,7 @@ class JobStore(ABC):
 
 
 class InMemoryJobStore(JobStore):
+    """Single-process job store for ephemeral development and tests."""
     def __init__(self):
         self._records: dict[str, JobRecord] = {}
         self._locked: set[str] = set()
@@ -127,7 +131,7 @@ class InMemoryJobStore(JobStore):
         self._records[record.job_id] = record
 
     @contextmanager
-    def lock(self, job_id):
+    def lock(self, job_id) -> Generator[bool, None, None]:
         with self._guard:
             acquired = job_id not in self._locked
             self._locked.add(job_id)

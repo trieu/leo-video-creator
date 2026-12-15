@@ -17,6 +17,7 @@ from .text import split_sentences
 
 @dataclass(frozen=True)
 class Pcm:
+    """Immutable signed PCM audio samples with format metadata."""
     data: bytes
     rate: int
     channels: int = 1
@@ -62,12 +63,14 @@ class Pcm:
 
 @dataclass(frozen=True)
 class Narration:
+    """Rendered segment timeline and its full narration WAV path."""
     segments: tuple[SegmentAudio, ...]
     path: Path
     duration: float
 
 
 class NarrationBuilder:
+    """Builds a sample-accurate narration timeline from a narration plan."""
     def __init__(self, engine: TTSProvider, settings: Settings):
         self.engine, self.settings = engine, settings
 
@@ -104,8 +107,11 @@ class NarrationBuilder:
             full = track if full is None else full + track
         if full is None:
             raise ValueError("Narration plan has no segments")
-        target_duration = round(
-            (full.duration + self.settings.final_scene_seconds) * self.settings.fps
-        ) / self.settings.fps
+        spoken_frames = round(full.duration * self.settings.fps)
+        total_frames = max(
+            spoken_frames + 1,
+            round((full.duration + self.settings.final_scene_seconds) * self.settings.fps),
+        )
+        target_duration = total_frames / self.settings.fps
         final = full + full.silence(target_duration - full.duration)
         return Narration(tuple(segments), final.write(audio_dir / "narration_full.wav"), final.duration)

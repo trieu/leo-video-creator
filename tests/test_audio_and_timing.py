@@ -25,6 +25,17 @@ def test_frame_rounding_does_not_accumulate():
     assert abs(frames / 30 - 301.66) <= 1 / 30
 
 
+def test_subframe_closing_scene_has_one_frame(tmp_path, request_factory):
+    settings = Settings(final_scene_seconds=0.001, fps=30)
+    narration = NarrationBuilder(FakeTTS(0.01), settings).build(
+        responses()[NarrationPlan], request_factory(), tmp_path
+    )
+
+    assert narration.duration * settings.fps >= (
+        round(sum(s.duration for s in narration.segments) * settings.fps) + 1
+    )
+
+
 def test_mismatched_audio_formats_are_rejected():
     with pytest.raises(ValueError, match="format mismatch"):
         Pcm.from_wav(wav_bytes(0.1, 24000)) + Pcm.from_wav(wav_bytes(0.1, 16000))

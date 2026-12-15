@@ -1,11 +1,15 @@
 """Deduplication, locking, checkpoint resume and idempotency, on both backends."""
+from pathlib import Path
+from types import SimpleNamespace
+
 import pytest
 from conftest import png_bytes
 
 from video_pipeline.jobs import JobSpec
+from video_pipeline.media import FFmpeg
 from video_pipeline.models import VisualPlan
 from video_pipeline.service import JobBusy
-from video_pipeline.visuals import SceneRenderer
+from video_pipeline.visuals import FontProvider, SceneRenderer
 
 pytestmark = pytest.mark.integration
 
@@ -87,6 +91,30 @@ def test_finished_job_does_no_work_and_lost_checkpoint_is_harmless(env):
     env.jobs.update(record.job_id, status="queued")
     assert env.service().execute(record.job_id) == first
     assert (len(env.llm.prompts), len(env.tts.calls)) == calls
+
+
+def test_finished_job_regenerates_when_voiceover_is_missing(env, monkeypatch):
+    record, _ = env.submit()
+    result = {
+        "video": f"jobs/{record.job_id}/video.mp4",
+        "voiceover": f"jobs/{record.job_id}/audio/narration_full.mp3",
+    }
+    for key in result.values():
+        env.store.put_bytes(key, b"data")
+    env.jobs.update(record.job_id, status="succeeded", result=result)
+    (Path(env.store.root) / result["voiceover"]).unlink()
+    calls = []
+    service = env.service()
+    monkeypatch.setattr(FFmpeg, "require", lambda self: None)
+    monkeypatch.setattr(FontProvider, "get", lambda self, size: Path("font.ttf"))
+    monkeypatch.setattr(
+        service,
+        "pipeline",
+        lambda spec: SimpleNamespace(run=lambda checkpointer: calls.append(spec.job_id) or result),
+    )
+
+    assert service.execute(record.job_id) == result
+    assert calls == [record.job_id]
 
 
 def test_two_workers_cannot_run_the_same_job(env):

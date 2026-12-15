@@ -67,16 +67,78 @@ def test_errors_are_classified(status, body, transient):
     assert is_transient(caught.value) is transient
 
 
-@pytest.mark.parametrize("content_type,rate", [("audio/pcm", 24000), ("audio/pcm;rate=16000", 16000)])
-def test_tts_wraps_pcm_as_wav(content_type, rate):
+@pytest.mark.parametrize(
+    "content_type,rate,channels,byte_count",
+    [
+        ("audio/pcm", 24000, 1, 24000),
+        ("audio/pcm;rate=16000", 16000, 1, 16000),
+        ("audio/pcm;rate=24000;channels=2", 24000, 2, 48000),
+    ],
+)
+def test_tts_wraps_pcm_as_wav(content_type, rate, channels, byte_count):
     seen = {}
 
     def handler(request):
         seen.update(json.loads(request.content))
-        return httpx.Response(200, content=bytes(rate), headers={"content-type": content_type})
+        return httpx.Response(200, content=bytes(byte_count), headers={"content-type": content_type})
 
     audio = OpenRouterTTS(client(handler), "tts").synthesize("hi", "vi-VN", "Kore", "calm")
     pcm = Pcm.from_wav(audio)
-    assert pcm.rate == rate and pcm.duration == pytest.approx(0.5)
+    assert pcm.rate == rate and pcm.channels == channels
+    assert pcm.duration == pytest.approx(0.5)
     assert seen == {"model": "tts", "input": "hi", "voice": "Kore", "instructions": "calm",
                     "response_format": "pcm"}
+
+
+def test_qwen_resolves_gemini_voice_for_vietnamese_and_omits_instructions():
+    seen = {}
+
+    def handler(request):
+        seen.update(json.loads(request.content))
+        return httpx.Response(200, content=bytes(24000), headers={"content-type": "audio/pcm"})
+
+    tts = OpenRouterTTS(client(handler), "qwen/qwen-audio-3.1-tts-flash")
+    tts.synthesize("xin chao", "vi-VN", "Kore", "Gemini director prompt")
+
+    assert seen["voice"] == "qwen-audio-3.1-tts-flash-may_vi"
+    assert "instructions" not in seen
+
+
+def test_qwen_keeps_supported_multilingual_voice():
+    seen = {}
+
+    def handler(request):
+        seen.update(json.loads(request.content))
+        return httpx.Response(200, content=bytes(24000), headers={"content-type": "audio/pcm"})
+
+    tts = OpenRouterTTS(client(handler), "qwen/qwen-audio-3.1-tts-flash")
+    tts.synthesize("hello", "en-US", "longanhuan_v3.1", "unused")
+
+    assert seen["voice"] == "longanhuan_v3.1"
+    assert "instructions" not in seen
+
+
+def test_non_qwen_openrouter_keeps_voice_and_instructions():
+    seen = {}
+
+    def handler(request):
+        seen.update(json.loads(request.content))
+        return httpx.Response(200, content=bytes(24000), headers={"content-type": "audio/pcm"})
+
+    tts = OpenRouterTTS(client(handler), "google/gemini-tts")
+    tts.synthesize("hello", "en-US", "Kore", "Warm educator")
+
+    assert seen["voice"] == "Kore"
+    assert seen["instructions"] == "Warm educator"
+
+
+def test_tts_rejects_incomplete_stereo_pcm_frames():
+    def handler(request):
+        return httpx.Response(
+            200,
+            content=bytes(3),
+            headers={"content-type": "audio/pcm;rate=24000;channels=2"},
+        )
+
+    with pytest.raises(OpenRouterError, match="complete 16-bit PCM"):
+        OpenRouterTTS(client(handler), "tts", max_retries=1).synthesize("hi", "vi-VN", "Kore", "calm")
