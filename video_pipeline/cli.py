@@ -38,6 +38,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--call-to-action", "--cal-to-action", dest="call_to_action")
     p.add_argument("--provider", choices=list(LLM_PROVIDERS), help="overrides AI_PROVIDER")
     p.add_argument("--tts-provider", choices=list(TTS_PROVIDERS), help="overrides TTS_PROVIDER")
+    p.add_argument("--storage-backend", choices=["memory", "sqlite", "postgres"])
+    p.add_argument("--sqlite-path", type=Path)
+    p.add_argument("--database-url")
     p.add_argument("--revision", help="change to force a new video from the same inputs")
     p.add_argument("-f", "--force", "--overwrite", dest="overwrite", action="store_true",
                    default=None, help="rerender and replace the output even when the identical request succeeded before")
@@ -69,6 +72,8 @@ def resolve_request(args: argparse.Namespace) -> argparse.Namespace:
         ("voice", "voice"),
         ("provider", "provider"),
         ("tts_provider", "tts_provider"),
+        ("storage_backend", "storage_backend"),
+        ("database_url", "database_url"),
         ("revision", "revision"),
         ("job_id", "job_id"),
         ("author", "author"),
@@ -85,6 +90,8 @@ def resolve_request(args: argparse.Namespace) -> argparse.Namespace:
         cli_overrides["input_dir"] = cli_path(resolved.input_dir)
     if resolved.output is not None:
         cli_overrides["output"] = cli_path(resolved.output)
+    if resolved.sqlite_path is not None:
+        cli_overrides["sqlite_path"] = cli_path(resolved.sqlite_path)
     if resolved.type is not None:
         cli_overrides["type"] = resolved.type
     if resolved.language is not None:
@@ -130,7 +137,8 @@ def read_inputs(args: argparse.Namespace) -> dict:
     fields = dict(images=images, topic=args.topic, keywords=tuple(args.keywords), video_type=args.type,
                   language=args.language, source_notes=args.source_notes, revision=revision,
                   music=(args.music.name, args.music.read_bytes()) if args.music else None,
-                  source_metadata=args.source_metadata)
+                  source_metadata=args.source_metadata,
+                  request_config=args.request_config)
     if args.voice:
         fields["voice"] = args.voice
     return fields
@@ -197,6 +205,10 @@ def main(argv: list[str] | None = None) -> None:
     parser = build_parser()
     args = parser.parse_args(argv)
     args = resolve_request(args)
+    os.environ["STORAGE_BACKEND"] = args.request_config.storage_backend
+    os.environ["SQLITE_PATH"] = args.request_config.sqlite_path
+    if args.request_config.database_url:
+        os.environ["DATABASE_URL"] = args.request_config.database_url
     if not args.job_id and not (args.input_dir and args.topic):
         parser.error("--input-dir and --topic are required unless --job-id is given")
     output, voiceover = validate_delivery_paths(args)

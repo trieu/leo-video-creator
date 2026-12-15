@@ -83,6 +83,17 @@ def test_runtime_selects_sqlite_backend(monkeypatch, tmp_path):
         assert isinstance(service.checkpointer, SqliteSaver)
 
 
+def test_runtime_defaults_to_sqlite_without_postgres(monkeypatch, tmp_path):
+    monkeypatch.delenv("STORAGE_BACKEND", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("SQLITE_PATH", str(tmp_path / "state.sqlite3"))
+    monkeypatch.setenv("ARTIFACT_DIR", str(tmp_path / "artifacts"))
+
+    with open_service() as service:
+        assert isinstance(service.jobs, SqliteJobStore)
+        assert isinstance(service.checkpointer, SqliteSaver)
+
+
 def test_runtime_validates_backend_configuration(monkeypatch):
     monkeypatch.setenv("STORAGE_BACKEND", "unknown")
     with pytest.raises(ValueError, match="Unknown STORAGE_BACKEND"):

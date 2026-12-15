@@ -17,5 +17,8 @@
   "tts_provider": null,
   "revision": "",
   "overwrite": false,
-  "job_id": null
+  "job_id": null,
+  "storage_backend": "sqlite",
+  "sqlite_path": ".video_store/state.sqlite3",
+  "database_url": null
 }

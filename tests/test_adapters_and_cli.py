@@ -1,5 +1,6 @@
 """Build real SDK request objects against fake clients, so signature mistakes surface offline."""
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -18,6 +19,7 @@ from video_pipeline.cli import (
     validate_delivery_paths,
 )
 from video_pipeline.config import Settings
+from video_pipeline.jobs import PipelineRequest, SourceMetadata
 from video_pipeline.models import VisionResult
 
 
@@ -265,6 +267,41 @@ def test_source_metadata_rejects_non_boolean_overwrite(tmp_path):
     args = build_parser().parse_args(["--source-metadata", str(config)])
     with pytest.raises(Exception, match="overwrite"):
         read_inputs(args)
+
+
+def test_project_source_metadata_defaults_to_sqlite():
+    metadata = SourceMetadata.load()
+    request = PipelineRequest.resolve()
+
+    assert metadata.author == "Trieu"
+    assert request.storage_backend == "sqlite"
+    assert request.sqlite_path == str((Path(__file__).resolve().parents[1] / ".video_store/state.sqlite3").resolve())
+
+
+def test_cli_storage_flags_override_source_metadata(tmp_path):
+    config = tmp_path / "project.json"
+    config.write_text(json.dumps({
+        "author": "Trieu",
+        "email": "trieu@example.com",
+        "website": "https://example.com",
+        "final_title": "Flight",
+        "call_to_action": "Learn more",
+        "input_dir": str(tmp_path),
+        "topic": "Flight",
+        "storage_backend": "sqlite",
+        "sqlite_path": "state.sqlite3",
+        "database_url": None,
+    }))
+    args = build_parser().parse_args([
+        "--source-metadata", str(config),
+        "--storage-backend", "postgres",
+        "--database-url", "postgresql://localhost/agent_video",
+    ])
+
+    fields = read_inputs(args)
+
+    assert fields["request_config"].storage_backend == "postgres"
+    assert fields["request_config"].database_url == "postgresql://localhost/agent_video"
 
 
 def test_delivery_rejects_narration_basename(tmp_path):

@@ -37,6 +37,7 @@ class VideoService:
     def submit(self, images: list[tuple[str, bytes]], music: tuple[str, bytes] | None = None,
                **fields) -> tuple[JobRecord, bool]:
         """Persist inputs and register the job. Identical requests return the existing job."""
+        fields.pop("request_config", None)
         if len(images) > self.settings.max_images:
             raise ValueError(f"Image count {len(images)} exceeds MAX_IMAGES={self.settings.max_images}")
         if len({name for name, _ in images}) != len(images):

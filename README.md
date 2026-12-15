@@ -28,8 +28,9 @@ Create the development environment and local configuration:
 ```
 
 `setup-dev.sh` creates `.env` from `.env.example`, creates `.venv`, installs
-`requirements-dev.txt`, and configures optional PostgreSQL only when selected. Edit `.env` and
-configure the provider credentials you plan to use. For example, for OpenRouter:
+the package in editable mode with development dependencies, validates FFmpeg/ffprobe and libass,
+and configures optional PostgreSQL only when selected. Edit `.env` and configure the provider
+credentials you plan to use. For example, for OpenRouter:
 
 ```dotenv
 AI_PROVIDER=openrouter
@@ -115,6 +116,9 @@ With these values, each of two concurrent renderers receives at most four FFmpeg
 | `--call-to-action TEXT` | Override the closing call to action. |
 | `--provider NAME` | Override `AI_PROVIDER` for this invocation: `google` or `openrouter`. |
 | `--tts-provider NAME` | Override `TTS_PROVIDER` for this invocation: `google` or `openrouter`. |
+| `--storage-backend NAME` | Override job state backend: `memory`, `sqlite`, or `postgres`. |
+| `--sqlite-path FILE` | Override the SQLite database path. |
+| `--database-url URL` | PostgreSQL connection URL when `--storage-backend postgres` is used. |
 | `--revision TEXT` | Change the job identity to generate a new video from otherwise identical inputs. |
 | `-f`, `--force`, `--overwrite` | Generate a fresh job revision and replace the requested output, even if an identical successful job already exists. |
 | `--job-id ID` | Execute or resume a previously submitted job by ID. |
@@ -154,7 +158,10 @@ To keep the request reproducible, put the same fields in `source-metadata.json`:
   "source_notes": "Focus on the key engineering milestones.",
   "type": "learning",
   "language": "en",
-  "output": "output/flight.mp4"
+  "output": "output/flight.mp4",
+  "storage_backend": "sqlite",
+  "sqlite_path": ".video_store/state.sqlite3",
+  "database_url": null
 }
 ```
 
@@ -279,9 +286,10 @@ Select a backend in `.env`:
 | `sqlite` | `SQLITE_PATH` and related SQLite files | Durable local runs without Docker |
 | `postgres` | `DATABASE_URL` | Shared durable database state |
 
-`setup-dev.sh` writes `STORAGE_BACKEND=sqlite` in `.env.example`, so newly configured projects use
-SQLite by default. At runtime, if `STORAGE_BACKEND` is omitted, `DATABASE_URL` selects `postgres`;
-otherwise the fallback is `memory`.
+SQLite is the default for every local run. `setup-dev.sh` writes `STORAGE_BACKEND=sqlite` in
+`.env.example`. At runtime, if `STORAGE_BACKEND` is omitted, `DATABASE_URL` selects `postgres`;
+otherwise the fallback is `sqlite`. Use `STORAGE_BACKEND=memory` only for an explicitly ephemeral
+single-process run.
 
 Job IDs are deterministic for the same job specification, including input image contents and
 generation settings. A different `--revision` forces a distinct job. Completed pipeline stages are

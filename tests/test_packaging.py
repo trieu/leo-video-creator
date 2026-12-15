@@ -37,3 +37,27 @@ def test_packaged_source_metadata_resource_is_valid():
     assert values["author"]
     assert values["email"]
     assert values["website"]
+
+
+def test_environment_example_is_parseable_and_has_no_duplicate_keys():
+    from dotenv import dotenv_values
+
+    root = Path(__file__).resolve().parents[1]
+    path = root / ".env.example"
+    text = path.read_text(encoding="utf-8")
+
+    keys = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        keys.append(line.split("=", 1)[0].strip())
+
+    assert len(keys) == len(set(keys))
+
+    values = dotenv_values(path)
+    assert values["STORAGE_BACKEND"] == "sqlite"
+    assert values["SQLITE_PATH"] == ".video_store/state.sqlite3"
+    assert values["ARTIFACT_DIR"] == ".video_store"
+    assert values["DATABASE_URL"].startswith("postgresql://")
+    assert values["SUBTITLE_FONT"] == "DejaVu Sans"

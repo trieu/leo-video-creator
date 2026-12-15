@@ -19,7 +19,7 @@ STORAGE_BACKENDS = frozenset({"memory", "sqlite", "postgres"})
 def _storage_backend() -> str:
     backend = os.getenv("STORAGE_BACKEND", "").strip().lower()
     if not backend:
-        backend = "postgres" if os.getenv("DATABASE_URL") else "memory"
+        backend = "postgres" if os.getenv("DATABASE_URL") else "sqlite"
     if backend not in STORAGE_BACKENDS:
         choices = ", ".join(sorted(STORAGE_BACKENDS))
         raise ValueError(f"Unknown STORAGE_BACKEND={backend!r}; choose one of: {choices}")

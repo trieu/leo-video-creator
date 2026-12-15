@@ -129,6 +129,9 @@ class PipelineRequest(SourceMetadata):
     revision: StrictStr = ""
     overwrite: StrictBool = False
     job_id: StrictStr | None = None
+    storage_backend: Literal["memory", "sqlite", "postgres"] = "sqlite"
+    sqlite_path: StrictStr = ".video_store/state.sqlite3"
+    database_url: StrictStr | None = None
 
     @field_validator("language")
     @classmethod
@@ -154,7 +157,7 @@ class PipelineRequest(SourceMetadata):
         values = {**default_values, **config_values, **cli_overrides}
         cli_keys = set(cli_overrides)
 
-        for name in ("input_dir", "output", "background_music"):
+        for name in ("input_dir", "output", "background_music", "sqlite_path"):
             if name not in values:
                 continue
             value = values[name]
