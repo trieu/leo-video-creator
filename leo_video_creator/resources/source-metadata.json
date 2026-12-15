@@ -1,0 +1,21 @@
+{
+  "author": "Leo",
+  "email": "hello@leocdp.com",
+  "website": "https://leocdp.com",
+  "final_title": "LEO Video Creator",
+  "call_to_action": "Learn more at https://leocdp.com",
+  "background_music": "",
+  "input_dir": null,
+  "topic": null,
+  "keywords": [],
+  "source_notes": "",
+  "output": "output/video.mp4",
+  "type": "learning",
+  "language": "en",
+  "voice": null,
+  "provider": null,
+  "tts_provider": null,
+  "revision": "",
+  "overwrite": false,
+  "job_id": null
+}

@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import asdict
+from importlib import resources
 from pathlib import Path
 from typing import Literal
 
@@ -27,16 +28,31 @@ class DuplicateJsonKeyError(ValueError):
     pass
 
 
-def load_json_object(path: Path) -> dict:
-    def reject_duplicate_keys(pairs):
-        result = {}
-        for key, value in pairs:
-            if key in result:
-                raise DuplicateJsonKeyError(f"Duplicate JSON key: {key}")
-            result[key] = value
-        return result
+def reject_duplicate_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise DuplicateJsonKeyError(f"Duplicate JSON key: {key}")
+        result[key] = value
+    return result
 
+
+def load_json_object(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=reject_duplicate_keys)
+
+
+def load_default_json_object() -> dict:
+    if DEFAULT_SOURCE_METADATA.is_file():
+        return load_json_object(DEFAULT_SOURCE_METADATA)
+    try:
+        text = resources.files("leo_video_creator").joinpath("resources/source-metadata.json").read_text(
+            encoding="utf-8"
+        )
+    except (FileNotFoundError, ModuleNotFoundError):
+        raise FileNotFoundError(
+            "No source metadata found in the project or installed package"
+        ) from None
+    return json.loads(text, object_pairs_hook=reject_duplicate_keys)
 
 
 class SourceMetadata(BaseModel):
@@ -75,8 +91,9 @@ class SourceMetadata(BaseModel):
 
     @classmethod
     def load(cls, path: Path | None = None) -> SourceMetadata:
-        path = path or DEFAULT_SOURCE_METADATA
-        return cls.model_validate(load_json_object(path))
+        if path is not None:
+            return cls.model_validate(load_json_object(path))
+        return cls.model_validate(load_default_json_object())
 
     def background_music_path(self, base_dir: Path | None = None) -> Path | None:
         if not self.background_music.strip():
@@ -125,7 +142,7 @@ class PipelineRequest(SourceMetadata):
     def resolve(cls, config_path: Path | None = None,
                 cli_overrides: dict | None = None) -> PipelineRequest:
         cli_overrides = cli_overrides or {}
-        default_values = load_json_object(DEFAULT_SOURCE_METADATA)
+        default_values = load_default_json_object()
         config_path = config_path.resolve() if config_path else None
         if config_path and config_path != DEFAULT_SOURCE_METADATA:
             config_values = load_json_object(config_path)

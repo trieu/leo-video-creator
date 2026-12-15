@@ -34,7 +34,7 @@ def build_client(settings) -> httpx.Client:
         raise RuntimeError("Set OPENROUTER_API_KEY in .env")
     return httpx.Client(
         base_url=settings.openrouter_base_url.rstrip("/") + "/",
-        headers={"Authorization": f"Bearer {settings.openrouter_api_key}", "X-Title": "gemini-video-pipeline"},
+        headers={"Authorization": f"Bearer {settings.openrouter_api_key}", "X-Title": "LEO Video Creator"},
         timeout=httpx.Timeout(settings.http_timeout, connect=10))
 
 

@@ -1,0 +1,39 @@
+from pathlib import Path
+
+import leo_video_creator
+
+
+def test_distribution_name_and_console_entry_points():
+    pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    text = pyproject.read_text(encoding="utf-8")
+
+    assert 'name = "leo-video-creator"' in text
+    assert 'leo-video-creator = "video_pipeline.cli:main"' in text
+    assert 'leo-create-video = "video_pipeline.cli:main"' in text
+
+
+def test_alias_package_exposes_public_api():
+    assert leo_video_creator.__version__ == "3.1.0"
+    assert leo_video_creator.Settings is not None
+    assert leo_video_creator.JobSpec is not None
+    assert leo_video_creator.SourceMetadata is not None
+    assert leo_video_creator.VideoService is not None
+    assert leo_video_creator.open_service is not None
+
+
+def test_readme_and_cli_use_leo_identity():
+    root = Path(__file__).resolve().parents[1]
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    cli = (root / "video_pipeline/cli.py").read_text(encoding="utf-8")
+
+    assert readme.startswith("# LEO Video Creator")
+    assert "LEO Video Creator" in cli
+
+
+def test_packaged_source_metadata_resource_is_valid():
+    from video_pipeline.jobs import load_default_json_object
+
+    values = load_default_json_object()
+    assert values["author"]
+    assert values["email"]
+    assert values["website"]

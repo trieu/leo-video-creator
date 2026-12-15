@@ -1,4 +1,4 @@
-# Agent Video Pipeline
+# LEO Video Creator
 
 Turn a topic and a folder of images into a narrated, captioned video. The pipeline analyzes the
 images, develops a fact-grounded story, writes narration, plans visuals, generates speech, renders
@@ -343,6 +343,39 @@ pytest -m "not integration"
 ```
 
 Use a disposable test database. Do not point tests at a database used by another deployment.
+
+## Install and build as a pip package
+
+`leo-video-creator` is the Python distribution name and installed command name. The project and
+module package retain the importable name `leo_video_creator`.
+
+Install the package from a built wheel:
+
+```bash
+pip install leo-video-creator
+```
+
+Run the installed command:
+
+```bash
+leo-video-creator --input-dir photos --topic "What is a customer data platform?" --language en
+```
+
+The module entry point and a short alias are also available:
+
+```bash
+python -m leo_video_creator --help
+leo-create-video --help
+```
+
+Build the wheel and source distribution locally:
+
+```bash
+./build.sh
+```
+
+Artifacts are written to `dist/`. The build uses the project metadata, dependencies, console entry
+points, and package resources declared in `pyproject.toml`.
 
 ## Troubleshooting
 

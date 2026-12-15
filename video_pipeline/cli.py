@@ -18,7 +18,7 @@ from .runtime import open_service
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="Audio-first narration-to-video pipeline")
+    p = argparse.ArgumentParser(description="LEO Video Creator - AI narration-to-video pipeline")
     p.add_argument("--source-metadata", type=Path, help="JSON file containing metadata and CLI defaults")
     p.add_argument("--input-dir", type=Path)
     p.add_argument("--topic")
