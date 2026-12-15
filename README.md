@@ -60,14 +60,23 @@ Put images in a folder such as `photos/`, then run:
 success, or failure status. To invoke the CLI directly after setup:
 
 ```bash
-python3 -m venv .venv
+python3.11 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 python main.py --input-dir photos --topic "What is a customer data platform?" --language en
 ```
 
+Use Python 3.11 or newer for setup, development, and package builds. `setup-dev.sh` and
+`build.sh` validate the selected interpreter and stop with an actionable error when the runtime
+is too old.
+
 The CLI writes the video to `output/video.mp4` by default and writes the full narration beside it
 as `narration_full.mp3`. It creates parent output directories as needed.
+Delivery paths are validated before rendering: an output cannot overwrite an input image,
+`source-metadata.json`, `.env`, project configuration, or executable script, and it cannot be
+placed inside `--input-dir`. Use a distinct name for the MP4 output; if `--output` ends in
+`narration_full.mp3`, the command rejects the collision instead of overwriting the video.
+Generated files are staged beside the destination and replaced atomically.
 The opening scene displays the source credit from `source-metadata.json`: author, email, and
 website. Update that file before production renders to change the attribution for new jobs. The
 same JSON file can contain request defaults, so a complete run can be invoked with one option.
@@ -327,7 +336,7 @@ The CLI also downloads the final MP4 and narration MP3 to the paths specified by
 Install the development dependencies and run the test suite:
 
 ```bash
-python3 -m venv .venv
+python3.11 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements-dev.txt
 pytest

@@ -6,9 +6,17 @@ import pytest
 from conftest import responses, wav_bytes
 from PIL import Image
 
+from storage import LocalArtifactStore
 from video_pipeline.ai import create_llm, create_tts
 from video_pipeline.ai.google import GoogleLLM, GoogleTTS, _ensure_adc
-from video_pipeline.cli import apply_overrides, build_parser, read_inputs
+from video_pipeline.cli import (
+    apply_overrides,
+    atomic_deliver,
+    build_parser,
+    read_inputs,
+    resolve_request,
+    validate_delivery_paths,
+)
 from video_pipeline.config import Settings
 from video_pipeline.models import VisionResult
 
@@ -257,6 +265,41 @@ def test_source_metadata_rejects_non_boolean_overwrite(tmp_path):
     args = build_parser().parse_args(["--source-metadata", str(config)])
     with pytest.raises(Exception, match="overwrite"):
         read_inputs(args)
+
+
+def test_delivery_rejects_narration_basename(tmp_path):
+    args = build_parser().parse_args([
+        "--input-dir", str(tmp_path),
+        "--topic", "T",
+        "--output", str(tmp_path / "narration_full.mp3"),
+    ])
+    args = resolve_request(args)
+    with pytest.raises(ValueError, match="narration_full.mp3"):
+        validate_delivery_paths(args)
+
+
+def test_delivery_rejects_input_directory(tmp_path):
+    input_dir = tmp_path / "photos"
+    input_dir.mkdir()
+    (input_dir / "a.png").write_bytes(b"png")
+    args = build_parser().parse_args([
+        "--input-dir", str(input_dir),
+        "--topic", "T",
+        "--output", str(input_dir / "result.mp4"),
+    ])
+    args = resolve_request(args)
+    with pytest.raises(ValueError, match="input directory"):
+        validate_delivery_paths(args)
+
+
+def test_atomic_deliver_replaces_output(tmp_path):
+    store = LocalArtifactStore(tmp_path / "store")
+    store.put_bytes("video.mp4", b"video")
+    target = tmp_path / "output" / "result.mp4"
+
+    atomic_deliver(store, "video.mp4", target)
+
+    assert target.read_bytes() == b"video"
 
 
 def test_cli_provider_override(tmp_path):

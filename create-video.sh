@@ -19,6 +19,11 @@ if [[ ! -x .venv/bin/python ]]; then
     exit 1
 fi
 
+if ! .venv/bin/python -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)'; then
+    log "ERROR: .venv uses Python below 3.11; recreate it with setup-dev.sh"
+    exit 1
+fi
+
 log "Starting video pipeline"
 log "Arguments: $*"
 SECONDS=0

@@ -9,7 +9,7 @@ from storage import LocalArtifactStore
 from video_pipeline.ai import CachingTTS
 from video_pipeline.ai.base import with_retry
 from video_pipeline.config import Settings
-from video_pipeline.jobs import JobSpec, SourceMetadata
+from video_pipeline.jobs import JobSpec, SourceMetadata, generation_settings
 from video_pipeline.models import NarrationPlan, VisionResult, VisualPlan
 from video_pipeline.prompts import PromptRunner, PromptTask, VisualPlanPrompt
 
@@ -206,6 +206,11 @@ def test_settings_from_env():
     assert (s.width, s.project_id, s.gemini_api_key, s.gemini_text_model_id,
             s.scene_tail, s.gemini_thinking_level) == (
                 720, "p", "gemini-key", "gemini-3.5-flash-lite", 0.5, "HIGH")
+
+
+def test_card_font_affects_generation_identity():
+    settings = Settings(card_font_path="/fonts/custom.ttf")
+    assert generation_settings(settings)["card_font_path"] == "/fonts/custom.ttf"
 
 
 def test_settings_supports_legacy_gemini_model():

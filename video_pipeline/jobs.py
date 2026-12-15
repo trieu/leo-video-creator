@@ -19,7 +19,7 @@ DEFAULT_SOURCE_METADATA = PROJECT_ROOT / "source-metadata.json"
 # Settings that affect operations or hold secrets, not the produced video.
 _OPERATIONAL = {"openrouter_api_key", "openrouter_base_url", "project_id", "gemini_api_key",
                 "gemini_location", "tts_region", "http_timeout", "max_retries", "tts_concurrency",
-                "card_font_path", "render_workers", "render_cpu_threads"}
+                "render_workers", "render_cpu_threads"}
 
 
 class DuplicateJsonKeyError(ValueError):

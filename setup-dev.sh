@@ -16,6 +16,26 @@ fail() {
 
 log "Workspace: $ROOT_DIR"
 
+require_python_311() {
+    local python="$1"
+    if ! command -v "$python" >/dev/null 2>&1 && [[ ! -x "$python" ]]; then
+        return 1
+    fi
+    "$python" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1
+}
+
+resolve_python() {
+    if [[ -n "${PYTHON:-}" ]] && require_python_311 "$PYTHON"; then
+        printf '%s\n' "$PYTHON"
+    elif command -v python3.12 >/dev/null 2>&1 && require_python_311 python3.12; then
+        printf '%s\n' python3.12
+    elif command -v python3.11 >/dev/null 2>&1 && require_python_311 python3.11; then
+        printf '%s\n' python3.11
+    else
+        fail "Python 3.11 or newer is required. Set PYTHON=/path/to/python3.11"
+    fi
+}
+
 if [[ ! -f .env ]]; then
     [[ -f .env.example ]] || fail ".env.example is missing"
     cp .env.example .env
@@ -100,9 +120,13 @@ fi
 
 if [[ ! -d .venv ]]; then
     log "Creating Python virtual environment .venv"
-    python3 -m venv .venv
+    BOOTSTRAP_PYTHON="$(resolve_python)"
+    "$BOOTSTRAP_PYTHON" -m venv .venv
 else
     log "Python virtual environment .venv already exists"
+    if ! require_python_311 .venv/bin/python; then
+        fail "Existing .venv uses Python below 3.11. Recreate it with Python 3.11 or newer."
+    fi
 fi
 
 log "Installing development dependencies"

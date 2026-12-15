@@ -5,6 +5,7 @@ import argparse
 import json
 import logging
 import os
+import tempfile
 import uuid
 from dataclasses import replace
 from pathlib import Path
@@ -95,6 +96,7 @@ def resolve_request(args: argparse.Namespace) -> argparse.Namespace:
 
     request = PipelineRequest.resolve(config_path, cli_overrides)
     resolved.request_config = request
+    resolved.source_metadata_path = config_path
     resolved.source_metadata = request.source_metadata
     resolved.input_dir = request.input_dir
     resolved.topic = request.topic
@@ -134,6 +136,61 @@ def read_inputs(args: argparse.Namespace) -> dict:
     return fields
 
 
+def validate_delivery_paths(args: argparse.Namespace) -> tuple[Path, Path]:
+    output = args.output.resolve()
+    voiceover = output.with_name("narration_full.mp3")
+    if output == voiceover:
+        raise ValueError("--output cannot be named narration_full.mp3: it would overwrite the video")
+
+    project_root = Path(__file__).resolve().parents[1]
+    protected_files = {
+        (project_root / ".env").resolve(),
+        (project_root / "pyproject.toml").resolve(),
+        (project_root / "source-metadata.json").resolve(),
+        (project_root / "main.py").resolve(),
+        (project_root / "create-video.sh").resolve(),
+        (project_root / "build.sh").resolve(),
+        (project_root / "setup-dev.sh").resolve(),
+    }
+    if getattr(args, "source_metadata_path", None):
+        protected_files.add(args.source_metadata_path.resolve())
+    if getattr(args, "music", None):
+        protected_files.add(args.music.resolve())
+
+    protected_roots = []
+    if getattr(args, "input_dir", None):
+        protected_roots.append(args.input_dir.resolve())
+
+    for target in (output, voiceover):
+        if target in protected_files:
+            raise ValueError(f"Output path is protected: {target}")
+        if any(target.is_relative_to(root) for root in protected_roots):
+            raise ValueError(f"Output path must not overwrite the input directory: {target}")
+        if target.exists() and target.is_dir():
+            raise ValueError(f"Output path is a directory: {target}")
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    voiceover.parent.mkdir(parents=True, exist_ok=True)
+    return output, voiceover
+
+
+def atomic_deliver(store, key: str, target: Path) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{target.name}.",
+        suffix=".tmp",
+        dir=target.parent,
+    )
+    os.close(descriptor)
+    temporary = Path(temporary_name)
+    try:
+        store.get_file(key, temporary)
+        os.replace(temporary, target)
+    except Exception:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
 def main(argv: list[str] | None = None) -> None:
     load_dotenv()
     logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s | %(levelname)s | %(message)s")
@@ -142,6 +199,7 @@ def main(argv: list[str] | None = None) -> None:
     args = resolve_request(args)
     if not args.job_id and not (args.input_dir and args.topic):
         parser.error("--input-dir and --topic are required unless --job-id is given")
+    output, voiceover = validate_delivery_paths(args)
     with open_service() as service:
         service.settings = apply_overrides(service.settings, args)
         job_id = args.job_id
@@ -152,9 +210,8 @@ def main(argv: list[str] | None = None) -> None:
             job_id = record.job_id
             logging.info("Job %s %s (%s)", job_id, "created" if created else "already exists", record.status)
         result = service.execute(job_id)
-        output = args.output.resolve()
-        service.store.get_file(result["video"], output)
-        service.store.get_file(result["voiceover"], output.with_name("narration_full.mp3"))
+        atomic_deliver(service.store, result["video"], output)
+        atomic_deliver(service.store, result["voiceover"], voiceover)
 
     # Output the final result as JSON
     rs = {"job_id": job_id, "video": str(output), **{k: result[k] for k in ("segments", "duration")}}
