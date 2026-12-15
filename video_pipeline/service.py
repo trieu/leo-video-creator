@@ -1,4 +1,4 @@
-"""Use cases shared by the CLI and Dagster: submit a job, execute a job."""
+"""Use cases for submitting and executing video jobs."""
 from __future__ import annotations
 
 import hashlib
@@ -45,8 +45,11 @@ class VideoService:
             return InputFile(name=item[0], sha256=hashlib.sha256(item[1]).hexdigest())
 
         fields.setdefault("voice", self.settings.tts_voice)
-        # Freeze attribution into the persisted job so queued workers render the same opening.
-        fields.setdefault("source_metadata", SourceMetadata.load())
+        source_metadata = SourceMetadata.model_validate(fields.setdefault("source_metadata", SourceMetadata.load()))
+        if music is None and (default_music := source_metadata.background_music_path()) is not None:
+            if not default_music.is_file():
+                raise FileNotFoundError(f"Background music not found: {default_music}")
+            music = (default_music.name, default_music.read_bytes())
         spec = JobSpec(images=tuple(describe(i) for i in sorted(images)),
                        music=describe(music) if music else None,
                        generation=generation_settings(self.settings), **fields)
@@ -72,8 +75,10 @@ class VideoService:
             if not acquired:
                 raise JobBusy(f"{job_id} is already running")
             record = self.jobs.get(job_id)
-            if record.status == "succeeded" and self.store.exists(record.result["video"]):
-                return record.result
+            cached_result = record.result
+            if (record.status == "succeeded" and cached_result is not None
+                    and self.store.exists(cached_result["video"])):
+                return cached_result
             self.jobs.update(job_id, status="running", attempts=record.attempts + 1, error=None)
             try:
                 spec = JobSpec.model_validate(record.spec)

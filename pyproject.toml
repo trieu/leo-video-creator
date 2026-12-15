@@ -16,6 +16,3 @@ target-version = "py311"
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
 ignore = ["E501", "B905"]  # long prompt strings; zip lengths are equal by construction
-
-[tool.dagster]
-module_name = "orchestration.dagster.definitions"

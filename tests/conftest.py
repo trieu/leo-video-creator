@@ -145,23 +145,28 @@ class Env:
     tag: str = ""
 
 
-@pytest.fixture(params=["memory", "postgres+s3"])
+@pytest.fixture(params=["memory", "sqlite", "postgres"])
 def env(request, tmp_path, small_settings):
     llm, tts = FakeLLM(), FakeTTS(0.6)
     if request.param == "memory":
         yield Env(InMemoryJobStore(), LocalArtifactStore(tmp_path / "store"), InMemorySaver(),
                   llm, tts, small_settings)
         return
-    url, endpoint = os.getenv("TEST_DATABASE_URL"), os.getenv("TEST_S3_ENDPOINT_URL")
-    if not (url and endpoint):
-        pytest.skip("set TEST_DATABASE_URL and TEST_S3_ENDPOINT_URL")
+    if request.param == "sqlite":
+        from storage.sqlite import SqliteJobStore, sqlite_checkpointer
+        jobs = SqliteJobStore(tmp_path / "state.sqlite3")
+        jobs.setup()
+        with sqlite_checkpointer(jobs.checkpoint_path) as saver:
+            yield Env(jobs, LocalArtifactStore(tmp_path / "store"), saver, llm, tts, small_settings, "sqlite")
+        return
+    url = os.getenv("TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("set TEST_DATABASE_URL")
     from storage.postgres import PostgresJobStore, postgres_checkpointer
-    from storage.s3 import S3ArtifactStore
     jobs = PostgresJobStore(url)
     jobs.setup()
-    tag = uuid.uuid4().hex  # isolate runs that share the database and bucket
-    store = S3ArtifactStore("video-test", prefix=tag, endpoint_url=endpoint)
-    store.ensure_bucket()
+    tag = uuid.uuid4().hex
+    store = LocalArtifactStore(tmp_path / tag)
     with postgres_checkpointer(url) as saver:
         yield Env(jobs, store, saver, llm, tts, small_settings, tag)
 

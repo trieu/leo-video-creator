@@ -1,4 +1,5 @@
 import logging
+from pathlib import Path
 
 import pytest
 from conftest import FakeLLM, FakeTTS, responses, scene
@@ -92,12 +93,34 @@ def test_source_metadata_is_persisted_in_job_spec(request_factory):
         "website": "http://leocdp.com/",
         "final_title": "LEO Context Data Platform",
         "call_to_action": "Learn more about LEO Context Data Platform at http://leocdp.com/",
+        "background_music": "./sounds/pufino-thoughtful.mp3",
     }
     assert spec.source_metadata.credit_lines() == (
         "Author: Trieu",
         "Email: trieu@leocdp.com",
         "Website: http://leocdp.com/",
     )
+    assert spec.source_metadata.background_music_path() == (
+        Path(__file__).resolve().parents[1] / "sounds/pufino-thoughtful.mp3"
+    )
+
+
+def test_service_persists_default_background_music(env):
+    record, _ = env.submit()
+    spec = JobSpec.model_validate(record.spec)
+    music = spec.source_metadata.background_music_path()
+
+    assert music is not None and spec.music is not None
+    assert spec.music.name == music.name
+    assert env.store.get_bytes(f"jobs/{record.job_id}/inputs/music/{music.name}") == music.read_bytes()
+
+
+def test_explicit_music_overrides_metadata_default(env):
+    record, _ = env.submit(music=("custom.wav", b"custom"))
+    spec = JobSpec.model_validate(record.spec)
+
+    assert spec.music is not None and spec.music.name == "custom.wav"
+    assert env.store.get_bytes(f"jobs/{record.job_id}/inputs/music/custom.wav") == b"custom"
 
 
 def test_job_spec_normalizes_vn_language_alias(request_factory):

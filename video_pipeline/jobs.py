@@ -10,7 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .config import LANGUAGES, PROFILES, Profile, Settings, normalize_language
 
-PIPELINE_VERSION = "4"  # bump when a code change should produce new videos for old inputs
+PIPELINE_VERSION = "5"  # bump when a code change should produce new videos for old inputs
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 # Settings that affect operations or hold secrets, not the produced video.
 _OPERATIONAL = {"openrouter_api_key", "openrouter_base_url", "project_id", "gemini_api_key",
@@ -26,6 +27,7 @@ class SourceMetadata(BaseModel):
     website: str
     final_title: str
     call_to_action: str
+    background_music: str = ""
 
     @field_validator("author", "email", "website", "final_title", "call_to_action")
     @classmethod
@@ -51,8 +53,14 @@ class SourceMetadata(BaseModel):
 
     @classmethod
     def load(cls, path: Path | None = None) -> SourceMetadata:
-        path = path or Path(__file__).resolve().parents[1] / "source-metadata.json"
+        path = path or PROJECT_ROOT / "source-metadata.json"
         return cls.model_validate_json(path.read_text(encoding="utf-8"))
+
+    def background_music_path(self) -> Path | None:
+        if not self.background_music.strip():
+            return None
+        path = Path(self.background_music).expanduser()
+        return path if path.is_absolute() else PROJECT_ROOT / path
 
     def credit_lines(self) -> tuple[str, str, str]:
         return (

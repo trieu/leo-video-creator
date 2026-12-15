@@ -1,7 +1,8 @@
 {
   "author": "Trieu",
   "email": "trieu@leocdp.com",
-  "website": "http://leocdp.com/",
+  "website": "http://leocdp.com",
   "final_title": "LEO Context Data Platform",
-  "call_to_action": "Learn more about LEO Context Data Platform at http://leocdp.com/"
+  "call_to_action": "Learn more about LEO Context Data Platform at http://leocdp.com",
+  "background_music": "./sounds/pufino-thoughtful.mp3"
 }

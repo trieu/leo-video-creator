@@ -9,8 +9,5 @@ typing-extensions>=4.12.0
 
 httpx>=0.28
 langgraph-checkpoint-postgres>=3.0
+langgraph-checkpoint-sqlite>=3.0
 psycopg[binary]>=3.2
-boto3>=1.35
-dagster>=1.11,<2
-dagster-webserver>=1.11,<2
-dagster-postgres>=0.27

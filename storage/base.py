@@ -76,7 +76,6 @@ class JobRecord:
     spec: dict
     status: str = "queued"       # queued | running | succeeded | failed
     attempts: int = 0
-    enqueue_count: int = 0       # part of the Dagster run_key, so a requeue starts a new run
     error: str | None = None
     result: dict | None = None
 
@@ -93,9 +92,6 @@ class JobStore(ABC):
     def save(self, record: JobRecord) -> None: ...
 
     @abstractmethod
-    def by_status(self, status: str, limit: int = 100) -> list[JobRecord]: ...
-
-    @abstractmethod
     @contextmanager
     def lock(self, job_id: str) -> Iterator[bool]:
         """Non-blocking exclusive execution lock; yields False if someone else holds it."""
@@ -106,8 +102,7 @@ class JobStore(ABC):
         return record
 
     def requeue(self, job_id: str) -> JobRecord:
-        count = self.get(job_id).enqueue_count
-        return self.update(job_id, status="queued", enqueue_count=count + 1, error=None)
+        return self.update(job_id, status="queued", error=None)
 
 
 class InMemoryJobStore(JobStore):
@@ -130,9 +125,6 @@ class InMemoryJobStore(JobStore):
 
     def save(self, record):
         self._records[record.job_id] = record
-
-    def by_status(self, status, limit=100):
-        return [r for r in self._records.values() if r.status == status][:limit]
 
     @contextmanager
     def lock(self, job_id):

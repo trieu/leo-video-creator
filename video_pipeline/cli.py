@@ -1,4 +1,4 @@
-"""Command-line entry point. Works with local storage, or Postgres + S3 when configured."""
+"""Command-line entry point for local video generation."""
 from __future__ import annotations
 
 import argparse
@@ -26,13 +26,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--type", choices=list(PROFILES), default="learning")
     p.add_argument("--language", choices=[*LANGUAGES, *LANGUAGE_ALIASES], type=normalize_language, default="vi")
     p.add_argument("--voice")
-    p.add_argument("--music", type=Path)
+    p.add_argument("--music", type=Path, help="override background_music from source-metadata.json")
     p.add_argument("--provider", choices=list(LLM_PROVIDERS), help="overrides AI_PROVIDER")
     p.add_argument("--tts-provider", choices=list(TTS_PROVIDERS), help="overrides TTS_PROVIDER")
     p.add_argument("--revision", default="", help="change to force a new video from the same inputs")
     p.add_argument("-f", "--force", "--overwrite", dest="overwrite", action="store_true",
                    help="rerender and replace the output even when the identical request succeeded before")
-    p.add_argument("--submit-only", action="store_true", help="queue for Dagster instead of running here")
     p.add_argument("--job-id", help="execute or resume an already submitted job")
     return p
 
@@ -66,7 +65,7 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if not args.job_id and not (args.input_dir and args.topic):
         parser.error("--input-dir and --topic are required unless --job-id is given")
-    with open_service(require_persistent=args.submit_only) as service:
+    with open_service() as service:
         service.settings = apply_overrides(service.settings, args)
         job_id = args.job_id
         if not job_id:
@@ -75,14 +74,11 @@ def main(argv: list[str] | None = None) -> None:
             record, created = service.submit(**read_inputs(args))
             job_id = record.job_id
             logging.info("Job %s %s (%s)", job_id, "created" if created else "already exists", record.status)
-        if args.submit_only:
-            print(json.dumps({"job_id": job_id, "status": service.jobs.get(job_id).status}))
-            return
         result = service.execute(job_id)
         output = args.output.resolve()
         service.store.get_file(result["video"], output)
         service.store.get_file(result["voiceover"], output.with_name("narration_full.mp3"))
-        
+
     # Output the final result as JSON
     rs = {"job_id": job_id, "video": str(output), **{k: result[k] for k in ("segments", "duration")}}
     print(json.dumps(rs, indent=2))

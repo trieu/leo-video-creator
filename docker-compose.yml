@@ -20,29 +20,5 @@ services:
       retries: 5
       start_period: 10s
 
-  minio:
-    image: pgsty/silo:${SILO_VERSION:-RELEASE.2026-12-07T07-00-00Z}
-    container_name: video-pipeline-minio
-    restart: unless-stopped
-    command: ["server", "/data", "--console-address", ":9001"]
-    user: "0"
-    environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minio}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-change-me-please}
-      MINIO_SERVER_URL: ${MINIO_SERVER_URL:-http://minio:9000}
-      MINIO_BROWSER_REDIRECT_URL: ${MINIO_BROWSER_REDIRECT_URL:-http://localhost:9001}
-    ports:
-      - "${MINIO_HOST_BIND:-127.0.0.1}:${MINIO_API_HOST_PORT:-9000}:9000"
-      - "${MINIO_HOST_BIND:-127.0.0.1}:${MINIO_CONSOLE_HOST_PORT:-9001}:9001"
-    volumes:
-      - miniodata:/data
-    healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-      start_period: 10s
-
 volumes:
   pgdata:
-  miniodata:

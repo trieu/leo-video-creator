@@ -18,12 +18,14 @@ class VideoAssembler:
         if not with_music:
             return f"[1:a]volume={s.voice_volume},{master}"
         fade_start = max(0.0, duration - 2)
-        return (f"[1:a]volume={s.voice_volume},aresample=48000,asplit=2[voice][key];"
-                f"[2:a]aresample=48000,volume={s.music_volume},atrim=duration={duration:.3f},"
+        audio_format = "aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=mono"
+        return (f"[1:a]volume={s.voice_volume},aresample=48000,{audio_format},asplit=2[voice][key];"
+                f"[2:a]aresample=48000,{audio_format},volume={s.music_volume},atrim=duration={duration:.3f},"
                 f"afade=t=in:d=1,afade=t=out:st={fade_start:.3f}:d=2[bed];"
                 # Duck the music under speech.
                 "[bed][key]sidechaincompress=threshold=0.03:ratio=6:attack=20:release=400[ducked];"
-                f"[voice][ducked]amix=inputs=2:duration=first:normalize=0,{master}")
+                f"[voice][ducked]amix=inputs=2:duration=first:normalize=0,"
+                f"atrim=duration={duration:.3f},asetpts=PTS-STARTPTS,{master}")
 
     def assemble(self, scenes: Sequence[Path], subtitles: Path, voice: Path, duration: float,
                  output: Path, music: Path | None = None) -> Path:
@@ -38,6 +40,7 @@ class VideoAssembler:
         graph = f"[0:v]subtitles={subtitles.name},format=yuv420p[v];{self.audio_filter(duration, bool(music))}"
         args += ["-filter_complex", graph, "-map", "[v]", "-map", "[a]",
                  "-c:v", "libx264", "-preset", s.video_preset, "-crf", str(s.video_crf), "-r", str(s.fps),
-                 "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(output.resolve())]
+                 "-c:a", "aac", "-b:a", "192k", "-t", f"{duration:.3f}",
+                 "-movflags", "+faststart", str(output.resolve())]
         self.ffmpeg.run(args, cwd=work_dir, label="assemble final MP4")
         return output

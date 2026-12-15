@@ -29,11 +29,14 @@ while IFS='=' read -r key value; do
     case "$key" in
         POSTGRES_USER) export POSTGRES_USER="$value" ;;
         POSTGRES_PASSWORD) export POSTGRES_PASSWORD="$value" ;;
+        STORAGE_BACKEND) export STORAGE_BACKEND="$value" ;;
+        DATABASE_URL) export DATABASE_URL="$value" ;;
     esac
 done < .env
 
 POSTGRES_USER="${POSTGRES_USER:-postgres}"
 POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-password}"
+STORAGE_BACKEND="${STORAGE_BACKEND:-}"
 
 ensure_postgres() {
     if ! command -v docker >/dev/null 2>&1; then
@@ -74,14 +77,6 @@ ensure_postgres() {
         log "Database agent_video already exists"
     fi
 
-    if ! docker exec pgsql18_vector psql -U "$POSTGRES_USER" -d postgres -tAc \
-        "SELECT 1 FROM pg_database WHERE datname = 'dagster'" | grep -q 1; then
-        log "Creating database dagster"
-        docker exec pgsql18_vector createdb -U "$POSTGRES_USER" -O "$POSTGRES_USER" dagster
-    else
-        log "Database dagster already exists"
-    fi
-
     docker exec pgsql18_vector psql -U "$POSTGRES_USER" -d agent_video -v ON_ERROR_STOP=1 \
         -c "CREATE EXTENSION IF NOT EXISTS postgis;" >/dev/null
     log "Enabled PostGIS in agent_video"
@@ -94,7 +89,14 @@ ensure_postgres() {
     fi
 }
 
-ensure_postgres
+if [[ -z "$STORAGE_BACKEND" && -n "${DATABASE_URL:-}" ]]; then
+    STORAGE_BACKEND=postgres
+fi
+if [[ "$STORAGE_BACKEND" == "postgres" ]]; then
+    ensure_postgres
+else
+    log "PostgreSQL setup skipped; STORAGE_BACKEND=${STORAGE_BACKEND:-memory}"
+fi
 
 if [[ ! -d .venv ]]; then
     log "Creating Python virtual environment .venv"

@@ -4,8 +4,8 @@ Turn a topic and a folder of images into a narrated, captioned video. The pipeli
 images, develops a fact-grounded story, writes narration, plans visuals, generates speech, renders
 scenes, and assembles the final video with synchronized subtitles and optional background music.
 
-LangGraph runs the generation workflow. The command-line interface supports local development;
-Dagster, PostgreSQL, and S3-compatible storage are available for durable, queued jobs.
+LangGraph runs the generation workflow. The command-line interface runs jobs synchronously and
+stores all generated artifacts locally.
 
 ## Requirements
 
@@ -14,7 +14,7 @@ Dagster, PostgreSQL, and S3-compatible storage are available for durable, queued
 - Credentials for at least one configured AI provider:
   - Google Vertex AI and Google Cloud Text-to-Speech, or
   - OpenRouter
-- Docker Compose, only if using the local PostgreSQL and MinIO services
+- Docker Compose, only if selecting the optional PostgreSQL backend
 
 Input images can be `.jpg`, `.jpeg`, `.png`, `.webp`, `.bmp`, `.tif`, or `.tiff`. The default
 maximum is 40 images per job; see `MAX_IMAGES` in `.env.example`.
@@ -28,7 +28,7 @@ Create the development environment and local configuration:
 ```
 
 `setup-dev.sh` creates `.env` from `.env.example`, creates `.venv`, installs
-`requirements-dev.txt`, and starts/configures PostgreSQL with `pgsql18_vector`. Edit `.env` and
+`requirements-dev.txt`, and configures optional PostgreSQL only when selected. Edit `.env` and
 configure the provider credentials you plan to use. For example, for OpenRouter:
 
 ```dotenv
@@ -101,7 +101,6 @@ With these values, each of two concurrent renderers receives at most four FFmpeg
 | `--tts-provider NAME` | Override `TTS_PROVIDER` for this invocation: `google` or `openrouter`. |
 | `--revision TEXT` | Change the job identity to generate a new video from otherwise identical inputs. |
 | `-f`, `--force`, `--overwrite` | Generate a fresh job revision and replace the requested output, even if an identical successful job already exists. |
-| `--submit-only` | Queue the job for Dagster; requires PostgreSQL and S3-compatible storage. |
 | `--job-id ID` | Execute or resume a previously submitted job by ID. |
 
 Example with optional inputs:
@@ -210,16 +209,23 @@ To use one provider for generation and another for speech, set `AI_PROVIDER` and
 separately. For example, using OpenRouter for generation and Google for speech also requires
 Google project configuration and credentials.
 
-## Local storage and job behavior
+## Storage and job behavior
 
-Without `DATABASE_URL` and `S3_BUCKET`, the CLI uses:
+The CLI always stores generated artifacts under:
 
 - `.video_store/` for input files, intermediate artifacts, and generated outputs
-- In-memory job records and LangGraph checkpoints
+- Additional job state and LangGraph checkpoints according to `STORAGE_BACKEND`
 
-This mode is intended for local, single-process runs. Artifacts remain on disk between runs, but
-job records and checkpoints do not. Use PostgreSQL and S3-compatible storage for durable queued
-jobs or multiple workers.
+Select a backend in `.env`:
+
+| `STORAGE_BACKEND` | Job and checkpoint state | Use case |
+|---|---|---|
+| `memory` | Process memory only | Lightweight ephemeral runs |
+| `sqlite` | `SQLITE_PATH` and related SQLite files | Durable local runs without Docker |
+| `postgres` | `DATABASE_URL` | Shared durable database state |
+
+The default is `sqlite`. If `STORAGE_BACKEND` is omitted, the pipeline preserves compatibility by
+using `postgres` when `DATABASE_URL` is set, otherwise `memory`.
 
 Job IDs are deterministic for the same job specification, including input image contents and
 generation settings. A different `--revision` forces a distinct job. Completed pipeline stages
@@ -227,86 +233,41 @@ are recognized from their saved artifacts, allowing work to resume without repea
 stages. To make a code change produce different outputs for existing inputs, update
 `PIPELINE_VERSION` in `video_pipeline/jobs.py`.
 
-## Durable runs with Dagster, PostgreSQL, and Silo/MinIO
+## Durable state
 
-The included Compose setup can start `pgsql18_vector` for PostgreSQL/PostGIS and Silo/MinIO for
-object storage. `setup-dev.sh` checks `pgsql18_vector`: it starts an existing stopped container or
-creates and starts it from Compose, then ensures `agent_video` and `dagster` exist. It is for local
-development; replace the sample credentials before using shared or production infrastructure.
+SQLite is the zero-configuration durable option:
 
-1. In `.env`, configure the storage settings for the Compose services:
-
-   ```dotenv
-   PG_DSN=postgresql://postgres:password@localhost:5433/agent_video
-   DATABASE_URL=postgresql://postgres:password@localhost:5433/agent_video
-   DAGSTER_PG_URL=postgresql://postgres:password@localhost:5433/dagster
-   S3_BUCKET=videos
-   S3_ENDPOINT_URL=http://localhost:9000
-   S3_CREATE_BUCKET=true
-   ```
-
-   Keep `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` aligned with `MINIO_ROOT_USER` and
-   `MINIO_ROOT_PASSWORD`. `.env.example` includes the values for the local Silo/MinIO-compatible
-   service. Silo is an S3-compatible replacement for the containerized MinIO service; set
-   `SILO_VERSION` to pin a specific release. For AWS S3, omit `S3_ENDPOINT_URL` and provision the
-   bucket with your infrastructure tooling.
-
-2. Start the services:
-
-   ```bash
-   docker compose up -d
-   ```
-
-3. Activate the Python environment, export `.env` settings for Dagster, and start its UI:
-
-   ```bash
-   source .venv/bin/activate
-   set -a
-   source .env
-   set +a
-   export DAGSTER_HOME="$PWD"
-   dagster dev -m orchestration.dagster.definitions
-   ```
-
-   Dagster uses the repository's `dagster.yaml` for its PostgreSQL run history and concurrency
-   settings. The UI is available at <http://localhost:3000>.
-
-4. In another terminal, with the same environment variables exported, submit a job:
-
-   ```bash
-   source .venv/bin/activate
-   set -a
-   source .env
-   set +a
-   python main.py --input-dir photos --topic "What is a CDP?" --submit-only
-   ```
-
-Dagster's queued-job sensor launches submitted jobs. The workflow includes retry and recovery
-handling for failed or interrupted runs. `VIDEO_MAX_ATTEMPTS` controls the requeue limit, and
-`VIDEO_RETRY_DELAY` sets the initial Dagster retry delay.
-
-## S3 inbox requests
-
-When using S3 or MinIO with Dagster, the inbox sensor can create jobs from JSON manifests. Upload
-the input images, then upload a manifest under `inbox/`, for example:
-
-```json
-{
-  "topic": "What is a customer data platform?",
-  "images": ["inbox/cdp/01.png", "inbox/cdp/02.png"],
-  "keywords": ["data", "customers"],
-  "video_type": "learning",
-  "language": "en",
-  "voice": "Kore",
-  "source_notes": "Explain the concept for a general audience.",
-  "music": "music/background.mp3",
-  "revision": ""
-}
+```dotenv
+STORAGE_BACKEND=sqlite
+SQLITE_PATH=.video_store/state.sqlite3
 ```
 
-Only `topic` and `images` are needed. Optional fields are `keywords`, `video_type`, `language`,
-`voice`, `source_notes`, `music` (an S3 key), and `revision`. Object keys are relative to
-`S3_PREFIX`.
+Jobs, execution locks, and checkpoints use separate SQLite databases next to `SQLITE_PATH`.
+Execution locks are released by SQLite when the worker process exits. Keep these files together
+when backing up or moving the artifact directory.
+
+### Optional PostgreSQL state
+
+The included Compose setup can start `pgsql18_vector` for PostgreSQL/PostGIS. `setup-dev.sh`
+checks `pgsql18_vector`: it starts an existing stopped container or creates and starts it from
+Compose, then ensures `agent_video` exists. It is for local development; replace the sample
+credentials before using shared or production infrastructure.
+
+In `.env`, configure:
+
+```dotenv
+STORAGE_BACKEND=postgres
+DATABASE_URL=postgresql://postgres:password@localhost:5433/agent_video
+```
+
+Start PostgreSQL with:
+
+```bash
+docker compose up -d
+```
+
+PostgreSQL preserves job metadata and graph checkpoints, allowing a later CLI invocation to resume
+with `--job-id`. Files in `ARTIFACT_DIR` are still required for recovery.
 
 ## Where outputs are stored
 
@@ -326,16 +287,15 @@ pytest
 ruff check .
 ```
 
-The tests use fake AI providers. Tests that require PostgreSQL and S3-compatible storage are
-skipped unless `TEST_DATABASE_URL` and `TEST_S3_ENDPOINT_URL` are set. FFmpeg integration tests
-require FFmpeg with `libass`; to omit tests marked as integration, run:
+The tests use fake AI providers and cover memory, SQLite, and PostgreSQL storage. PostgreSQL
+variants are skipped unless `TEST_DATABASE_URL` is set. FFmpeg integration tests require FFmpeg
+with `libass`; to omit tests marked as integration, run:
 
 ```bash
 pytest -m "not integration"
 ```
 
-Use disposable test databases and buckets. Do not point tests at a database or bucket used by a
-running Dagster deployment.
+Use a disposable test database. Do not point tests at a database used by another deployment.
 
 ## Troubleshooting
 
@@ -350,5 +310,3 @@ running Dagster deployment.
   JSON key file and verify that the account can use Gemini and Text-to-Speech.
 - **OpenRouter reports a missing API key:** set `OPENROUTER_API_KEY` in `.env` or the process
   environment.
-- **`--submit-only` rejects the storage configuration:** set both `DATABASE_URL` and `S3_BUCKET`;
-  queued jobs require durable storage.
