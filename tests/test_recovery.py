@@ -93,6 +93,33 @@ def test_finished_job_does_no_work_and_lost_checkpoint_is_harmless(env):
     assert (len(env.llm.prompts), len(env.tts.calls)) == calls
 
 
+def test_changed_stage_invalidates_only_downstream_work(env):
+    record, _ = env.submit()
+    env.service().execute(record.job_id)
+    calls = len(env.llm.prompts), len(env.tts.calls)
+
+    pipeline = env.service().pipeline(JobSpec.model_validate(record.spec))
+    key = pipeline.key("narration_plan.json")
+    narration = env.store.get_json(key)
+    narration["title"] = "A changed narration plan"
+    env.store.put_json(key, narration)
+    pipeline.record_complete("write_narration")
+    env.jobs.update(record.job_id, status="queued", result=None)
+
+    env.service().execute(record.job_id)
+    assert (len(env.llm.prompts), len(env.tts.calls)) == (calls[0] + 1, calls[1])
+
+
+def test_corrupt_final_video_is_regenerated_without_repeating_ai(env):
+    record, _ = env.submit()
+    result = env.service().execute(record.job_id)
+    calls = len(env.llm.prompts), len(env.tts.calls)
+    env.store.put_bytes(result["video"], b"corrupt")
+
+    assert env.service().execute(record.job_id) == result
+    assert (len(env.llm.prompts), len(env.tts.calls)) == calls
+
+
 def test_finished_job_regenerates_when_voiceover_is_missing(env, monkeypatch):
     record, _ = env.submit()
     result = {

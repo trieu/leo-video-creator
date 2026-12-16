@@ -16,8 +16,8 @@ from .service import VideoService
 STORAGE_BACKENDS = frozenset({"memory", "sqlite", "postgres"})
 
 
-def _storage_backend() -> str:
-    backend = os.getenv("STORAGE_BACKEND", "").strip().lower()
+def _storage_backend(override: str | None = None) -> str:
+    backend = (override or os.getenv("STORAGE_BACKEND", "")).strip().lower()
     if not backend:
         backend = "postgres" if os.getenv("DATABASE_URL") else "sqlite"
     if backend not in STORAGE_BACKENDS:
@@ -27,10 +27,19 @@ def _storage_backend() -> str:
 
 
 @contextmanager
-def open_service() -> Generator[VideoService, None, None]:
-    settings = Settings.from_env()
-    artifacts = LocalArtifactStore(Path(os.getenv("ARTIFACT_DIR", ".video_store")))
-    backend = _storage_backend()
+def open_service(
+    settings: Settings | None = None,
+    *,
+    storage_backend: str | None = None,
+    sqlite_path: str | os.PathLike[str] | None = None,
+    database_url: str | None = None,
+    artifact_dir: str | os.PathLike[str] | None = None,
+) -> Generator[VideoService, None, None]:
+    settings = settings or Settings.from_env()
+    artifacts = LocalArtifactStore(
+        Path(artifact_dir or os.getenv("ARTIFACT_DIR", ".video_store"))
+    )
+    backend = _storage_backend(storage_backend)
 
     if backend == "memory":
         yield VideoService(settings, InMemoryJobStore(), artifacts, InMemorySaver())
@@ -39,7 +48,9 @@ def open_service() -> Generator[VideoService, None, None]:
     if backend == "sqlite":
         from storage.sqlite import SqliteJobStore, sqlite_checkpointer
 
-        jobs = SqliteJobStore(os.getenv("SQLITE_PATH", ".video_store/state.sqlite3"))
+        jobs = SqliteJobStore(
+            sqlite_path or os.getenv("SQLITE_PATH", ".video_store/state.sqlite3")
+        )
         jobs.setup()
         with sqlite_checkpointer(jobs.checkpoint_path) as checkpointer:
             yield VideoService(settings, jobs, artifacts, checkpointer)
@@ -47,10 +58,10 @@ def open_service() -> Generator[VideoService, None, None]:
 
     from storage.postgres import PostgresJobStore, postgres_checkpointer
 
-    database_url = os.getenv("DATABASE_URL")
-    if not database_url:
+    resolved_database_url = database_url or os.getenv("DATABASE_URL")
+    if not resolved_database_url:
         raise RuntimeError("STORAGE_BACKEND=postgres requires DATABASE_URL")
-    jobs = PostgresJobStore(database_url)
+    jobs = PostgresJobStore(resolved_database_url)
     jobs.setup()
-    with postgres_checkpointer(database_url) as checkpointer:
+    with postgres_checkpointer(resolved_database_url) as checkpointer:
         yield VideoService(settings, jobs, artifacts, checkpointer)

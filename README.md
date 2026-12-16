@@ -7,6 +7,151 @@ scenes, and assembles the final video with synchronized subtitles and optional b
 LangGraph runs the generation workflow. The CLI executes one job synchronously, persists completed
 stages for recovery, and stores generated artifacts in a local directory.
 
+## Workflow architecture
+
+The project uses an audio-first pipeline: the narration is developed before visuals are planned,
+and every generated deliverable is persisted so a later run can reuse completed work.
+
+```mermaid
+flowchart TD
+    CLI["CLI entry points<br/>main.py, leo_video_creator, console scripts"]
+    Resolve["Parse arguments and merge<br/>source-metadata.json defaults"]
+    Runtime["open_service()<br/>configure runtime, storage, and checkpoints"]
+    Service["VideoService<br/>submit, lock, execute, resume"]
+    Job["JobSpec and deterministic job ID"]
+    Graph["VideoPipeline / LangGraph"]
+
+    Vision["analyze_images<br/>vision.json"]
+    Content["enrich_content<br/>content.json"]
+    Narration["write_narration<br/>narration_plan.json"]
+    Visuals["plan_visuals<br/>visual_plan.json"]
+    Audio["create_audio<br/>full WAV/MP3 + timing"]
+    Render["render_scenes<br/>scene clips + completion marker"]
+    Assemble["assemble<br/>MP4, ASS, usage, result.json"]
+
+    Artifacts["LocalArtifactStore<br/>.video_store/jobs/&lt;job_id&gt;/"]
+    State["JobStore + LangGraph checkpointer<br/>memory, SQLite, or PostgreSQL"]
+    Providers["Google or OpenRouter<br/>LLM, vision, and TTS adapters"]
+    FFmpeg["FFmpeg / ffprobe<br/>audio, scenes, subtitles, final MP4"]
+
+    CLI --> Resolve --> Runtime --> Service
+    Service --> Job --> Graph
+    Graph --> Vision --> Content --> Narration --> Visuals --> Audio --> Render --> Assemble
+    Graph <--> Artifacts
+    Service <--> State
+    Graph <--> State
+    Vision -. prompts .-> Providers
+    Content -. prompts .-> Providers
+    Narration -. prompts .-> Providers
+    Visuals -. prompts .-> Providers
+    Audio -. speech .-> Providers
+    Audio --> FFmpeg
+    Render --> FFmpeg
+    Assemble --> FFmpeg
+```
+
+### Entry and job submission
+
+The shell launchers converge on `video_pipeline.cli:main`:
+
+- `python main.py`
+- `python -m leo_video_creator`
+- `leo-video-creator`
+- `leo-create-video`
+
+Python applications use `VideoCreator` from `video_pipeline.core_api`, exposed by the
+`leo_video_creator` package. `VideoCreator` is the transport-independent facade; `VideoService`
+remains the lower-level application service used for dependency injection and internal tests.
+
+The CLI merges explicit arguments with `source-metadata.json`, validates the request and delivery
+paths, and reads the source images and optional music. `video_pipeline.runtime.open_service`
+creates the runtime using the selected job/checkpoint backend and a local artifact store.
+
+`VideoService.submit` hashes the complete `JobSpec` into a deterministic job ID. The spec includes
+input file hashes, topic, language, profile, voice, source metadata, generation settings, revision,
+and pipeline version. Inputs are persisted before the queued job record is created, and identical
+requests reuse the existing job.
+
+### Pipeline execution
+
+`VideoService.execute` acquires a non-blocking per-job lock, validates FFmpeg and the language font,
+and marks the job as running. It then builds a provider-configured `VideoPipeline`, which compiles a
+linear LangGraph state machine and invokes it synchronously.
+
+Each graph node reads prior JSON models from the artifact store and writes its completion marker
+before an integrity receipt. The receipt binds the stage to SHA-256 fingerprints of its direct
+dependencies and owned outputs:
+
+| Node | Main call path | Output and responsibility |
+|---|---|---|
+| `analyze_images` | `VisionPrompt` → `PromptRunner` → `LLMProvider` | `vision.json`: observable facts, image text, and visual context. |
+| `enrich_content` | `ContentPrompt` → `PromptRunner` → `LLMProvider` | `content.json`: a fact-grounded content brief. |
+| `write_narration` | `NarrationPrompt` → `PromptRunner` → `LLMProvider` | `narration_plan.json`: ordered spoken segments and emphasis phrases. |
+| `plan_visuals` | `VisualPlanPrompt` → `PromptRunner` → `LLMProvider` | `visual_plan.json`: one image or text-card treatment per narration segment. |
+| `create_audio` | `NarrationBuilder` → `CachingTTS` → `TTSProvider` | Sentence clips, sample-accurate segment timing, `narration_full.wav`, and MP3. |
+| `render_scenes` | `ImageLibrary` → `FrameComposer` → `SceneRenderer` → `FFmpeg` | Independent scene clips plus the branded closing scene and `render/complete.json`. |
+| `assemble` | `AssSubtitleWriter` → `VideoAssembler` → `FFmpeg`/`ffprobe` | Burned-in subtitles, mixed audio/music, final MP4, usage summary, and `result.json`. |
+
+`PromptRunner` validates structured Pydantic responses and retries a rejected answer once with
+corrective feedback. Provider adapters add transient request retries. Duplicate TTS sentences are
+deduplicated before concurrent synthesis, and a process-wide per-cache-key lock prevents concurrent
+jobs from paying for the same sentence twice. LLM usage is recorded even when a prompt node fails
+after a billed call.
+
+### Media flow
+
+TTS is generated at sentence granularity and runs with bounded concurrency. `NarrationBuilder`
+inserts sentence pauses and scene tail, records exact segment and subtitle timing, and adds silence
+for the closing card. `CachingTTS` persists each sentence by a hash of provider, model, text,
+locale, voice, and style so retries do not pay for the same speech twice.
+
+Scene rendering is CPU-bounded: `FFmpeg.map_concurrent` limits concurrent scene jobs and divides
+the configured CPU budget among them, including filter and complex-filter threads.
+`VideoAssembler` concatenates the intermediate clips, burns ASS subtitles, loudness-normalizes the
+voice, optionally ducks and mixes background music, and performs the final H.264/AAC delivery
+encode. Before completion, `ffprobe` verifies the encoded narration and final video streams and
+durations. The final deliverable must contain both audio and video and stay within the narration
+timeline tolerance. A mismatch fails the job instead of publishing a successful result.
+
+### Persistence, recovery, and delivery
+
+There are two persistence layers:
+
+1. **Artifacts:** `LocalArtifactStore` uses atomic filesystem writes below
+   `.video_store/`. Job-specific inputs, stage JSON, usage, rendered scenes, audio, subtitles, and
+   final video live under `jobs/<job_id>/`; reusable sentence audio lives in the shared `cache/tts/`
+   subtree. Large file transfers stream in chunks and local replacements flush both file contents
+   and the containing directory.
+2. **Durable state:** the job store tracks `queued`, `running`, `succeeded`, or `failed`, while a
+   matching LangGraph checkpointer stores graph progress. The implementation is selected by
+   `STORAGE_BACKEND`: in memory, SQLite, or PostgreSQL.
+
+On invocation, LangGraph resumes from its `job_id` checkpoint when the recorded phases are still
+backed by valid artifacts. Independently, every node validates its integrity receipt and compares
+the fingerprints of direct dependencies and owned outputs. A changed input or upstream stage
+invalidates dependent receipts transitively as the graph advances; an unchanged node is skipped.
+Failed media or stage artifacts are never accepted from a cached `succeeded` job.
+Job locks prevent two workers from executing the same job concurrently; database locks are released
+if a worker exits.
+
+After success, the service records the result in the job store. The CLI atomically copies the
+artifact MP4 and `narration_full.mp3` to their requested delivery paths and prints a JSON summary.
+
+### Main code boundaries
+
+| Area | Primary modules |
+|---|---|
+| CLI and request resolution | `video_pipeline/cli.py`, `video_pipeline/jobs.py` |
+| Runtime composition | `video_pipeline/runtime.py` |
+| Job lifecycle and locking | `video_pipeline/service.py`, `storage/` |
+| Workflow orchestration | `video_pipeline/pipeline.py` |
+| Structured generation | `video_pipeline/prompts.py`, `video_pipeline/models.py` |
+| AI providers and retries | `video_pipeline/ai/` |
+| Narration and timing | `video_pipeline/audio.py` |
+| Images and scene rendering | `video_pipeline/visuals.py` |
+| Subtitles and final assembly | `video_pipeline/subtitles.py`, `video_pipeline/assembler.py` |
+| FFmpeg process execution | `video_pipeline/media.py` |
+
 ## Requirements
 
 - Python 3.11 or newer
@@ -67,6 +212,158 @@ python -m pip install -r requirements.txt
 python main.py --input-dir photos --topic "What is a customer data platform?" --language en
 ```
 
+## Three supported ways to submit a job
+
+### 1. Shell command with explicit options
+
+`create-video.sh` forwards explicit request arguments through the CLI adapter:
+
+```bash
+./create-video.sh \
+  --input-dir photos \
+  --topic "What is a customer data platform?" \
+  --language en \
+  --output output/cdp.mp4
+```
+
+### 2. Shell command driven by `source-metadata.json`
+
+Put the request fields, including `input_dir` and `topic`, in JSON:
+
+```bash
+./create-video.sh --source-metadata source-metadata.json
+```
+
+Command-line options still take precedence over JSON values. The CLI and JSON paths both create
+the same validated `VideoJobRequest` before reaching the pipeline service.
+
+### 3. Python and FastAPI applications
+
+Install the package:
+
+```bash
+pip install leo-video-creator
+```
+
+For a local developer script, pass `VideoInput` objects directly:
+
+```python
+from pathlib import Path
+
+from leo_video_creator import VideoInput, VideoJobRequest, open_creator
+
+request = VideoJobRequest(
+    topic="What is a customer data platform?",
+    language="en",
+    images=tuple(
+        VideoInput(name=path.name, content=path.read_bytes())
+        for path in Path("photos").iterdir()
+        if path.is_file()
+    ),
+)
+
+with open_creator() as creator:
+    result = creator.run(request)
+    print(result.model_dump())
+```
+
+#### `VideoJobRequest` fields
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `topic` | `str` | Required | The subject the narration explains. Leading and trailing whitespace is removed; an empty topic is rejected. |
+| `images` | `tuple[VideoInput, ...]` | `()` | Source images. Names must be unique and use a supported image extension: JPG, JPEG, PNG, WebP, BMP, TIFF, or TIF. |
+| `keywords` | `tuple[str, ...]` | `()` | Optional terms that guide content and fact selection. |
+| `video_type` | `learning \| creative_ad \| business_report \| book_summary` | `learning` | Selects the narrative objective and speaking style. |
+| `language` | `str` | `vi` | Narration language code: `vi`, `en`, `ja`, `ko`, `zh`, `fr`, `de`, `es`, `th`, or `id`. `vn` is accepted and normalized to `vi`. |
+| `source_notes` | `str` | `""` | Optional source context or constraints. These notes have high priority in prompt generation. |
+| `voice` | `str \| null` | `null` | Optional voice override. Provider-specific voice resolution is applied later. |
+| `source_metadata` | `SourceMetadata` | Project defaults | Attribution and closing-scene metadata persisted with the job. |
+| `music` | `VideoInput \| null` | `null` | Optional in-memory background-music upload. If omitted, `source_metadata.background_music` may provide a project-local default. |
+| `revision` | `str` | `""` | Optional tag that changes the deterministic job identity for otherwise identical inputs. |
+| `provider` | `google \| openrouter \| null` | `null` | Overrides the language and vision provider. |
+| `tts_provider` | `google \| openrouter \| null` | `null` | Overrides the speech provider; it may differ from `provider`. |
+
+Each `VideoInput` contains:
+
+| Field | Type | Description |
+|---|---|---|
+| `name` | `str` | Plain file name without directory separators. |
+| `content` | `bytes` | Raw upload bytes. Uploaded images are hashed and persisted below the job's artifact directory. |
+
+`SourceMetadata` contains `author`, `email`, `website`, `final_title`, `call_to_action`, and
+`background_music`. Email and HTTP(S) website formats are validated, while author and closing
+title fields must be non-empty.
+
+#### `VideoCreator` API
+
+| Method | Behavior |
+|---|---|
+| `submit(request)` | Validates the request and registers or reuses the deterministic job; returns `VideoJobSubmission`. |
+| `execute(job_id)` | Executes or resumes a job under its per-job lock; returns `VideoJobResult`. |
+| `run(request)` | Convenience method that submits and then executes the request. |
+| `deliver(job_id, output)` | Executes a job and atomically delivers MP4 and MP3 files beside `output`. |
+
+`VideoJobSubmission` exposes `job_id`, `created`, and `status`.
+`VideoJobResult` exposes `job_id`, artifact-store `video` and `voiceover` keys, `segments`,
+`duration`, and `av_delta_seconds`.
+
+The Python context also accepts explicit runtime options, avoiding process-global environment
+changes:
+
+```python
+with open_creator(
+    storage_backend="sqlite",
+    sqlite_path=".video_store/developer.sqlite3",
+    artifact_dir=".video_store",
+) as creator:
+    result = creator.run(request)
+```
+
+`open_creator` runtime options:
+
+| Parameter | Default | Description |
+|---|---|---|
+| `settings` | Environment-derived `Settings` | Supplies all provider, rendering, and media defaults explicitly. |
+| `setting_overrides` | `None` | Extra values applied to the resolved settings dataclass. |
+| `storage_backend` | `STORAGE_BACKEND` environment or automatic SQLite fallback | `memory`, `sqlite`, or `postgres`. |
+| `sqlite_path` | `SQLITE_PATH` environment or `.video_store/state.sqlite3` | SQLite job/checkpoint database path. |
+| `database_url` | `DATABASE_URL` environment | Required for PostgreSQL storage. |
+| `artifact_dir` | `ARTIFACT_DIR` environment or `.video_store` | Root for images, audio, scenes, caches, and final video artifacts. |
+
+`creator.submit(request)` and `creator.execute(job_id)` are also available when an application
+needs separate queue and execution operations. FastAPI can convert uploaded files to the same
+public request model:
+
+```python
+from fastapi import FastAPI, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from leo_video_creator import VideoInput, VideoJobRequest, open_creator
+
+app = FastAPI()
+
+
+@app.post("/videos")
+async def create_video(topic: str, images: list[UploadFile]):
+    request = VideoJobRequest(
+        topic=topic,
+        images=tuple(
+            VideoInput(name=image.filename or "image", content=await image.read())
+            for image in images
+        ),
+    )
+
+    def run_job():
+        with open_creator() as creator:
+            return creator.run(request)
+
+    result = await run_in_threadpool(run_job)
+    return result.model_dump()
+```
+
+Run FastAPI in an environment with the same `.env`, AI credentials, FFmpeg, storage configuration,
+and artifact directory required by the CLI.
+
 Use Python 3.11 or newer for setup, development, and package builds. `setup-dev.sh` and
 `build.sh` validate the selected interpreter and stop with an actionable error when the runtime
 is too old.
@@ -77,7 +374,9 @@ Delivery paths are validated before rendering: an output cannot overwrite an inp
 `source-metadata.json`, `.env`, project configuration, or executable script, and it cannot be
 placed inside `--input-dir`. Use a distinct name for the MP4 output; if `--output` ends in
 `narration_full.mp3`, the command rejects the collision instead of overwriting the video.
-Generated files are staged beside the destination and replaced atomically.
+Generated files are staged beside the destination and replaced atomically. Local artifact writes
+are streamed, flushed, and synchronized before replacement so media creation stays memory-bounded
+and durable.
 The opening scene displays the source credit from `source-metadata.json`: author, email, and
 website. Update that file before production renders to change the attribution for new jobs. The
 same JSON file can contain request defaults, so a complete run can be invoked with one option.
@@ -85,8 +384,9 @@ The final scene centers `final_title` as the brand, displays `call_to_action`, a
 generation date/time. Set `FINAL_SCENE_SECONDS` to control its duration.
 
 Independent scenes render concurrently. `RENDER_WORKERS` limits parallel FFmpeg jobs per video,
-and `RENDER_CPU_THREADS` limits the total CPU budget for that video. A value of `0` auto-detects
-available CPUs; FFmpeg threads are divided across workers automatically. For example:
+and `RENDER_CPU_THREADS` limits the per-video CPU budget. A value of `0` auto-detects available
+CPUs; FFmpeg codec, filter, and complex-filter threads are divided across workers automatically.
+For example:
 
 ```dotenv
 RENDER_WORKERS=2
@@ -292,9 +592,12 @@ otherwise the fallback is `sqlite`. Use `STORAGE_BACKEND=memory` only for an exp
 single-process run.
 
 Job IDs are deterministic for the same job specification, including input image contents and
-generation settings. A different `--revision` forces a distinct job. Completed pipeline stages are
-recognized from their marker and referenced artifacts. Missing deliverables cause only the
-affected stage to be regenerated. To make a code change produce
+generation settings. A different `--revision` forces a distinct job. Each completed pipeline
+stage stores dependency and output SHA-256 fingerprints alongside its completion marker. On resume,
+the pipeline verifies both the referenced inputs and outputs: missing, changed, or corrupt artifacts
+invalidate the affected stage and its downstream work, while unaffected stages remain reusable.
+Stored input files are also checked against the hashes captured in the immutable job specification.
+To make a code change produce
 different outputs for existing inputs, update `PIPELINE_VERSION` in `video_pipeline/jobs.py`.
 
 ## Durable state

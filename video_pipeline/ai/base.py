@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import re
+import threading
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Sequence
@@ -146,6 +147,8 @@ class TTSProvider(ABC):
 
 class CachingTTS(TTSProvider):
     """Decorator: a rerun after a failure does not pay for the same sentence twice."""
+    _locks_guard = threading.Lock()
+    _locks: dict[str, tuple[threading.Lock, int]] = {}
 
     def __init__(self, inner: TTSProvider, store, prefix: str = "cache/tts"):
         """`store` is any object with exists / get_bytes / put_bytes (see storage.ArtifactStore)."""
@@ -171,8 +174,20 @@ class CachingTTS(TTSProvider):
         voice = self.resolve_voice(locale, voice)
         key = json.dumps([self.cache_id, text, locale, voice, style], ensure_ascii=False)
         path = f"{self.prefix}/{hashlib.sha256(key.encode()).hexdigest()}.wav"
-        if self.store.exists(path):
-            return self.store.get_bytes(path)
-        audio = self._speak(text, locale, voice, style)
-        self.store.put_bytes(path, audio)
-        return audio
+        with self._locks_guard:
+            lock, users = self._locks.get(path, (threading.Lock(), 0))
+            self._locks[path] = (lock, users + 1)
+        try:
+            with lock:
+                if self.store.exists(path):
+                    return self.store.get_bytes(path)
+                audio = self._speak(text, locale, voice, style)
+                self.store.put_bytes(path, audio)
+                return audio
+        finally:
+            with self._locks_guard:
+                lock, users = self._locks[path]
+                if users == 1:
+                    del self._locks[path]
+                else:
+                    self._locks[path] = (lock, users - 1)

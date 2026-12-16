@@ -1,8 +1,10 @@
 """Storage interfaces, plus local implementations for development and tests."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import shutil
 import tempfile
 import threading
 from abc import ABC, abstractmethod
@@ -27,6 +29,9 @@ class ArtifactStore(ABC):
     @abstractmethod
     def list(self, prefix: str) -> list[str]: ...
 
+    @abstractmethod
+    def delete(self, key: str) -> None: ...
+
     def put_file(self, key: str, path: Path) -> None:
         self.put_bytes(key, path.read_bytes())
 
@@ -40,6 +45,9 @@ class ArtifactStore(ABC):
 
     def get_json(self, key: str):
         return json.loads(self.get_bytes(key))
+
+    def sha256(self, key: str) -> str:
+        return hashlib.sha256(self.get_bytes(key)).hexdigest()
 
 
 class LocalArtifactStore(ArtifactStore):
@@ -56,12 +64,63 @@ class LocalArtifactStore(ArtifactStore):
     def put_bytes(self, key, data):
         path = self._path(key)
         path.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
-            tmp.write(data)
-        os.replace(tmp.name, path)
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+                temporary = Path(tmp.name)
+                tmp.write(data)
+                tmp.flush()
+                os.fsync(tmp.fileno())
+            self._replace(temporary, path)
+        except Exception:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+            raise
 
     def get_bytes(self, key):
         return self._path(key).read_bytes()
+
+    def put_file(self, key: str, path: Path) -> None:
+        target = self._path(key)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as output:
+                temporary = Path(output.name)
+                with path.open("rb") as source:
+                    shutil.copyfileobj(source, output, length=1024 * 1024)
+                output.flush()
+                os.fsync(output.fileno())
+            self._replace(temporary, target)
+        except Exception:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)
+            raise
+
+    def get_file(self, key: str, path: Path) -> Path:
+        source = self._path(key)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, temporary_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+        os.close(descriptor)
+        temporary = Path(temporary_name)
+        try:
+            with source.open("rb") as input_file, temporary.open("wb") as output:
+                shutil.copyfileobj(input_file, output, length=1024 * 1024)
+                output.flush()
+                os.fsync(output.fileno())
+            os.replace(temporary, path)
+            self._fsync_dir(path.parent)
+            return path
+        except Exception:
+            temporary.unlink(missing_ok=True)
+            raise
+
+    def sha256(self, key: str) -> str:
+        digest = hashlib.sha256()
+        with self._path(key).open("rb") as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
 
     def exists(self, key):
         return self._path(key).is_file()
@@ -69,6 +128,27 @@ class LocalArtifactStore(ArtifactStore):
     def list(self, prefix):
         keys = (p.relative_to(self.root).as_posix() for p in self.root.rglob("*") if p.is_file())
         return sorted(k for k in keys if k.startswith(prefix))
+
+    def delete(self, key: str) -> None:
+        path = self._path(key)
+        if path.exists():
+            path.unlink()
+            self._fsync_dir(path.parent)
+
+    @staticmethod
+    def _fsync_dir(path: Path) -> None:
+        if os.name == "nt":
+            return
+        descriptor = os.open(path, os.O_RDONLY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+
+    @classmethod
+    def _replace(cls, source: str | Path, target: Path) -> None:
+        os.replace(source, target)
+        cls._fsync_dir(target.parent)
 
 
 @dataclass(frozen=True)

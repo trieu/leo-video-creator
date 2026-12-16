@@ -1,6 +1,7 @@
 """Thin FFmpeg wrapper with readable failures and processing logs."""
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shlex
@@ -117,7 +118,8 @@ class FFmpeg:
         output_args = args[:-1]
         cmd = [
             "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error",
-            "-filter_threads", str(cpu_threads), "-y", *output_args,
+            "-filter_threads", str(cpu_threads), "-filter_complex_threads", str(cpu_threads),
+            "-y", *output_args,
             "-threads", str(cpu_threads), *output,
         ]
         started = time.monotonic()
@@ -162,3 +164,54 @@ class FFmpeg:
             raise FFmpegError(f"Invalid media duration for {path}: {value}", command=cmd)
         log.info("ffprobe duration: %.3fs for %s", value, path)
         return value
+
+    def _probe_streams(self, path: Path) -> tuple[set[str], float]:
+        cmd = [
+            "ffprobe", "-v", "error", "-show_entries",
+            "format=duration:stream=codec_type", "-of", "json", str(path),
+        ]
+        try:
+            probe = json.loads(subprocess.check_output(
+                cmd, stderr=subprocess.STDOUT, text=True, timeout=30
+            ))
+            streams = {stream.get("codec_type") for stream in probe.get("streams", [])}
+            actual = float(probe["format"]["duration"])
+        except subprocess.TimeoutExpired as error:
+            raise FFmpegError("ffprobe validation timed out", command=cmd,
+                              stderr=str(error.stdout or error.stderr or "")) from error
+        except subprocess.CalledProcessError as error:
+            raise FFmpegError("ffprobe could not validate output", command=cmd,
+                              exit_code=error.returncode, stderr=str(error.stdout or error.stderr or "")) from error
+        except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
+            raise FFmpegError(f"Invalid ffprobe result for {path}: {error}", command=cmd) from error
+        return streams, actual
+
+    def validate_audio(self, path: Path, expected_duration: float, tolerance: float = 0.25) -> float:
+        """Verify that an encoded narration file is readable and has the expected duration."""
+        streams, actual = self._probe_streams(path)
+        if "audio" not in streams:
+            raise FFmpegError(f"Encoded narration contains no audio stream: {path}")
+        if actual <= 0:
+            raise FFmpegError(f"Invalid media duration for {path}: {actual}")
+        if abs(actual - expected_duration) > tolerance:
+            raise FFmpegError(
+                f"Audio duration mismatch for {path}: expected {expected_duration:.3f}s, got {actual:.3f}s"
+            )
+        return actual
+
+    def validate_video(self, path: Path, expected_duration: float, tolerance: float = 0.25) -> float:
+        """Verify that the deliverable is readable and contains synchronized audio and video."""
+        streams, actual = self._probe_streams(path)
+        if not {"audio", "video"}.issubset(streams):
+            raise FFmpegError(
+                f"Final video must contain one or more audio and video streams; found {sorted(streams)}",
+            )
+        if actual <= 0:
+            raise FFmpegError(f"Invalid media duration for {path}: {actual}")
+        delta = actual - expected_duration
+        if abs(delta) > tolerance:
+            raise FFmpegError(
+                f"A/V duration mismatch for {path}: expected {expected_duration:.3f}s, "
+                f"got {actual:.3f}s (delta {delta:+.3f}s)",
+            )
+        return actual

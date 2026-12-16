@@ -1,7 +1,7 @@
 """LangGraph workflow for one job.
 
 State holds only the job ID and the finished node names; every output lives in the artifact store.
-A node whose output already exists does nothing, so retries never pay for the same work twice.
+Nodes skip only when their dependency and output fingerprints still match.
 """
 from __future__ import annotations
 
@@ -75,21 +75,88 @@ class VideoPipeline:
     def key(self, name: str) -> str:
         return f"jobs/{self.spec.job_id}/{name}"
 
-    def done(self, node: str) -> bool:
-        if not self.store.exists(self.key(self.ARTIFACTS[node])):
-            return False
-        if node == "create_audio":
-            return all(self.store.exists(self.key(path)) for path in (
+    def receipt_key(self, node: str) -> str:
+        return self.key(f"stages/{node}.json")
+
+    def dependency_keys(self, node: str) -> list[str]:
+        names = {
+            "analyze_images": [
+                *(f"inputs/images/{item.name}" for item in self.spec.images),
+            ],
+            "enrich_content": ["vision.json"],
+            "write_narration": ["content.json"],
+            "plan_visuals": [
+                "narration_plan.json",
+                "vision.json",
+                *(f"inputs/images/{item.name}" for item in self.spec.images),
+            ],
+            "create_audio": ["narration_plan.json"],
+            "render_scenes": ["visual_plan.json", "audio/narration.json"],
+            "assemble": [
+                "render/complete.json",
+                "audio/narration.json",
                 "audio/narration_full.wav",
                 "audio/narration_full.mp3",
-            ))
+                *(["inputs/music/" + self.spec.music.name] if self.spec.music else []),
+            ],
+        }
+        return [self.key(name) for name in names[node]]
+
+    def fingerprints(self, keys: list[str]) -> dict[str, str]:
+        return {key: self.store.sha256(key) for key in keys}
+
+    def output_keys(self, node: str) -> list[str]:
+        marker = self.key(self.ARTIFACTS[node])
+        if node == "create_audio":
+            return [marker, self.key("audio/narration_full.wav"), self.key("audio/narration_full.mp3")]
         if node == "render_scenes":
-            marker = self.store.get_json(self.key(self.ARTIFACTS[node]))
-            scenes = marker.get("scenes")
-            return bool(scenes) and all(self.store.exists(key) for key in scenes)
+            try:
+                scenes = self.store.get_json(marker).get("scenes", []) if self.store.exists(marker) else []
+            except (OSError, ValueError, TypeError):
+                scenes = self.store.list(self.key("render/visual_"))
+            return [marker, *scenes]
         if node == "assemble":
-            result = self.store.get_json(self.key(self.ARTIFACTS[node]))
-            return all(self.store.exists(result.get(key, "")) for key in ("video", "voiceover"))
+            return [marker, self.key("video.mp4"), self.key("subtitles.ass"), self.key("usage.json")]
+        return [marker]
+
+    def record_complete(self, node: str) -> None:
+        self.store.put_json(self.receipt_key(node), {
+            "dependencies": self.fingerprints(self.dependency_keys(node)),
+            "outputs": self.fingerprints(self.output_keys(node)),
+        })
+
+    def receipts_match(self, node: str) -> bool:
+        receipt_key = self.receipt_key(node)
+        if not self.store.exists(receipt_key):
+            return False
+        receipt = self.store.get_json(receipt_key)
+        expected_dependencies = self.dependency_keys(node)
+        expected_outputs = receipt.get("outputs", {})
+        return (
+            receipt.get("dependencies") == self.fingerprints(expected_dependencies)
+            and set(expected_outputs) == set(self.output_keys(node))
+            and all(self.store.exists(key) for key in expected_outputs)
+            and all(self.store.sha256(key) == digest
+                    for key, digest in expected_outputs.items())
+        )
+
+    def invalidate(self, node: str) -> None:
+        receipt_key = self.receipt_key(node)
+        for key in self.output_keys(node):
+            self.store.delete(key)
+        self.store.delete(receipt_key)
+
+    def done(self, node: str) -> bool:
+        try:
+            if not self.receipts_match(node):
+                return False
+            if node == "analyze_images":
+                return all(
+                    self.store.sha256(self.key(f"inputs/images/{item.name}")) == item.sha256
+                    for item in self.spec.images
+                )
+        except (FileNotFoundError, ValueError, TypeError, KeyError):
+            return False
         return True
 
     @contextmanager
@@ -101,7 +168,10 @@ class VideoPipeline:
         source = work / "inputs"
         source.mkdir()
         for item in self.spec.images:
-            self.store.get_file(self.key(f"inputs/images/{item.name}"), source / item.name)
+            key = self.key(f"inputs/images/{item.name}")
+            if self.store.sha256(key) != item.sha256:
+                raise RuntimeError(f"Stored input does not match job specification: {item.name}")
+            self.store.get_file(key, source / item.name)
         return ImageLibrary(self.settings).load(source, work / "preprocessed")
 
     def load(self, node: str, schema):
@@ -145,6 +215,7 @@ class VideoPipeline:
                 ["-i", str(narration.path), "-c:a", "libmp3lame", "-b:a", "192k", str(mp3)],
                 label=f"{self.spec.job_id}: encode narration MP3",
             )
+            self.ffmpeg.validate_audio(mp3, narration.duration)
             self.store.put_file(self.key("audio/narration_full.wav"), narration.path)
             self.store.put_file(self.key("audio/narration_full.mp3"), mp3)
         self.store.put_json(self.key(self.ARTIFACTS["create_audio"]), {
@@ -229,13 +300,14 @@ class VideoPipeline:
             music = None
             if self.spec.music:
                 name = self.spec.music.name
-                music = self.store.get_file(self.key(f"inputs/music/{name}"), work / "music" / name)
+                music_key = self.key(f"inputs/music/{name}")
+                if self.store.sha256(music_key) != self.spec.music.sha256:
+                    raise RuntimeError(f"Stored music does not match job specification: {name}")
+                music = self.store.get_file(music_key, work / "music" / name)
             subtitles = AssSubtitleWriter(s).write(narration.segments, work / "subtitles.ass")
             video = VideoAssembler(s, self.ffmpeg).assemble(
                 scenes, subtitles, wav, narration.duration, work / "video.mp4", music)
-            actual = self.ffmpeg.duration(video)
-            if abs(actual - narration.duration) > 0.25:
-                log.warning("A/V duration delta %.3fs", actual - narration.duration)
+            actual = self.ffmpeg.validate_video(video, narration.duration)
             self.store.put_file(self.key("video.mp4"), video)
             self.store.put_file(self.key("subtitles.ass"), subtitles)
         usage = [u for k in self.store.list(self.key("usage/")) for u in self.store.get_json(k)]
@@ -254,6 +326,9 @@ class VideoPipeline:
             if self.done(name):
                 log.info("%s: [%d/%d] %s skipped (artifact exists)", self.spec.job_id, index, total, label)
             else:
+                if self.receipt_is_invalid(name):
+                    log.info("%s: invalidating stale or corrupt %s artifacts", self.spec.job_id, name)
+                    self.invalidate(name)
                 log.info("%s: [%d/%d] %s started", self.spec.job_id, index, total, label)
                 started = time.monotonic()
                 try:
@@ -266,8 +341,14 @@ class VideoPipeline:
                 elapsed = time.monotonic() - started
                 log.info("%s: [%d/%d] %s completed in %.1fs",
                          self.spec.job_id, index, total, label, elapsed)
+                self.record_complete(name)
             return {"done": [name]}
         return node
+
+    def receipt_is_invalid(self, node: str) -> bool:
+        receipt = self.receipt_key(node)
+        marker = self.key(self.ARTIFACTS[node])
+        return self.store.exists(receipt) or self.store.exists(marker)
 
     def build_graph(self, checkpointer=None):
         graph = StateGraph(State)

@@ -60,12 +60,15 @@ class SourceMetadata(BaseModel):
 
     model_config = ConfigDict(extra="ignore", frozen=True)
 
-    author: str
-    email: str
-    website: str
-    final_title: str
-    call_to_action: str
-    background_music: str = ""
+    author: str = Field(description="Author name shown in the opening source-credit card.")
+    email: str = Field(description="Contact email shown in the opening source-credit card.")
+    website: str = Field(description="HTTP(S) website URL shown in the opening source-credit card.")
+    final_title: str = Field(description="Brand or title centered on the closing scene.")
+    call_to_action: str = Field(description="Call-to-action text displayed on the closing scene.")
+    background_music: str = Field(
+        default="",
+        description="Optional relative or absolute background-music path used when no music upload is supplied.",
+    )
 
     @field_validator("author", "email", "website", "final_title", "call_to_action")
     @classmethod

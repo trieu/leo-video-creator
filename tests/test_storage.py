@@ -105,3 +105,14 @@ def test_runtime_validates_backend_configuration(monkeypatch):
     with pytest.raises(RuntimeError, match="requires DATABASE_URL"):
         with open_service():
             pass
+
+
+def test_runtime_accepts_explicit_backend_configuration(tmp_path):
+    from video_pipeline.runtime import open_service
+
+    with open_service(
+        storage_backend="sqlite",
+        sqlite_path=str(tmp_path / "explicit.sqlite3"),
+        artifact_dir=str(tmp_path / "explicit-artifacts"),
+    ) as service:
+        assert isinstance(service.jobs, SqliteJobStore)

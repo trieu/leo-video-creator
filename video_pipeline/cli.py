@@ -6,14 +6,14 @@ import json
 import logging
 import os
 import tempfile
-import uuid
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from dotenv import load_dotenv
 
 from .ai import LLM_PROVIDERS, TTS_PROVIDERS
-from .config import LANGUAGE_ALIASES, LANGUAGES, PROFILES, SUPPORTED_EXTENSIONS, Settings, normalize_language
+from .config import LANGUAGE_ALIASES, LANGUAGES, PROFILES, Settings, normalize_language
+from .core_api import VideoCreator, VideoJobRequest, VideoJobResult
 from .jobs import PipelineRequest
 from .runtime import open_service
 
@@ -125,30 +125,28 @@ def resolve_request(args: argparse.Namespace) -> argparse.Namespace:
 def read_inputs(args: argparse.Namespace) -> dict:
     """Arguments for VideoService.submit."""
     args = resolve_request(args)
-    if not args.input_dir.is_dir():
-        raise FileNotFoundError(f"Input directory not found: {args.input_dir}")
-    if not args.topic:
-        raise ValueError("--topic is required when creating a video")
-    images = [(p.name, p.read_bytes()) for p in args.input_dir.iterdir()
-              if p.is_file() and p.suffix.lower() in SUPPORTED_EXTENSIONS]
-    revision = args.revision
-    if getattr(args, "overwrite", False):
-        revision = f"overwrite-{uuid.uuid4().hex}"
-    fields = dict(images=images, topic=args.topic, keywords=tuple(args.keywords), video_type=args.type,
-                  language=args.language, source_notes=args.source_notes, revision=revision,
-                  music=(args.music.name, args.music.read_bytes()) if args.music else None,
-                  source_metadata=args.source_metadata,
-                  request_config=args.request_config)
-    if args.voice:
-        fields["voice"] = args.voice
+    fields = VideoJobRequest.from_pipeline_request(args.request_config).submission_fields()
+    fields["request_config"] = args.request_config
     return fields
 
 
+@dataclass(frozen=True)
+class DeliveryPaths:
+    video: Path
+    voiceover: Path
+
+    @classmethod
+    def from_output(cls, output: str | Path) -> DeliveryPaths:
+        video = Path(output).resolve()
+        voiceover = video.with_name("narration_full.mp3")
+        if video == voiceover:
+            raise ValueError("--output cannot be named narration_full.mp3: it would overwrite the video")
+        return cls(video, voiceover)
+
+
 def validate_delivery_paths(args: argparse.Namespace) -> tuple[Path, Path]:
-    output = args.output.resolve()
-    voiceover = output.with_name("narration_full.mp3")
-    if output == voiceover:
-        raise ValueError("--output cannot be named narration_full.mp3: it would overwrite the video")
+    paths = DeliveryPaths.from_output(args.output)
+    output, voiceover = paths.video, paths.voiceover
 
     project_root = Path(__file__).resolve().parents[1]
     protected_files = {
@@ -199,32 +197,57 @@ def atomic_deliver(store, key: str, target: Path) -> None:
         raise
 
 
+class CliApplication:
+    """CLI adapter over the public core API."""
+
+    def __init__(self, parser: argparse.ArgumentParser | None = None):
+        self.parser = parser or build_parser()
+
+    def run(self, argv: list[str] | None = None) -> dict:
+        args = resolve_request(self.parser.parse_args(argv))
+        self._configure_runtime(args)
+        if not args.job_id and not (args.input_dir and args.topic):
+            self.parser.error("--input-dir and --topic are required unless --job-id is given")
+        output, voiceover = validate_delivery_paths(args)
+        with open_service() as service:
+            service.settings = apply_overrides(service.settings, args)
+            creator = VideoCreator(service)
+            job_id, result = self._execute(creator, args)
+            atomic_deliver(service.store, result.video, output)
+            atomic_deliver(service.store, result.voiceover, voiceover)
+        return {
+            "job_id": job_id,
+            "video": str(output),
+            "segments": result.segments,
+            "duration": result.duration,
+        }
+
+    @staticmethod
+    def _configure_runtime(args: argparse.Namespace) -> None:
+        config = args.request_config
+        os.environ["STORAGE_BACKEND"] = config.storage_backend
+        os.environ["SQLITE_PATH"] = config.sqlite_path
+        if config.database_url:
+            os.environ["DATABASE_URL"] = config.database_url
+
+    @staticmethod
+    def _execute(creator: VideoCreator, args: argparse.Namespace) -> tuple[str, VideoJobResult]:
+        if args.job_id:
+            return args.job_id, creator.execute(args.job_id)
+        request = VideoJobRequest.from_pipeline_request(args.request_config)
+        submission = creator.submit(request)
+        if args.overwrite:
+            logging.info("Overwrite requested: created a fresh job revision")
+        logging.info(
+            "Job %s %s (%s)",
+            submission.job_id,
+            "created" if submission.created else "already exists",
+            submission.status,
+        )
+        return submission.job_id, creator.execute(submission.job_id)
+
+
 def main(argv: list[str] | None = None) -> None:
     load_dotenv()
     logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s | %(levelname)s | %(message)s")
-    parser = build_parser()
-    args = parser.parse_args(argv)
-    args = resolve_request(args)
-    os.environ["STORAGE_BACKEND"] = args.request_config.storage_backend
-    os.environ["SQLITE_PATH"] = args.request_config.sqlite_path
-    if args.request_config.database_url:
-        os.environ["DATABASE_URL"] = args.request_config.database_url
-    if not args.job_id and not (args.input_dir and args.topic):
-        parser.error("--input-dir and --topic are required unless --job-id is given")
-    output, voiceover = validate_delivery_paths(args)
-    with open_service() as service:
-        service.settings = apply_overrides(service.settings, args)
-        job_id = args.job_id
-        if not job_id:
-            if args.overwrite:
-                logging.info("Overwrite requested: creating a fresh job revision")
-            record, created = service.submit(**read_inputs(args))
-            job_id = record.job_id
-            logging.info("Job %s %s (%s)", job_id, "created" if created else "already exists", record.status)
-        result = service.execute(job_id)
-        atomic_deliver(service.store, result["video"], output)
-        atomic_deliver(service.store, result["voiceover"], voiceover)
-
-    # Output the final result as JSON
-    rs = {"job_id": job_id, "video": str(output), **{k: result[k] for k in ("segments", "duration")}}
-    print(json.dumps(rs, indent=2))
+    print(json.dumps(CliApplication().run(argv), indent=2))

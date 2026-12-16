@@ -18,7 +18,10 @@ def test_alias_package_exposes_public_api():
     assert leo_video_creator.JobSpec is not None
     assert leo_video_creator.SourceMetadata is not None
     assert leo_video_creator.VideoService is not None
+    assert leo_video_creator.VideoCreator is not None
+    assert leo_video_creator.VideoJobRequest is not None
     assert leo_video_creator.open_service is not None
+    assert leo_video_creator.open_creator is not None
 
 
 def test_readme_and_cli_use_leo_identity():

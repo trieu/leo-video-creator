@@ -9,6 +9,7 @@ from storage import LocalArtifactStore
 from video_pipeline.ai import CachingTTS
 from video_pipeline.ai.base import with_retry
 from video_pipeline.config import Settings
+from video_pipeline.core_api import VideoCreator, VideoInput, VideoJobRequest
 from video_pipeline.jobs import JobSpec, SourceMetadata, generation_settings
 from video_pipeline.models import NarrationPlan, VisionResult, VisualPlan
 from video_pipeline.prompts import PromptRunner, PromptTask, VisualPlanPrompt
@@ -68,7 +69,47 @@ def test_service_applies_environment_voice_when_cli_omits_it(env):
     assert JobSpec.model_validate(record.spec).voice == "Puck"
 
 
-def test_succeeded_job_requires_video_and_voiceover(env):
+def test_public_creator_submits_validated_python_request(env):
+    creator = VideoCreator(env.service())
+    submission = creator.submit(VideoJobRequest(
+        topic="API request",
+        language="en",
+        images=(VideoInput(name="api.png", content=b"png"),),
+    ))
+
+    assert submission.job_id.startswith("vid-")
+    assert submission.created and submission.status == "queued"
+    assert env.jobs.get(submission.job_id).spec["topic"] == "API request"
+
+
+def test_public_request_schema_and_validation():
+    schema = VideoJobRequest.model_json_schema()
+    assert "topic" in schema["properties"]
+    assert "SourceMetadata" in str(schema)
+
+    with pytest.raises(Exception, match="topic must not be empty"):
+        VideoJobRequest(topic="  ", images=())
+    with pytest.raises(Exception, match="Unsupported language"):
+        VideoJobRequest(topic="API", language="xx", images=())
+    with pytest.raises(Exception, match="Unsupported image extensions"):
+        VideoJobRequest(topic="API", images=[("cover.txt", b"text")])
+
+
+def test_public_creator_maps_provider_overrides(env):
+    creator = VideoCreator(env.service())
+    submission = creator.submit(VideoJobRequest(
+        topic="Provider request",
+        provider="openrouter",
+        tts_provider="google",
+        images=(VideoInput(name="api.png", content=b"png"),),
+    ))
+    spec = JobSpec.model_validate(env.jobs.get(submission.job_id).spec)
+
+    assert spec.generation["ai_provider"] == "openrouter"
+    assert spec.generation["tts_provider"] == "google"
+
+
+def test_succeeded_job_without_integrity_receipts_is_rebuilt(env):
     record, _ = env.submit()
     result = {"video": f"jobs/{record.job_id}/video.mp4",
               "voiceover": f"jobs/{record.job_id}/audio/narration_full.mp3"}
@@ -76,7 +117,11 @@ def test_succeeded_job_requires_video_and_voiceover(env):
         env.store.put_bytes(path, b"data")
     env.jobs.update(record.job_id, status="succeeded", result=result)
 
-    assert env.service().execute(record.job_id) == result
+    rebuilt = env.service().execute(record.job_id)
+    assert rebuilt["video"] == result["video"]
+    assert rebuilt["voiceover"] == result["voiceover"]
+    assert rebuilt["segments"] == 3
+    assert env.llm.prompts and env.tts.calls
 
 
 def test_planner_retries_with_feedback_then_succeeds(request_factory):
@@ -125,14 +170,7 @@ def test_visual_scene_validates_image_index_contract(visual_type, image_index):
 def test_source_metadata_is_persisted_in_job_spec(request_factory):
     spec = request_factory()
     assert spec.source_metadata == SourceMetadata.load()
-    assert spec.model_dump()["source_metadata"] == {
-        "author": "Trieu",
-        "email": "trieu@leocdp.com",
-        "website": "http://leocdp.com",
-        "final_title": "LEO Context Data Platform",
-        "call_to_action": "Learn more about LEO Context Data Platform at http://leocdp.com",
-        "background_music": "./sounds/pufino-thoughtful.mp3",
-    }
+    assert spec.model_dump()["source_metadata"] == SourceMetadata.load().model_dump()
     assert spec.source_metadata.credit_lines() == (
         "Author: Trieu",
         "Email: trieu@leocdp.com",

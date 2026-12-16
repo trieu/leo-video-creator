@@ -81,8 +81,11 @@ class NarrationBuilder:
         def speak(text: str) -> Pcm:
             return Pcm.from_wav(self.engine.synthesize(text, request.locale, request.voice, request.profile.voice))
 
+        sentences = [text for group in texts for text in group]
+        unique_sentences = list(dict.fromkeys(sentences))
         with ThreadPoolExecutor(self.settings.tts_concurrency) as pool:
-            clips = iter(list(pool.map(speak, [t for group in texts for t in group])))
+            rendered = dict(zip(unique_sentences, pool.map(speak, unique_sentences), strict=True))
+        clips = iter(rendered[text] for text in sentences)
 
         segments: list[SegmentAudio] = []
         full: Pcm | None = None

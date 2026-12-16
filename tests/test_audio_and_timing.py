@@ -19,6 +19,19 @@ def test_timeline_is_contiguous_and_sample_accurate(tmp_path, request_factory):
     assert Pcm.from_wav(narration.path.read_bytes()).duration == pytest.approx(narration.duration)
 
 
+def test_duplicate_sentences_are_synthesized_once(tmp_path, request_factory):
+    tts = FakeTTS(0.05)
+    NarrationBuilder(tts, Settings()).build(
+        responses()[NarrationPlan], request_factory(), tmp_path / "audio"
+    )
+    unique = {
+        sentence
+        for segment in responses()[NarrationPlan].segments
+        for sentence in ("Customer 360 unifies data.", f"This is part {segment.segment_id}.")
+    }
+    assert set(tts.calls) == unique and len(tts.calls) == len(unique)
+
+
 def test_frame_rounding_does_not_accumulate():
     segments = [SegmentAudio(i, Path("x"), i * 3.0166, 3.0166, ()) for i in range(100)]
     frames = sum(s.frame_count(30) for s in segments)

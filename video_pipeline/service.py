@@ -38,37 +38,81 @@ class VideoService:
                **fields) -> tuple[JobRecord, bool]:
         """Persist inputs and register the job. Identical requests return the existing job."""
         fields.pop("request_config", None)
-        if len(images) > self.settings.max_images:
-            raise ValueError(f"Image count {len(images)} exceeds MAX_IMAGES={self.settings.max_images}")
-        if len({name for name, _ in images}) != len(images):
-            raise ValueError("Image file names must be unique")
-
-        def describe(item):
-            return InputFile(name=item[0], sha256=hashlib.sha256(item[1]).hexdigest())
-
         fields.setdefault("voice", self.settings.tts_voice)
-        source_metadata = SourceMetadata.model_validate(fields.setdefault("source_metadata", SourceMetadata.load()))
-        if music is None and (default_music := source_metadata.background_music_path()) is not None:
-            if not default_music.is_file():
-                raise FileNotFoundError(f"Background music not found: {default_music}")
-            music = (default_music.name, default_music.read_bytes())
-        spec = JobSpec(images=tuple(describe(i) for i in sorted(images)),
-                       music=describe(music) if music else None,
-                       generation=generation_settings(self.settings), **fields)
-        prefix = f"jobs/{spec.job_id}/inputs"
-        uploads = [(f"{prefix}/images/{name}", data) for name, data in images]
-        if music:
-            uploads.append((f"{prefix}/music/{music[0]}", music[1]))
-        for key, data in uploads:  # inputs first: a visible job always has its inputs
-            if not self.store.exists(key):
-                self.store.put_bytes(key, data)
+        metadata = SourceMetadata.model_validate(
+            fields.setdefault("source_metadata", SourceMetadata.load())
+        )
+        music = self._default_music(metadata, music)
+        generation = generation_settings(self.settings)
+        for name in ("ai_provider", "tts_provider"):
+            if name in fields:
+                generation[name] = fields.pop(name)
+        spec = self._build_spec(images, music, fields, generation)
+        self._persist_inputs(spec, images, music)
         record, created = self.jobs.create(spec.job_id, spec.model_dump(mode="json"))
         if not created and record.status == "failed":
             record = self.jobs.requeue(spec.job_id)  # resubmitting resumes a failed job
         return record, created
 
+    def _build_spec(
+        self,
+        images: list[tuple[str, bytes]],
+        music: tuple[str, bytes] | None,
+        fields: dict,
+        generation: dict,
+    ) -> JobSpec:
+        self._validate_uploads(images)
+        return JobSpec(
+            images=tuple(self._describe(item) for item in sorted(images)),
+            music=self._describe(music) if music else None,
+            generation=generation,
+            **fields,
+        )
+
+    @staticmethod
+    def _describe(item: tuple[str, bytes]) -> InputFile:
+        return InputFile(name=item[0], sha256=hashlib.sha256(item[1]).hexdigest())
+
+    def _validate_uploads(self, images: list[tuple[str, bytes]]) -> None:
+        if len(images) > self.settings.max_images:
+            raise ValueError(f"Image count {len(images)} exceeds MAX_IMAGES={self.settings.max_images}")
+        if len({name for name, _ in images}) != len(images):
+            raise ValueError("Image file names must be unique")
+
+    @staticmethod
+    def _default_music(
+        metadata: SourceMetadata,
+        music: tuple[str, bytes] | None,
+    ) -> tuple[str, bytes] | None:
+        if music is not None:
+            return music
+        path = metadata.background_music_path()
+        if path is None:
+            return None
+        if not path.is_file():
+            raise FileNotFoundError(f"Background music not found: {path}")
+        return path.name, path.read_bytes()
+
+    def _persist_inputs(
+        self,
+        spec: JobSpec,
+        images: list[tuple[str, bytes]],
+        music: tuple[str, bytes] | None,
+    ) -> None:
+        prefix = f"jobs/{spec.job_id}/inputs"
+        uploads = [(f"{prefix}/images/{name}", data) for name, data in images]
+        if music:
+            uploads.append((f"{prefix}/music/{music[0]}", music[1]))
+        for key, data in uploads:
+            digest = hashlib.sha256(data).hexdigest()
+            if not self.store.exists(key) or self.store.sha256(key) != digest:
+                self.store.put_bytes(key, data)
+
+    def settings_for(self, spec: JobSpec) -> Settings:
+        return replace(self.settings, **spec.generation)
+
     def pipeline(self, spec: JobSpec) -> VideoPipeline:
-        settings = replace(self.settings, **spec.generation)
+        settings = self.settings_for(spec)
         llm, speech = self.providers(settings)
         return VideoPipeline(spec, settings, llm, speech, self.store)
 
@@ -78,17 +122,28 @@ class VideoService:
                 raise JobBusy(f"{job_id} is already running")
             record = self.jobs.get(job_id)
             cached_result = record.result
-            if (record.status == "succeeded" and cached_result is not None
-                    and all(self.store.exists(cached_result.get(key, "")) for key in ("video", "voiceover"))):
+            spec = JobSpec.model_validate(record.spec)
+            if record.status == "succeeded" and cached_result is not None and self._result_is_valid(
+                spec, cached_result
+            ):
                 return cached_result
             self.jobs.update(job_id, status="running", attempts=record.attempts + 1, error=None)
             try:
-                spec = JobSpec.model_validate(record.spec)
-                FFmpeg().require()  # fail before any paid call
-                FontProvider(spec.language, self.settings.card_font_path).get(32)
-                result = self.pipeline(spec).run(self.checkpointer)
+                result = self._execute(spec)
             except Exception as error:
                 self.jobs.update(job_id, status="failed", error=f"{type(error).__name__}: {error}"[:2000])
                 raise
             self.jobs.update(job_id, status="succeeded", result=result)
             return result
+
+    def _result_is_valid(self, spec: JobSpec, result: dict) -> bool:
+        completed = VideoPipeline(spec, self.settings_for(spec), None, None, self.store)
+        result_key = completed.key(completed.ARTIFACTS["assemble"])
+        if not self.store.exists(result_key) or self.store.get_json(result_key) != result:
+            return False
+        return all(completed.done(node) for node in completed.ARTIFACTS)
+
+    def _execute(self, spec: JobSpec) -> dict:
+        FFmpeg().require()  # fail before any paid call
+        FontProvider(spec.language, self.settings.card_font_path).get(32)
+        return self.pipeline(spec).run(self.checkpointer)
