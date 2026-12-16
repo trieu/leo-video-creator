@@ -146,7 +146,9 @@ OPENROUTER_REASONING=true
 ```
 
 OpenRouter speech uses raw PCM audio, so `OPENROUTER_PCM_RATE` should match the returned sample
-rate. TTS providers resolve voices independently.
+rate. TTS providers resolve voices independently. `qwen/qwen-audio-3.1-tts-next` has no named
+voice catalog: LEO omits the `voice` field and prepends the existing voice direction to each
+utterance. Named-voice OpenRouter models continue to receive `TTS_VOICE` normally.
 
 ## Storage and jobs
 

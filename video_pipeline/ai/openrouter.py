@@ -20,6 +20,9 @@ _QWEN_VOICES = frozenset({
     "longanfengyue_v3.1",
     "xunanchuan_v3.1",
 })
+_QWEN_MODELS_WITHOUT_VOICE_CATALOG = frozenset({
+    "qwen/qwen-audio-3.1-tts-next",
+})
 
 
 class OpenRouterError(RuntimeError):
@@ -120,7 +123,13 @@ class OpenRouterTTS(TTSProvider):
     def is_qwen(self) -> bool:
         return self.model.lower().startswith("qwen/")
 
+    @property
+    def has_voice_catalog(self) -> bool:
+        return self.model.lower() not in _QWEN_MODELS_WITHOUT_VOICE_CATALOG
+
     def resolve_voice(self, locale: str, requested: str) -> str:
+        if not self.has_voice_catalog:
+            return ""
         if not self.is_qwen or requested in _QWEN_VOICES:
             return requested
         fallback = "qwen-audio-3.1-tts-flash-may_vi" if locale.lower().startswith("vi") else "longanhuan_v3.1"
@@ -140,9 +149,15 @@ class OpenRouterTTS(TTSProvider):
         # No locale parameter: the model detects the language from the text.
         del _locale
         payload = {
-            "model": self.model, "input": text, "voice": voice,
+            "model": self.model,
+            "input": text,
             "response_format": "pcm",
         }
+        if not self.has_voice_catalog:
+            speaker = style.strip() or "Use a clear, natural, consistent speaker."
+            payload["input"] = f"{speaker}\n\nRead this text naturally: {text}"
+        elif voice:
+            payload["voice"] = voice
         if style and not self.is_qwen:
             payload["instructions"] = style
         response = check(self.client.post("audio/speech", json=payload))

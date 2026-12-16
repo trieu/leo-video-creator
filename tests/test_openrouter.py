@@ -118,6 +118,35 @@ def test_qwen_keeps_supported_multilingual_voice():
     assert "instructions" not in seen
 
 
+def test_qwen_next_uses_speaker_prompt_without_voice_field():
+    seen = {}
+
+    def handler(request):
+        seen.update(json.loads(request.content))
+        return httpx.Response(200, content=bytes(24000), headers={"content-type": "audio/pcm"})
+
+    tts = OpenRouterTTS(client(handler), "qwen/qwen-audio-3.1-tts-next")
+    tts.synthesize("Kỹ năng nào sẽ định hình công việc?", "vi-VN", "Kore", "Warm educator")
+
+    assert seen == {
+        "model": "qwen/qwen-audio-3.1-tts-next",
+        "input": (
+            "Warm educator\n\nRead this text naturally: "
+            "Kỹ năng nào sẽ định hình công việc?"
+        ),
+        "response_format": "pcm",
+    }
+    assert "voice" not in seen
+    assert "instructions" not in seen
+
+
+def test_qwen_next_resolve_voice_does_not_pollute_cache_identity():
+    tts = OpenRouterTTS(client(lambda _: httpx.Response(500)), "qwen/qwen-audio-3.1-tts-next")
+
+    assert tts.resolve_voice("vi-VN", "Kore") == ""
+    assert tts.resolve_voice("en-US", "Puck") == ""
+
+
 def test_non_qwen_openrouter_keeps_voice_and_instructions():
     seen = {}
 
