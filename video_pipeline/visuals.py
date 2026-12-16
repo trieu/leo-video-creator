@@ -155,6 +155,39 @@ class FrameComposer:
             y += int(font.size * leading)
         return y
 
+    def _card_layout(self, draw, scene: VisualScene, max_width: int, available_height: int,
+                     unit: int):
+        specs = (
+            (scene.highlight, 0.032, True, (255, 210, 110, 255)),
+            (scene.title, 0.048, True, "white"),
+            (scene.caption, 0.028, False, (205, 215, 225, 255)),
+        )
+        scale = 1.0
+        while True:
+            blocks = []
+            for text, size, bold, color in specs:
+                font = self.fonts.get(max(8, int(unit * size * scale)), bold)
+
+                def measure(value, current_font=font):
+                    return draw.textlength(value, font=current_font)
+
+                lines = wrap(text, max_width, measure)
+                if lines:
+                    blocks.append((lines, font, color))
+            gap = max(8, int(unit * 0.022 * scale))
+            line_height = [
+                len(lines) * max(1, int(font.size * 1.2))
+                for lines, font, _ in blocks
+            ]
+            height = sum(line_height) + max(0, len(blocks) - 1) * gap
+            if height <= available_height:
+                return blocks, gap, height, scale
+            if scale <= 0.3:
+                raise ValueError(
+                    "Scene text cannot fit the title-card safe area; shorten the title, highlight, or caption"
+                )
+            scale = max(0.3, scale - 0.05)
+
     def title_overlay(self, scene: VisualScene) -> Image.Image:
         w, h = self.size
         unit = min(h, w * 16 // 9)
@@ -186,26 +219,17 @@ class FrameComposer:
         draw = ImageDraw.Draw(overlay)
         margin = int(w * 0.10)
         top, bottom = int(h * 0.10), int(h * 0.64)
-        scale = 1.0
-        while True:  # shrink until the text clears the subtitle area
-            blocks = []
-            for text, size, bold, color in ((scene.highlight, 0.040, True, (255, 210, 110, 255)),
-                                            (scene.title, 0.062, True, "white"),
-                                            (scene.caption, 0.032, False, (205, 215, 225, 255))):
-                font = self.fonts.get(max(8, int(unit * size * scale)), bold)
-                lines = self._lines(draw, text, font, w - 2 * margin, 3)
-                if lines:
-                    blocks.append((lines, font, color))
-            gap = int(unit * 0.03 * scale)
-            height = sum(len(t) * int(f.size * 1.25) + gap for t, f, _ in blocks)
-            if height <= bottom - top or scale < 0.5:
-                break
-            scale -= 0.1
+        blocks, gap, height, _ = self._card_layout(
+            draw, scene, w - 2 * margin, bottom - top, unit
+        )
         y = top + max(0, (bottom - top - height) // 2)
-        draw.rectangle((margin, y - gap, margin + int(w * 0.12), y - gap + max(3, h // 240)),
+        draw.rectangle((margin, y - max(6, gap // 2), margin + int(w * 0.12),
+                        y - max(6, gap // 2) + max(3, h // 240)),
                        fill=(255, 210, 110, 255))
-        for lines, font, color in blocks:
-            y = self._block(draw, lines, font, margin, y + gap // 2, color) + gap // 2
+        for index, (lines, font, color) in enumerate(blocks):
+            y = self._block(draw, lines, font, margin, y, color, leading=1.2)
+            if index < len(blocks) - 1:
+                y += gap
         return overlay
 
     def opening_credit(self, overlay: Image.Image, metadata: SourceMetadata) -> Image.Image:

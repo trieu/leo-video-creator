@@ -10,67 +10,50 @@ stages for recovery, and store generated artifacts locally.
 
 ## Workflow architecture
 
-The project uses an audio-first pipeline: narration structure is created before scene visuals,
-then speech, scenes, subtitles, and the final MP4 are produced. Every owned stage artifact has an
-integrity receipt, allowing a retry to reuse valid work and regenerate stale or missing work.
+The project uses an audio-first pipeline: narration is authored before scene visuals, then speech,
+scenes, subtitles, and the final MP4 are produced. A job moves through one application boundary and
+one linear LangGraph workflow. Local artifacts contain generated media; the selected job backend
+contains execution state and checkpoints.
+
+### At a glance
+
+```mermaid
+flowchart TD
+    A["Request<br/>CLI, JSON, Python, or FastAPI"]
+    B["VideoJobRequest<br/>validated public input"]
+    C["VideoCreator<br/>public facade"]
+    D["VideoService<br/>submit, lock, execute"]
+    E["JobSpec<br/>immutable job identity"]
+    F["VideoPipeline<br/>linear LangGraph workflow"]
+    G["MP4 + narration MP3<br/>artifact outputs"]
+
+    A --> B --> C --> D --> E --> F --> G
+```
+
+| Layer | Responsibility |
+|---|---|
+| Request adapters | Resolve CLI/JSON input or Python/FastAPI uploads into `VideoJobRequest`. |
+| `VideoCreator` | Public API for submit, execute, run, and deliver operations. |
+| `VideoService` | Job identity, input persistence, locking, lifecycle, and cached-result validation. |
+| `VideoPipeline` | Seven ordered LangGraph stages and artifact integrity receipts. |
+| Stores and adapters | State/checkpoint databases, local artifacts, AI providers, and FFmpeg. |
+
+### Entry routes
+
+The request adapters differ, but they converge on the same validated model and application
+service.
 
 ```mermaid
 flowchart LR
-    subgraph Entry["Request entry"]
-        Shell["create-video.sh"]
-        CLI["main.py / leo-video-creator"]
-        Metadata["source-metadata.json"]
-        Python["Python / FastAPI"]
-        Creator["VideoCreator"]
-    end
-
-    subgraph Application["Application and runtime"]
-        Runtime["open_service or open_creator"]
-        Service["VideoService"]
-        JobStore["JobStore"]
-        Job["JobSpec<br/>deterministic job ID"]
-        Checkpoint["LangGraph checkpointer"]
-        ArtifactStore["LocalArtifactStore"]
-    end
-
-    subgraph Pipeline["Linear LangGraph pipeline"]
-        Vision["analyze_images"]
-        Content["enrich_content"]
-        Narration["write_narration"]
-        Visuals["plan_visuals"]
-        Audio["create_audio"]
-        Render["render_scenes"]
-        Assemble["assemble"]
-    end
-
-    subgraph Adapters["External adapters"]
-        Providers["Google or OpenRouter"]
-        FFmpeg["FFmpeg / ffprobe"]
-    end
-
-    Shell --> CLI
-    Metadata -. CLI defaults .-> CLI
-    CLI --> Creator
-    Python --> Creator
-    Creator --> Runtime
-    Runtime --> Service
-    Runtime --> JobStore
-    Runtime --> Checkpoint
-    Runtime --> ArtifactStore
-    Service --> Job
-    Service -->|"submit / execute"| JobStore
-    Job --> Pipeline
-    Pipeline <--> ArtifactStore
-    Pipeline <--> Checkpoint
-    Vision -. structured prompt .-> Providers
-    Content -. structured prompt .-> Providers
-    Narration -. structured prompt .-> Providers
-    Visuals -. structured prompt .-> Providers
-    Audio -. speech synthesis .-> Providers
-    Audio & Render & Assemble --> FFmpeg
+    Shell["create-video.sh<br/>explicit arguments"] --> Cli["CliApplication"]
+    Json["source-metadata.json"] -. defaults .-> Cli
+    Python["Python / FastAPI uploads"] --> Request["VideoJobRequest"]
+    Cli --> Request
+    Runtime["open_service / open_creator"] --> Service["configured VideoService"]
+    Service --> Creator["VideoCreator(service)"]
+    Request --> Creator
+    Creator -->|"submit / execute"| Service
 ```
-
-### Entry and job submission
 
 The shell launchers converge on `video_pipeline.cli:main`, which invokes `CliApplication`:
 
@@ -92,10 +75,13 @@ checks and atomic delivery to the requested MP4/MP3 paths.
 `video_pipeline.runtime.open_service` is the composition root for CLI use. `open_creator` wraps the
 same runtime for Python and supports explicit storage, database, and artifact options.
 
+### Submission and job identity
+
 `VideoService.submit` hashes the complete `JobSpec` into a deterministic job ID. The spec includes
-input file hashes, topic, language, profile, voice, source metadata, generation settings, revision,
-and pipeline version. Inputs are persisted before the queued job record is created, and identical
-requests reuse the existing job.
+input file hashes, topic, language, `video_type` (which selects the narrative profile), voice, source
+metadata, generation settings, revision, and pipeline version. Inputs are persisted before the
+queued job record is created. Identical requests reuse the existing job; a failed job is requeued
+when submitted again.
 
 ### Pipeline execution
 
@@ -103,9 +89,22 @@ requests reuse the existing job.
 and marks the job as running. It then builds a provider-configured `VideoPipeline`, which compiles a
 linear LangGraph state machine and invokes it synchronously.
 
-Each graph node reads prior JSON models from the artifact store and writes its completion marker
-before an integrity receipt. The receipt binds the stage to SHA-256 fingerprints of its direct
-dependencies and owned outputs:
+```mermaid
+flowchart LR
+    Vision["1. analyze_images<br/>vision.json"]
+    Content["2. enrich_content<br/>content.json"]
+    Narration["3. write_narration<br/>narration_plan.json"]
+    Visuals["4. plan_visuals<br/>visual_plan.json"]
+    Audio["5. create_audio<br/>WAV, MP3, timing"]
+    Render["6. render_scenes<br/>scene clips"]
+    Assemble["7. assemble<br/>final MP4 + ASS"]
+
+    Vision --> Content --> Narration --> Visuals --> Audio --> Render --> Assemble
+```
+
+Each graph node reads its prerequisites from the artifact store, writes its completion marker, and
+only then receives an integrity receipt. The receipt records SHA-256 fingerprints for the node's
+direct dependencies and owned outputs:
 
 | Node | Main call path | Output and responsibility |
 |---|---|---|
@@ -138,10 +137,41 @@ voice, optionally ducks and mixes background music, and performs the final H.264
 encode. Before completion, `ffprobe` verifies the encoded narration and final video streams and
 durations. The final deliverable must contain both audio and video and stay within the narration
 timeline tolerance. A mismatch fails the job instead of publishing a successful result.
+Text-card typography is fitted as a complete group: long titles are wrapped and progressively
+shrunk without ellipsis while preserving separate safe areas for source credit and subtitles. If
+the title, highlight, and caption still cannot fit, rendering fails explicitly instead of producing
+a clipped scene.
 
 ### Persistence, recovery, and delivery
 
-There are two persistence layers:
+```mermaid
+flowchart TD
+    Execute["Execute job"]
+    Lock{"Acquire job lock?"}
+    State["JobStore<br/>status + result"]
+    Valid{"Stages and result<br/>still valid?"}
+    Run["Run or resume LangGraph"]
+    Stage{"Receipt and output<br/>fingerprints match?"}
+    Skip["Skip stage"]
+    Rebuild["Invalidate outputs<br/>and rebuild stage"]
+    Save["Write artifacts + receipt"]
+    More{"More stages?"}
+    Done["Mark job succeeded"]
+    Artifacts["LocalArtifactStore<br/>media, JSON, receipts, TTS cache"]
+    Busy["Return JobBusy"]
+
+    Execute --> Lock
+    Lock -- no --> Busy
+    Lock -- yes --> State --> Valid
+    Valid -- yes --> Done
+    Valid -- no --> Run --> Stage
+    Stage -- yes --> Skip --> More
+    Stage -- no --> Rebuild --> Save --> Artifacts --> More
+    More -- yes --> Stage
+    More -- no --> Done
+```
+
+There are two persistence layers with distinct responsibilities:
 
 1. **Artifacts:** `LocalArtifactStore` uses atomic filesystem writes below
    `.video_store/`. Job-specific inputs, stage JSON, usage, rendered scenes, audio, subtitles, and
@@ -158,13 +188,14 @@ There are two persistence layers:
 session advisory locks prevent concurrent execution and are released when the worker connection
 closes. Regardless of job backend, final and intermediate artifacts remain in `LocalArtifactStore`.
 
-On invocation, LangGraph resumes from its `job_id` checkpoint when the recorded phases are still
-backed by valid artifacts. Independently, every node validates its integrity receipt and compares
-the fingerprints of direct dependencies and owned outputs. A changed input or upstream stage
-invalidates dependent receipts transitively as the graph advances; an unchanged node is skipped.
-Failed media or stage artifacts are never accepted from a cached `succeeded` job.
-Job locks prevent two workers from executing the same job concurrently; database locks are released
-if a worker exits.
+On invocation, LangGraph resumes from its `job_id` checkpoint only when the phases already recorded
+there still pass integrity checks. Without a usable checkpoint, the graph starts from the
+beginning, but each node still reuses its valid artifacts. A changed or corrupt stage is rebuilt;
+later stages see the new dependency fingerprint and are rebuilt as execution advances.
+
+Failed media or stage artifacts are never accepted from a cached `succeeded` job. Job locks prevent
+two workers from executing the same job concurrently; SQLite and PostgreSQL lock implementations
+release their locks when the worker exits or closes its connection.
 
 After success, the service records the result in the job store. The CLI atomically copies the
 artifact MP4 and `narration_full.mp3` to their requested delivery paths and prints a JSON summary.

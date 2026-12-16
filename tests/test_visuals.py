@@ -1,10 +1,11 @@
 from datetime import datetime, timezone
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from video_pipeline.config import Settings
 from video_pipeline.jobs import SourceMetadata
+from video_pipeline.models import VisualScene
 from video_pipeline.visuals import MOTIONS, FontProvider, FrameComposer, ImageLibrary
 
 
@@ -43,6 +44,50 @@ def test_missing_glyphs_fail_loudly_instead_of_drawing_boxes(monkeypatch):
     monkeypatch.setattr(provider, "supports", lambda font: False)
     with pytest.raises(RuntimeError, match="CARD_FONT_PATH"):
         provider.get(20)
+
+
+def test_card_layout_preserves_full_long_title():
+    settings = Settings(width=540, height=960, supersample=1)
+    composer = FrameComposer(settings, FontProvider("en"))
+    scene = VisualScene(
+        segment_id=1,
+        visual_type="text_card",
+        image_index=None,
+        title="Automation changes work but does not remove every human role",
+        caption="A complete caption remains visible with the title",
+        highlight="The future of work",
+        motion="static",
+        visual_reason="test",
+    )
+    draw = ImageDraw.Draw(Image.new("RGB", composer.size))
+
+    blocks, _, _, scale = composer._card_layout(
+        draw, scene, int(settings.width * 0.8), int(settings.height * 0.54),
+        min(settings.height, settings.width * 16 // 9),
+    )
+
+    assert "".join(blocks[1][0]).replace(" ", "") == scene.title.replace(" ", "")
+    assert all("…" not in line for lines, _, _ in blocks for line in lines)
+    assert scale <= 1
+
+
+def test_card_layout_rejects_unrenderable_text():
+    settings = Settings(width=120, height=240, supersample=1)
+    composer = FrameComposer(settings, FontProvider("en"))
+    scene = VisualScene(
+        segment_id=1,
+        visual_type="text_card",
+        image_index=None,
+        title=" ".join(["long"] * 200),
+        caption=" ".join(["caption"] * 200),
+        highlight=" ".join(["highlight"] * 50),
+        motion="static",
+        visual_reason="test",
+    )
+    draw = ImageDraw.Draw(Image.new("RGB", composer.size))
+
+    with pytest.raises(ValueError, match="cannot fit"):
+        composer._card_layout(draw, scene, 80, 40, 213)
 
 
 def test_opening_credit_adds_visible_source_metadata():
