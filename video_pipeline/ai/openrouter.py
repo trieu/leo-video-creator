@@ -151,16 +151,16 @@ class OpenRouterTTS(TTSProvider):
             "input": text,
             "response_format": "pcm",
         }
-        if not self.has_voice_catalog:
+        if self.is_qwen:
             speaker = style.strip() or "Use a clear, natural, consistent delivery."
             payload["input"] = (
                 f"Use a female adult voice. {speaker}\n"
                 f"{speech_direction('', locale)}\n\n"
                 f"Read this text naturally: {text}"
             )
-        elif voice:
+        if voice:
             payload["voice"] = voice
-        if style and not self.is_qwen:
+        if not self.is_qwen:
             payload["instructions"] = speech_direction(style, locale)
         response = check(self.client.post("audio/speech", json=payload))
         pcm = response.content

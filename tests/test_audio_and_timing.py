@@ -65,3 +65,9 @@ def test_subframe_closing_scene_has_one_frame(tmp_path, request_factory):
 def test_mismatched_audio_formats_are_rejected():
     with pytest.raises(ValueError, match="format mismatch"):
         Pcm.from_wav(wav_bytes(0.1, 24000)) + Pcm.from_wav(wav_bytes(0.1, 16000))
+
+
+def test_narration_language_must_match_job_language(tmp_path, request_factory):
+    plan = responses()[NarrationPlan].model_copy(update={"language": "vi"})
+    with pytest.raises(ValueError, match="does not match job language"):
+        NarrationBuilder(FakeTTS(0.5), Settings()).build(plan, request_factory(language="en"), tmp_path / "a")
