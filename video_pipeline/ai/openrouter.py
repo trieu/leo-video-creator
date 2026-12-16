@@ -9,7 +9,7 @@ from pathlib import Path
 
 import httpx
 
-from .base import LLMProvider, LLMResponse, TTSProvider
+from .base import LLMProvider, LLMResponse, TTSProvider, speech_direction
 from .google import image_mime
 
 _DETAIL = {"LOW": "low", "MEDIUM": "auto", "HIGH": "high"}
@@ -145,21 +145,23 @@ class OpenRouterTTS(TTSProvider):
             raise OpenRouterError(None, "Invalid PCM response format")
         return rate, channels
 
-    def _speak(self, text, _locale, voice, style):
-        # No locale parameter: the model detects the language from the text.
-        del _locale
+    def _speak(self, text, locale, voice, style):
         payload = {
             "model": self.model,
             "input": text,
             "response_format": "pcm",
         }
         if not self.has_voice_catalog:
-            speaker = style.strip() or "Use a clear, natural, consistent speaker."
-            payload["input"] = f"{speaker}\n\nRead this text naturally: {text}"
+            speaker = style.strip() or "Use a clear, natural, consistent delivery."
+            payload["input"] = (
+                f"Use a female adult voice. {speaker}\n"
+                f"{speech_direction('', locale)}\n\n"
+                f"Read this text naturally: {text}"
+            )
         elif voice:
             payload["voice"] = voice
         if style and not self.is_qwen:
-            payload["instructions"] = style
+            payload["instructions"] = speech_direction(style, locale)
         response = check(self.client.post("audio/speech", json=payload))
         pcm = response.content
         if not pcm:

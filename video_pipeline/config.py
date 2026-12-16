@@ -87,7 +87,7 @@ class Settings:
     openrouter_api_key: str = field(default="", repr=False)
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
     openrouter_model: str = "google/gemini-3.8-flash"
-    openrouter_tts_model: str = "google/gemini-2.5-flash-tts"
+    openrouter_tts_model: str = "qwen/qwen-audio-3.1-tts-next"
     openrouter_pcm_rate: int = 24000
     openrouter_reasoning: bool = True
     http_timeout: float = 180.0

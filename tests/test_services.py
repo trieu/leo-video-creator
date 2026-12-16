@@ -230,6 +230,15 @@ def test_narration_rejects_non_hook_opening(request_factory):
         NarrationPrompt(request, Settings(), responses()[ContentResult]).validate(plan)
 
 
+def test_narration_rejects_mismatched_language(request_factory):
+    request = request_factory(content_type="learning", language="vi")
+    plan = responses()[NarrationPlan].model_copy(deep=True)
+    plan.language = "English"
+
+    with pytest.raises(ValueError, match="Narration language must be Vietnamese"):
+        NarrationPrompt(request, Settings(), responses()[ContentResult]).validate(plan)
+
+
 def test_source_claims_keep_attribution_through_narration(request_factory):
     request = request_factory(
         content_type="news_analysis",

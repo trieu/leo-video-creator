@@ -86,8 +86,13 @@ def test_tts_wraps_pcm_as_wav(content_type, rate, channels, byte_count):
     pcm = Pcm.from_wav(audio)
     assert pcm.rate == rate and pcm.channels == channels
     assert pcm.duration == pytest.approx(0.5)
-    assert seen == {"model": "tts", "input": "hi", "voice": "Kore", "instructions": "calm",
-                    "response_format": "pcm"}
+    assert seen["model"] == "tts"
+    assert seen["input"] == "hi"
+    assert seen["voice"] == "Kore"
+    assert seen["response_format"] == "pcm"
+    assert "Speak only in Vietnamese (vi-VN)" in seen["instructions"]
+    assert "do not translate" in seen["instructions"]
+    assert seen["instructions"].endswith("calm")
 
 
 def test_qwen_resolves_gemini_voice_for_vietnamese_and_omits_instructions():
@@ -102,6 +107,20 @@ def test_qwen_resolves_gemini_voice_for_vietnamese_and_omits_instructions():
 
     assert seen["voice"] == "qwen-audio-3.1-tts-flash-may_vi"
     assert "instructions" not in seen
+
+
+@pytest.mark.parametrize(
+    "locale,expected",
+    [
+        ("vi-VN", "qwen-audio-3.1-tts-flash-may_vi"),
+        ("en-US", "longanhuan_v3.1"),
+        ("ja-JP", "longanhuan_v3.1"),
+    ],
+)
+def test_qwen_flash_selects_locale_compatible_default_voice(locale, expected):
+    tts = OpenRouterTTS(client(lambda _: httpx.Response(500)), "qwen/qwen-audio-3.1-tts-flash")
+
+    assert tts.resolve_voice(locale, "Kore") == expected
 
 
 def test_qwen_keeps_supported_multilingual_voice():
@@ -131,13 +150,32 @@ def test_qwen_next_uses_speaker_prompt_without_voice_field():
     assert seen == {
         "model": "qwen/qwen-audio-3.1-tts-next",
         "input": (
-            "Warm educator\n\nRead this text naturally: "
+            "Use a female adult voice. Warm educator\n"
+            "Speak only in Vietnamese (vi-VN); do not translate the text. "
+            "Keep the same speaker and pronunciation throughout the video.\n\n"
+            "Read this text naturally: "
             "Kỹ năng nào sẽ định hình công việc?"
         ),
         "response_format": "pcm",
     }
     assert "voice" not in seen
     assert "instructions" not in seen
+
+
+def test_qwen_next_prompt_matches_requested_language():
+    seen = {}
+
+    def handler(request):
+        seen.update(json.loads(request.content))
+        return httpx.Response(200, content=bytes(24000), headers={"content-type": "audio/pcm"})
+
+    OpenRouterTTS(client(handler), "qwen/qwen-audio-3.1-tts-next").synthesize(
+        "How does vector search work?", "en-US", "Kore", "Measured educator"
+    )
+
+    assert "Speak only in English (en-US)" in seen["input"]
+    assert "Use a female adult voice" in seen["input"]
+    assert "voice" not in seen
 
 
 def test_qwen_next_resolve_voice_does_not_pollute_cache_identity():
@@ -158,7 +196,8 @@ def test_non_qwen_openrouter_keeps_voice_and_instructions():
     tts.synthesize("hello", "en-US", "Kore", "Warm educator")
 
     assert seen["voice"] == "Kore"
-    assert seen["instructions"] == "Warm educator"
+    assert "Speak only in English (en-US)" in seen["instructions"]
+    assert seen["instructions"].endswith("Warm educator")
 
 
 def test_tts_rejects_incomplete_stereo_pcm_frames():

@@ -26,6 +26,20 @@ RETRYABLE_CODES = {408, 429, 500, 502, 503, 504}
 _FENCE = re.compile(r"^\s*```(?:json)?\s*|\s*```\s*$")
 
 
+def speech_direction(style: str, locale: str) -> str:
+    from ..config import LANGUAGES
+
+    language = next(
+        (name for name, expected_locale in LANGUAGES.values() if expected_locale == locale),
+        locale,
+    )
+    direction = (
+        f"Speak only in {language} ({locale}); do not translate the text. "
+        "Keep the same speaker and pronunciation throughout the video."
+    )
+    return f"{direction} {style.strip()}".strip()
+
+
 def is_transient(error: Exception) -> bool:
     # google.api_core, google.genai and our HTTP errors all expose a status as `.code`.
     return (getattr(error, "code", None) in RETRYABLE_CODES

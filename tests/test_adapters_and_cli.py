@@ -81,7 +81,9 @@ def test_tts_adapter_requests_lossless_audio():
 
     GoogleTTS(SimpleNamespace(synthesize_speech=synthesize_speech), "tts").synthesize("hi", "en-US", "Kore", "calm")
     assert seen["audio_config"].audio_encoding.name == "LINEAR16"
-    assert seen["input"].prompt == "calm"
+    assert "Speak only in English (en-US)" in seen["input"].prompt
+    assert "do not translate" in seen["input"].prompt
+    assert seen["input"].prompt.endswith("calm")
 
 
 def test_cli_reads_inputs(tmp_path):

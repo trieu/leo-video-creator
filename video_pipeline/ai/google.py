@@ -4,7 +4,7 @@ from __future__ import annotations
 import mimetypes
 from pathlib import Path
 
-from .base import LLMProvider, LLMResponse, TTSProvider
+from .base import LLMProvider, LLMResponse, TTSProvider, speech_direction
 
 
 def image_mime(path: Path) -> str:
@@ -120,7 +120,7 @@ class GoogleTTS(TTSProvider):
         try:
             from google.cloud import texttospeech
             response = self.client.synthesize_speech(
-                input=texttospeech.SynthesisInput(text=text, prompt=style),
+                input=texttospeech.SynthesisInput(text=text, prompt=speech_direction(style, locale)),
                 voice=texttospeech.VoiceSelectionParams(language_code=locale, name=voice, model_name=self.model),
                 audio_config=texttospeech.AudioConfig(audio_encoding=texttospeech.AudioEncoding.LINEAR16))
             return response.audio_content

@@ -146,9 +146,17 @@ OPENROUTER_REASONING=true
 ```
 
 OpenRouter speech uses raw PCM audio, so `OPENROUTER_PCM_RATE` should match the returned sample
-rate. TTS providers resolve voices independently. `qwen/qwen-audio-3.1-tts-next` has no named
-voice catalog: LEO omits the `voice` field and prepends the existing voice direction to each
-utterance. Named-voice OpenRouter models continue to receive `TTS_VOICE` normally.
+rate. TTS providers resolve voices independently:
+
+| Model family | Voice handling | Language handling |
+|---|---|---|
+| Google Cloud Gemini TTS | Uses the configured named voice; default `TTS_VOICE=Kore` is female. | Sends the job locale to Google and adds a no-translation language directive to the voice prompt. |
+| `qwen/qwen-audio-3.1-tts-next` | No named voice is sent. Each utterance requests a consistent female adult speaker. | Prepends the exact job language and locale and forbids translation. |
+| `qwen/qwen-audio-3.1-tts-flash` | Uses a compatible Qwen named voice; the default mapping selects a Vietnamese voice for `vi-VN` and a multilingual Qwen voice otherwise. | Uses the already validated narration text; Qwen Flash detects the language from that text. |
+| Other OpenRouter TTS models | Uses `TTS_VOICE` as a catalog voice when supported. | Adds the exact job language, locale, and no-translation rule to `instructions`. |
+
+Narration language is validated before synthesis. Keep an explicit `language` value on the job so
+voice selection, narration, subtitles, and TTS direction remain aligned.
 
 ## Storage and jobs
 

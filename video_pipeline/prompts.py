@@ -439,6 +439,17 @@ class NarrationPrompt(PromptTask[NarrationPlan]):
 
     def validate(self, result):
         minimum, maximum = self.strategy.distribution.segment_range
+        language = result.language.strip().casefold()
+        accepted_languages = {
+            self.request.language.casefold(),
+            self.request.language_name.casefold(),
+            self.request.locale.casefold(),
+        }
+        if language not in accepted_languages:
+            raise ValueError(
+                f"Narration language must be {self.request.language_name} "
+                f"({self.request.language}), got {result.language!r}"
+            )
         if not minimum <= len(result.segments) <= maximum:
             raise ValueError(
                 f"Narration should have {minimum}-{maximum} segments, got {len(result.segments)}"
@@ -463,7 +474,8 @@ class NarrationPrompt(PromptTask[NarrationPlan]):
         return f"""Write the PRIMARY MEDIA: a complete spoken narration for a {strategy.content.label}.
 Topic: {r.topic}
 Keywords: {list(r.keywords)}
-Language: {r.language_name}
+Language: {r.language_name} ({r.language}/{r.locale}). Write every spoken word in this language;
+do not translate, mix languages, or preserve an unintended source-language sentence.
 Voice direction: {r.profile.voice} {strategy.content.voice}
 Content strategy: {strategy.content.narration}
 Distribution strategy: {distribution.guidance}
