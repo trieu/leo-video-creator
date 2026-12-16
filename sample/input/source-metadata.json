@@ -2,9 +2,11 @@
   "author": "Trieu",
   "email": "trieu@leocdp.com",
   "website": "https://leocdp.com",
+
   "final_title": "AI CÓ THAY THẾ BẠN? 10 KỸ NĂNG WEF DỰ BÁO ĐẾN 2032",
   "call_to_action": "Bạn muốn nâng cấp kỹ năng nào trước? Bình luận số thứ tự từ 1–10. Theo dõi Big Data Vietnam tại https://bigdatavietnam.org",
   "background_music": "./sounds/pufino-thoughtful.mp3",
+
   "input_dir": "sample/input",
   "topic": "AI đang thay đổi luật chơi của thị trường lao động. Theo World Economic Forum Future of Jobs Report 2027, đâu là 10 kỹ năng được dự báo tăng mạnh nhất đến năm 2032? Tại sao 82% nhà tuyển dụng kỳ vọng AI literacy ngày càng quan trọng? Liệu chỉ biết sử dụng AI đã đủ để cạnh tranh? Khám phá sự kết hợp giữa AI literacy, dữ liệu, tư duy sáng tạo, khả năng thích nghi và trí tuệ con người để hiểu cách chuẩn bị cho tương lai công việc.",
   "keywords": [
@@ -26,17 +28,22 @@
     "reskilling and upskilling",
     "Big Data Vietnam"
   ],
-  "source_notes":"",
+
+  "source_notes": "GOAL\nExplain the 10 fastest-rising skills for 2027–2032 in a clear, high-retention Vietnamese learning video.\n\nOPENING\nAsk a specific question immediately: 'AI ngày càng thông minh, vậy điều gì khiến doanh nghiệp vẫn cần bạn?'\n\nEVIDENCE\nUse top-skills-2027.png as the primary ranking. It reports net increases in percentage points, not employer percentages. The 82% figure refers to employers expecting increased AI literacy use; the ranking value is 77 net percentage points. Treat skills-matrix.png and growing_and_declining_jobs.avif as supporting 2030 context, not part of the 2027–2032 ranking.\n\nSTRUCTURE\n1. Hook with the human-value question.\n2. Explain the AI-literacy statistic and the metric distinction.\n3. Cover the top 10 skills in descending order, grouping related skills for a short runtime.\n4. Emphasize why human-centered skills remain valuable alongside AI.\n5. End with practical actions: learn to work with AI, strengthen analytical and creative thinking, and keep developing human skills.\n\nACCURACY\nDo not invent statistics, causes, guarantees, jobs, or quotations. Attribute claims to the World Economic Forum Future of Jobs Report 2027. Distinguish employer expectations from guaranteed future outcomes. Do not claim that AI will replace all human work.",
+
   "output": "sample/output/video_future_of_work_2027.mp4",
+
   "content_type": "learning",
   "distribution_type": "short_form",
   "language": "vi",
   "voice": null,
   "provider": null,
   "tts_provider": null,
-  "revision": "PRODUCTION BRIEF — HIGH-RETENTION SHORT VIDEO\n\nOBJECTIVE:\nCreate a highly engaging Vietnamese short-form news analysis video about the 10 fastest-rising skills toward 2032, based on WEF Future of Jobs Report 2027. Optimize for viewer retention, information clarity, emotional relevance and social engagement. Target duration: 75–90 seconds. Vertical 9:16 composition for TikTok, Instagram Reels and YouTube Shorts.\n\n1. OPENING HOOK (0–4 seconds)\nStart immediately with a provocative question:\n'AI đang ngày càng thông minh. Vậy điều gì khiến doanh nghiệp vẫn cần BẠN?'\nUse a strong visual contrast between an AI interface and a human professional. Add a quick zoom and a short sound impact. No long introduction, logo animation or greeting.\n\n2. THE SURPRISING STATISTIC (4–12 seconds)\nReveal the most attention-grabbing finding:\n'82% nhà tuyển dụng dự báo nhu cầu AI literacy sẽ tăng đến năm 2032.'\nShow a dynamic infographic highlighting the statistic with bold text and animated elements. Use a sound effect to emphasize the surprise.\n",
+
+  "revision": "wef-2027-skills-v1",
   "overwrite": false,
   "job_id": null,
+
   "storage_backend": "sqlite",
   "sqlite_path": ".video_store/state.sqlite3",
   "database_url": null
