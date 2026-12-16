@@ -95,7 +95,7 @@ def test_tts_wraps_pcm_as_wav(content_type, rate, channels, byte_count):
     assert seen["instructions"].endswith("calm")
 
 
-def test_qwen_resolves_gemini_voice_for_vietnamese_and_omits_instructions():
+def test_qwen_resolves_voice_and_places_language_direction_in_input():
     seen = {}
 
     def handler(request):
@@ -106,6 +106,9 @@ def test_qwen_resolves_gemini_voice_for_vietnamese_and_omits_instructions():
     tts.synthesize("xin chao", "vi-VN", "Kore", "Gemini director prompt")
 
     assert seen["voice"] == "qwen-audio-3.1-tts-flash-may_vi"
+    assert "Speak only in Vietnamese (vi-VN)" in seen["input"]
+    assert "Gemini director prompt" in seen["input"]
+    assert seen["input"].endswith("Read this text naturally: xin chao")
     assert "instructions" not in seen
 
 
@@ -134,6 +137,7 @@ def test_qwen_keeps_supported_multilingual_voice():
     tts.synthesize("hello", "en-US", "longanhuan_v3.1", "unused")
 
     assert seen["voice"] == "longanhuan_v3.1"
+    assert "Speak only in English (en-US)" in seen["input"]
     assert "instructions" not in seen
 
 

@@ -74,7 +74,18 @@ class NarrationBuilder:
     def __init__(self, engine: TTSProvider, settings: Settings):
         self.engine, self.settings = engine, settings
 
+    @staticmethod
+    def _require_plan_language(plan: NarrationPlan, request: JobSpec) -> None:
+        """Narration must be spoken in the job language (CLI, source metadata JSON or API)."""
+        accepted = {request.language.casefold(), request.language_name.casefold(), request.locale.casefold()}
+        if plan.language.strip().casefold() not in accepted:
+            raise ValueError(
+                f"Narration plan language {plan.language!r} does not match job language "
+                f"{request.language_name} ({request.language}/{request.locale})"
+            )
+
     def build(self, plan: NarrationPlan, request: JobSpec, audio_dir: Path) -> Narration:
+        self._require_plan_language(plan, request)
         audio_dir.mkdir(parents=True, exist_ok=True)
         texts = [split_sentences(s.narration) for s in plan.segments]
 
