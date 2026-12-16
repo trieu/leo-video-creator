@@ -155,6 +155,34 @@ class FrameComposer:
             y += int(font.size * leading)
         return y
 
+    def _fit_closing_lines(
+        self,
+        draw,
+        text: str,
+        max_width: int,
+        max_lines: int,
+        max_height: int,
+        initial_size: int,
+        min_size: int,
+        *,
+        bold: bool,
+        leading: float,
+    ) -> tuple[list[str], object]:
+        size = max(initial_size, min_size)
+        while size >= min_size:
+            font = self.fonts.get(size, bold)
+            lines = wrap(text, max_width, lambda value, current_font=font:
+                         draw.textlength(value, font=current_font))
+            height = len(lines) * int(font.size * leading)
+            if len(lines) <= max_lines and height <= max_height:
+                return lines, font
+            if size == min_size:
+                break
+            size = max(min_size, size - 2)
+        raise ValueError(
+            "Closing scene text cannot fit the safe area; shorten the final title or call to action"
+        )
+
     def _card_layout(self, draw, scene: VisualScene, max_width: int, available_height: int,
                      unit: int):
         specs = (
@@ -286,11 +314,19 @@ class FrameComposer:
         draw = ImageDraw.Draw(overlay)
         margin = int(w * 0.10)
         top = int(h * 0.24)
-        title_font = self.fonts.get(max(18, int(unit * 0.058)))
-        cta_font = self.fonts.get(max(12, int(unit * 0.025)))
         timestamp_font = self.fonts.get(max(8, int(unit * 0.014)))
 
-        title_lines = self._lines(draw, metadata.final_title, title_font, w - 2 * margin, 3)
+        title_lines, title_font = self._fit_closing_lines(
+            draw,
+            metadata.final_title,
+            w - 2 * margin,
+            4,
+            int(h * 0.28),
+            max(18, int(unit * 0.058)),
+            18,
+            bold=True,
+            leading=1.18,
+        )
         title_y = top
         for line in title_lines:
             text_width = draw.textlength(line, font=title_font)
@@ -312,8 +348,19 @@ class FrameComposer:
             fill=(255, 210, 110, 255),
         )
 
-        cta_lines = self._lines(draw, metadata.call_to_action, cta_font, w - 2 * margin, 4)
         cta_y = rule_y + int(unit * 0.06)
+        cta_available_height = max(1, int(h * 0.86) - cta_y)
+        cta_lines, cta_font = self._fit_closing_lines(
+            draw,
+            metadata.call_to_action,
+            w - 2 * margin,
+            6,
+            cta_available_height,
+            max(12, int(unit * 0.025)),
+            12,
+            bold=True,
+            leading=1.3,
+        )
         for line in cta_lines:
             text_width = draw.textlength(line, font=cta_font)
             draw.text(

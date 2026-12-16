@@ -111,3 +111,31 @@ def test_closing_overlay_brands_title_cta_and_timestamp():
     assert result.getbbox() is not None
     bottom = result.crop((0, int(settings.height * 0.9), settings.width, settings.height))
     assert bottom.getbbox() is not None
+
+
+def test_closing_overlay_fits_complete_long_title():
+    settings = Settings(width=270, height=480, supersample=1)
+    composer = FrameComposer(settings, FontProvider("vi"))
+    metadata = SourceMetadata(
+        author="Trieu",
+        email="trieu@leocdp.com",
+        website="https://leocdp.com",
+        final_title="TOP 10 KỸ NĂNG LÊN NGÔI ĐẾN 2032 | WEF 2027",
+        call_to_action="Theo dõi Big Data Vietnam và cập nhật AI",
+    )
+    draw = ImageDraw.Draw(Image.new("RGBA", composer.size))
+
+    lines, _ = composer._fit_closing_lines(
+        draw,
+        metadata.final_title,
+        settings.width - int(settings.width * 0.20),
+        4,
+        int(settings.height * 0.28),
+        max(18, int(min(settings.height, settings.width * 16 // 9) * 0.058)),
+        18,
+        bold=True,
+        leading=1.18,
+    )
+
+    fitted = " ".join(lines)
+    assert "".join(fitted.split()).replace("…", "") == "".join(metadata.final_title.split()).replace("…", "")

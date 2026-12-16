@@ -1,39 +1,62 @@
+
 {
   "author": "Trieu",
   "email": "trieu@leocdp.com",
-  "website": "http://leocdp.com",
-  "final_title": "Big Data Vietnam",
-  "call_to_action": "Learn more at https://bigdatavietnam.org",
+  "website": "https://leocdp.com",
+
+  "final_title": "TOP 10 KỸ NĂNG LÊN NGÔI ĐẾN 2032 | WEF 2027",
+
+  "call_to_action": "Theo dõi Big Data Vietnam để cập nhật AI, Data và tương lai công việc. Tìm hiểu thêm tại https://bigdatavietnam.org",
+
   "background_music": "./sounds/pufino-thoughtful.mp3",
+
   "input_dir": "photos/job2030/",
-  "topic": "How will AI, automation, and emerging technologies reshape jobs and the future of work by 2030?",
+
+  "topic": "10 kỹ năng có nhu cầu tăng nhanh nhất trong giai đoạn 2027–2032 theo World Economic Forum Future of Jobs Report 2027. Phân tích cách AI, tự động hóa và công nghệ đang thay đổi thị trường lao động, tại sao AI literacy đứng đầu bảng xếp hạng, và vì sao tư duy phản biện, sáng tạo, khả năng thích nghi và kỹ năng hợp tác vẫn là lợi thế cạnh tranh quan trọng của con người.",
+
   "keywords": [
-    "future of work 2030",
-    "future of jobs",
+    "World Economic Forum 2027",
+    "Future of Jobs Report 2027",
+    "top 10 skills 2032",
+    "AI literacy",
+    "AI automation",
+    "AI and future of work",
     "AI and employment",
-    "automation and job displacement",
-    "generative AI in the workplace",
-    "emerging careers",
-    "jobs of the future",
-    "human-AI collaboration",
-    "workforce transformation",
-    "future workforce skills",
+    "future workforce",
+    "future skills",
+    "human AI collaboration",
+    "cybersecurity",
+    "data literacy",
+    "technological literacy",
+    "critical thinking",
+    "analytical thinking",
+    "creative thinking",
+    "resilience and adaptability",
+    "lifelong learning",
+    "leadership and collaboration",
     "reskilling and upskilling",
-    "labor market trends",
-    "AI-driven productivity",
-    "technology and employment"
+    "workforce transformation",
+    "future of work Vietnam",
+    "Big Data Vietnam"
   ],
-  "source_notes": "",
-  "output": "output/video_2030.mp4",
-  "content_type": "learning",
+
+  "source_notes": "PRIMARY SOURCE: World Economic Forum, The Future of Jobs Report 2027, published December 3, 2026. Official report: https://www.weforum.org/publications/the-future-of-jobs-report-2027/ . Use Chapter 3, Section 3.3, Figure 3.6: Skills on the Rise, 2027–2032. The report is based on the Future of Jobs Survey 2026, involving more than 1,500 employers, 28 industries and 55 economies, representing over 24 million workers. VERIFIED TOP 10 SKILLS RANKING (NET INCREASE IN PERCENTAGE POINTS): 1. AI literacy: 77; 2. AI, automation and data application: 75; 3. Cybersecurity and networks: 63; 4. Technological literacy (excluding AI): 58; 5. Agility, flexibility and resilience: 57; 6. Creative thinking: 55; 7. Analytical and systems thinking: 53; 8. Curiosity and lifelong learning: 50; 9. Leadership and social influence: 49; 10. Collaboration: 44. IMPORTANT METRIC DISTINCTION: These values represent the net difference between employers expecting increased and decreased skill use. They are NOT percentages of employers. For AI literacy, 82% expect increased use, 5% expect decreased use, producing a net increase of 77 percentage points. For AI, automation and data application, the corresponding figures are 80%, 5% and 75 percentage points. OTHER VERIFIED FINDINGS: Employers expect 40% of workers' core skills to change within five years. Approximately 64 out of 100 workers will need training by 2032, while 14 are unlikely to receive the necessary training. Seven of the ten leading core skills for 2027 are non-technical. NARRATIVE REQUIREMENTS: Explain the difference between AI literacy and AI, automation and data application. Explain why human-centric skills remain valuable alongside AI. Do not claim that AI will eliminate all jobs. Distinguish employer expectations from guaranteed future outcomes. Do not invent statistics, occupations or research findings. Cite the World Economic Forum as the primary source.",
+
+  "output": "output/video_future_of_work_2027.mp4",
+
+  "content_type": "business_report",
   "distribution_type": "short_form",
   "language": "vi",
+
   "voice": null,
   "provider": null,
   "tts_provider": null,
-  "revision": "",
+
+  "revision": "Create a professional Vietnamese educational short video based on the supplied WEF 2027 infographic. Start with a strong hook: 'Đến năm 2032, kỹ năng nào sẽ quyết định giá trị của bạn trên thị trường lao động?'. Explain the top 10 skills in descending order, emphasizing the top four technological skills and the importance of human-centric capabilities. Explain the 82% versus 77 percentage-point distinction accurately. Connect the findings to practical career development, AI adoption, data literacy and lifelong learning. Use a clear, authoritative, analytical storytelling style. Show the infographic as the main visual reference, animate rankings and highlight statistics progressively. Use concise Vietnamese narration, readable Vietnamese subtitles, dynamic but restrained transitions and cinematic background music. End with three actionable recommendations: learn to work with AI, strengthen analytical and creative thinking, and continuously develop human skills. Display the WEF report citation and Big Data Vietnam branding.",
+
   "overwrite": false,
   "job_id": null,
+
   "storage_backend": "sqlite",
   "sqlite_path": ".video_store/state.sqlite3",
   "database_url": null
