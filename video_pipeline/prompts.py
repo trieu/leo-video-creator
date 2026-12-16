@@ -36,6 +36,7 @@ class ContentStrategy:
     content = ""
     narration = ""
     visuals = ""
+    opening = ""
     voice = ""
 
     def __init__(self, request: JobSpec, settings: Settings):
@@ -68,6 +69,10 @@ class LearningStrategy(ContentStrategy):
         "Use diagrams and evidence that clarify the concept. Use concise text cards for definitions, "
         "sequences, comparisons, and memorable principles."
     )
+    opening = (
+        "Open with a clean text-only scene for at least five seconds. Turn the topic into a specific, "
+        "curiosity-driving question or a concise declarative hook. Do not use a source image on scene 1."
+    )
     voice = "Warm, clear educator; curious, measured, and never theatrical."
 
 
@@ -88,6 +93,10 @@ class CreativeAdStrategy(ContentStrategy):
     visuals = (
         "Favor authentic product framing, use context, concise benefit cards, and only visible or supplied "
         "offer details. Do not fabricate logos, screens, awards, or results."
+    )
+    opening = (
+        "Open with a text-only tension or audience question that makes the supplied problem feel immediate. "
+        "Name a supported benefit or desired outcome; do not use a product image, invented claim, or CTA on scene 1."
     )
     voice = "Confident and memorable commercial narrator; energetic, credible, and not exaggerated."
 
@@ -110,6 +119,10 @@ class BusinessReportStrategy(ContentStrategy):
     visuals = (
         "Use supplied charts and tables where legible. Use concise KPI, trend, comparison, and risk cards; "
         "preserve the meaning and units of the source."
+    )
+    opening = (
+        "Open with a text-only decision question or the strongest supported headline metric. Make the "
+        "business consequence clear immediately, and do not show a dense chart on scene 1."
     )
     voice = "Measured executive presenter; precise with numbers, units, uncertainty, and conclusions."
 
@@ -141,6 +154,10 @@ class BookSummaryStrategy(ContentStrategy):
         "Use supplied book pages or cover imagery only when relevant. Prefer concise concept maps, argument "
         "flows, and quote cards without inventing quotations."
     )
+    opening = (
+        "Open with a text-only question, tension, or one supplied central idea that earns interest in the book. "
+        "Do not rely on the cover alone and do not state an unseen thesis."
+    )
     voice = "Thoughtful educator; calm, precise, and respectful of the author's meaning."
 
 
@@ -163,6 +180,10 @@ class PromotionalStrategy(ContentStrategy):
         "text, but leave contact details and the closing CTA to the renderer. Never fabricate logos, "
         "offers, interfaces, or testimonials."
     )
+    opening = (
+        "Open with a text-only audience outcome or relevant problem, followed by the most distinctive "
+        "supported value proposition. Do not show a logo, interface, offer, or CTA on scene 1."
+    )
     voice = "Audience-focused, confident presenter; energetic but grounded and specific."
 
 
@@ -184,6 +205,10 @@ class DocumentaryStrategy(ContentStrategy):
         "Favor authentic source imagery, chronology, places, documents, and restrained context cards. Do not "
         "stage or imply unseen events."
     )
+    opening = (
+        "Open with a text-only central question, human stake, or mystery supported by the evidence. "
+        "Establish what the audience is about to discover without dramatizing unseen events."
+    )
     voice = "Measured documentary narrator; observant, human, and careful with context and uncertainty."
 
 
@@ -204,6 +229,10 @@ class NewsAnalysisStrategy(ContentStrategy):
     visuals = (
         "Use relevant source imagery, timeline cards, and supported data. Preserve meaningful dates; "
         "attribute source claims in narration, not scene text, and avoid misleading imagery."
+    )
+    opening = (
+        "Open with a precise text-only statement of what changed or a neutral question about why it matters. "
+        "Anchor it to the supplied date and evidence; do not use sensational language or a news image on scene 1."
     )
     voice = "Calm, current-affairs analyst; precise, neutral, timely, and explicit about uncertainty."
 
@@ -420,10 +449,17 @@ class NarrationPrompt(PromptTask[NarrationPlan]):
             raise ValueError("Narration segment IDs must be sequential from 1")
         if any(not segment.narration.strip() for segment in result.segments):
             raise ValueError("Empty narration segment")
+        if result.segments and result.segments[0].purpose != "hook":
+            raise ValueError("Narration segment 1 must have purpose=hook")
 
     def render(self):
         r, strategy = self.request, self.strategy
         distribution = strategy.distribution
+        opening = (
+            "\nOpening contract: Segment 1 must last at least five seconds, earn attention immediately, "
+            f"and use the purpose \"hook\". {strategy.content.opening}"
+            if strategy.content.opening else ""
+        )
         return f"""Write the PRIMARY MEDIA: a complete spoken narration for a {strategy.content.label}.
 Topic: {r.topic}
 Keywords: {list(r.keywords)}
@@ -431,7 +467,7 @@ Language: {r.language_name}
 Voice direction: {r.profile.voice} {strategy.content.voice}
 Content strategy: {strategy.content.narration}
 Distribution strategy: {distribution.guidance}
-Hook: {distribution.hook_guidance}
+Hook: {distribution.hook_guidance}{opening}
 Content brief: {to_json(self.content)}
 Source notes (context and constraints, not independent verification): {to_json(r.source_notes or '(none)')}
 Create {distribution.target_segments} coherent segments. Each segment should normally take
@@ -467,6 +503,15 @@ class VisualPlanPrompt(PromptTask[VisualPlan]):
             segment.segment_id for segment in self.narration.segments
         ]:
             raise ValueError("Visual plan must map one-to-one to narration segments")
+        if result.scenes:
+            opening = result.scenes[0]
+            if opening.visual_type != "text_card" or opening.image_index is not None:
+                raise ValueError(
+                    "Every video must begin with a text-only hook scene; "
+                    "scene 1 cannot use a source image"
+                )
+            if not any((opening.title, opening.caption, opening.highlight)):
+                raise ValueError("The opening hook scene must contain visible text")
         for scene in result.scenes:
             fields = " ".join((scene.title, scene.caption, scene.highlight))
             lowered = fields.casefold()
@@ -486,10 +531,15 @@ class VisualPlanPrompt(PromptTask[VisualPlan]):
 
     def render(self):
         strategy = self.strategy
+        opening = (
+            "\nOpening contract: Scene 1 must be a clear text-only card lasting at least five seconds. "
+            f"{strategy.content.opening}"
+            if strategy.content.opening else ""
+        )
         return f"""Create a visual support plan aligned one-to-one with the narration.
 Narration is the primary medium. Visuals clarify rather than compete.
 Content visual strategy: {strategy.content.visuals}
-Distribution visual strategy: {strategy.distribution.visual_guidance}
+Distribution visual strategy: {strategy.distribution.visual_guidance}{opening}
 Use source images only when they genuinely illustrate a segment; otherwise use text_card. Keep title,
 caption, and highlight concise, distinct, factual, and phone-readable in {self.request.language_name}.
 Never place the full narration on screen or invent source information.

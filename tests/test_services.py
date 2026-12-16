@@ -139,8 +139,11 @@ def test_planner_retries_with_feedback_then_succeeds(request_factory):
     table[VisualPlan] = [bad, table[VisualPlan]]
     llm, usage = FakeLLM(table), []
     task = VisualPlanPrompt(request_factory(), Settings(), table[NarrationPlan], table[VisionResult], [_Asset()])
-    assert PromptRunner(llm, usage).run(task).scenes[0].image_index == 0
-    assert "Invalid image index" in llm.prompts[1] and len(usage) == 2
+    result = PromptRunner(llm, usage).run(task)
+    assert result.scenes[0].visual_type == "text_card"
+    assert result.scenes[0].image_index is None
+    assert "Every video must begin with a text-only hook scene" in llm.prompts[1]
+    assert len(usage) == 2
 
 
 def test_visual_prompt_reserves_source_metadata_for_renderer(request_factory):
@@ -195,6 +198,36 @@ def test_short_form_composes_with_content_strategy(request_factory):
     assert "3-6" in narration and "Documentary" in narration
     assert request.content_type == "documentary"
     assert request.distribution_type == "short_form"
+
+
+@pytest.mark.parametrize("content_type", [
+    "learning", "creative_ad", "business_report", "book_summary",
+    "promotional", "documentary", "news_analysis",
+])
+def test_every_content_type_requires_text_only_attention_opening(request_factory, content_type):
+    request = request_factory(content_type=content_type)
+    table = responses()
+    narration_prompt = NarrationPrompt(request, Settings(), table[ContentResult]).render()
+    task = VisualPlanPrompt(
+        request, Settings(), table[NarrationPlan], table[VisionResult], [_Asset()]
+    )
+
+    assert "Segment 1 must last at least five seconds" in narration_prompt
+    assert 'purpose "hook"' in narration_prompt
+    assert "Scene 1 must be a clear text-only card lasting at least five seconds" in task.render()
+    bad = table[VisualPlan].model_copy(deep=True)
+    bad.scenes[0] = scene(1, "image", 0)
+    with pytest.raises(ValueError, match="text-only hook scene"):
+        task.validate(bad)
+
+
+def test_narration_rejects_non_hook_opening(request_factory):
+    request = request_factory(content_type="business_report")
+    plan = responses()[NarrationPlan].model_copy(deep=True)
+    plan.segments[0].purpose = "explain"
+
+    with pytest.raises(ValueError, match="purpose=hook"):
+        NarrationPrompt(request, Settings(), responses()[ContentResult]).validate(plan)
 
 
 def test_source_claims_keep_attribution_through_narration(request_factory):
@@ -265,6 +298,7 @@ def test_content_distribution_contracts_are_consistent():
 
     assert tuple(CONTENT_STRATEGIES) == CONTENT_TYPES
     assert tuple(DISTRIBUTION_STRATEGIES) == DISTRIBUTION_TYPES
+    assert all(cls.opening for cls in CONTENT_STRATEGIES.values())
     assert set(JobSpec.model_fields["content_type"].annotation.__args__) == set(CONTENT_TYPES)
     assert set(JobSpec.model_fields["distribution_type"].annotation.__args__) == set(DISTRIBUTION_TYPES)
 

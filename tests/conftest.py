@@ -63,7 +63,7 @@ class FakeTTS(TTSProvider):
 
 
 def segment(i: int) -> NarrationSegment:
-    return NarrationSegment(segment_id=i, section="s", purpose="explain", key_idea="k",
+    return NarrationSegment(segment_id=i, section="s", purpose="hook" if i == 1 else "explain", key_idea="k",
                             narration=f"Customer 360 unifies data. This is part {i}.",
                             emphasis_words=["Customer 360"])
 
@@ -82,7 +82,7 @@ def responses() -> dict:
                                      interpretations=[], missing_evidence=[], narrative_arc=[], closing_takeaway="c"),
         NarrationPlan: NarrationPlan(title="t", thesis="t", language="en", final_recap="r",
                                      segments=[segment(1), segment(2), segment(3)]),
-        VisualPlan: VisualPlan(style="s", scenes=[scene(1, "image", 0, "zoom_in"), scene(2),
+        VisualPlan: VisualPlan(style="s", scenes=[scene(1), scene(2),
                                                   scene(3, "image", 0, "pan_left")]),
     }
 

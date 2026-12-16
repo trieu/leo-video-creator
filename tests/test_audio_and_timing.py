@@ -11,12 +11,25 @@ from video_pipeline.models import NarrationPlan, SegmentAudio
 def test_timeline_is_contiguous_and_sample_accurate(tmp_path, request_factory):
     settings = Settings(sentence_pause=0.1, scene_tail=0.2, min_scene=2.0)
     narration = NarrationBuilder(FakeTTS(0.5), settings).build(
-        responses()[NarrationPlan], request_factory(), tmp_path / "a")
+        responses()[NarrationPlan], request_factory(content_type="creative_ad"), tmp_path / "a")
     first, second = narration.segments[:2]
-    assert first.duration == pytest.approx(2.0)          # padded to MIN_SCENE_SECONDS
+    assert first.duration == pytest.approx(5.0)          # opening-scene floor
+    assert second.duration == pytest.approx(2.0)         # padded to MIN_SCENE_SECONDS
     assert first.sentences[1].start == pytest.approx(0.6)
     assert second.start == pytest.approx(first.end)
     assert Pcm.from_wav(narration.path.read_bytes()).duration == pytest.approx(narration.duration)
+
+
+@pytest.mark.parametrize("content_type", [
+    "learning", "creative_ad", "business_report", "book_summary",
+    "promotional", "documentary", "news_analysis",
+])
+def test_opening_scene_lasts_at_least_five_seconds(tmp_path, request_factory, content_type):
+    narration = NarrationBuilder(FakeTTS(0.05), Settings()).build(
+        responses()[NarrationPlan], request_factory(content_type=content_type), tmp_path / "audio"
+    )
+
+    assert narration.segments[0].duration >= 5.0
 
 
 def test_duplicate_sentences_are_synthesized_once(tmp_path, request_factory):

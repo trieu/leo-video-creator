@@ -25,6 +25,27 @@ Each strategy supplies dedicated guidance to image analysis, content enrichment,
 visual planning. The strategy is a constraint on how the video is shaped, not permission to invent
 facts or fill in missing source material.
 
+## Opening scene contract
+
+Every content type starts with a text-only hook that lasts at least five seconds. Scene 1 must contain
+visible text and cannot reference a source image. Segment 1 must use the `hook` purpose so the
+spoken opening and visual hook remain aligned.
+
+The hook is adapted to the selected strategy:
+
+| `content_type` | Attention strategy |
+|---|---|
+| `learning` | Turn the topic into a specific curiosity-driving question or concise concept hook. |
+| `creative_ad` | Introduce an immediate audience need and a supported benefit; avoid invented claims. |
+| `business_report` | Lead with a decision question or the strongest supported headline metric. |
+| `book_summary` | Present a supplied central question, tension, or idea without inventing an unseen thesis. |
+| `promotional` | Connect a relevant audience outcome to the distinctive supported value proposition. |
+| `documentary` | Establish a central question, human stake, or evidence-backed mystery. |
+| `news_analysis` | State what changed or why it matters in neutral, date-anchored language. |
+
+The opening must earn attention immediately without sensationalism, unsupported certainty, a
+product image, or a dense infographic. Source images can appear after the opening hook.
+
 ## Distribution formats
 
 | `distribution_type` | Typical narration shape | Intended use |
