@@ -39,15 +39,15 @@ OPENROUTER_API_KEY=your-openrouter-api-key
 TTS_PROVIDER=openrouter
 ```
 
-Add source images and create a video:
+Run the included real WEF 2027 sample:
 
 ```bash
 ./create-video.sh \
-  --input-dir photos \
-  --topic "What is a customer data platform?" \
-  --language en \
-  --output output/cdp.mp4
+  --source-metadata sample/input/source-metadata.json
 ```
+
+The sample images and metadata are in `sample/input/`. Its `source-metadata.json` contains the
+WEF 2027–2032 topic, verified source notes, closing card, and output settings.
 
 The CLI, Python API, and JSON metadata route submit the same `VideoJobRequest`.
 
@@ -57,14 +57,15 @@ from pathlib import Path
 from leo_video_creator import VideoInput, VideoJobRequest, open_creator
 
 request = VideoJobRequest(
-    topic="What is a customer data platform?",
-    content_type="learning",
+    topic="Top 10 skills on the rise between 2027 and 2032",
+    content_type="business_report",
     distribution_type="short_form",
     language="en",
     images=tuple(
         VideoInput(name=path.name, content=path.read_bytes())
-        for path in Path("photos").iterdir()
+        for path in Path("sample/input").iterdir()
         if path.is_file()
+        and path.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff", ".avif"}
     ),
 )
 

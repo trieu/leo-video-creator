@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 from PIL import Image, ImageDraw
@@ -29,6 +30,16 @@ def test_exif_rotation_and_natural_order(tmp_path):
     assets = ImageLibrary(Settings()).load(tmp_path, tmp_path / "work")
     assert [a.name for a in assets] == ["img2.jpg", "img10.jpg"]
     assert (assets[1].width, assets[1].height) == (40, 80)
+
+
+def test_avif_sample_asset_is_loaded(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    avif = root / "sample/input/growing_and_declining_jobs.avif"
+    assert avif.is_file()
+
+    assets = ImageLibrary(Settings()).load(avif.parent, tmp_path)
+
+    assert avif.name in {asset.name for asset in assets}
 
 
 def test_zoom_spans_the_whole_scene_however_long():

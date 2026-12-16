@@ -12,7 +12,7 @@ troubleshooting. For system design and data flow, see [Architecture](architectur
 - Credentials for at least one configured AI provider
 - Docker Compose only for the optional PostgreSQL backend
 
-Input images can be JPG, JPEG, PNG, WebP, BMP, TIFF, or TIF. The default maximum is 40 images per
+Input images can be JPG, JPEG, PNG, WebP, BMP, TIFF, TIF, or AVIF. The default maximum is 40 images per
 job. Set `MAX_IMAGES` in `.env.example` or the environment to change it.
 
 ## Setup
@@ -61,19 +61,12 @@ Google project configuration and credentials.
 
 ```bash
 ./create-video.sh \
-  --input-dir photos \
-  --topic "What is a customer data platform?" \
-  --language en \
-  --content-type learning \
-  --distribution-type short_form \
-  --output output/cdp.mp4
+  --source-metadata sample/input/source-metadata.json
 ```
 
-You can also load request defaults from metadata:
-
-```bash
-./create-video.sh --source-metadata source-metadata.json
-```
+The included real sample is stored under `sample/input/`. `source-metadata.json` contains the
+topic, source notes, content and distribution settings, closing card, and output path. The PNG and
+AVIF files are the source images.
 
 Command-line options take precedence over metadata values. Relative metadata paths resolve from
 the metadata file's directory.

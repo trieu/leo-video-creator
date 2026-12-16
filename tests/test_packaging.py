@@ -42,6 +42,17 @@ def test_packaged_source_metadata_resource_is_valid():
     assert values["website"]
 
 
+def test_real_quick_start_sample_is_complete():
+    root = Path(__file__).resolve().parents[1]
+    sample_dir = root / "sample/input"
+    metadata = sample_dir / "source-metadata.json"
+
+    assert metadata.is_file()
+    supported = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff", ".avif"}
+    assert any(path.is_file() and path.suffix.lower() in supported
+               for path in sample_dir.rglob("*"))
+
+
 def test_environment_example_is_parseable_and_has_no_duplicate_keys():
     from dotenv import dotenv_values
 

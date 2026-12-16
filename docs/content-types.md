@@ -2,9 +2,9 @@
 
 [Back to README](../README.md)
 
-LEO separates editorial intent from delivery format. `content_type` selects how the story is
-researched and presented; `distribution_type` independently controls pace, segment count, and visual
-density.
+LEO separates editorial intent from delivery format. `content_type` controls the evidence,
+narrative, voice, and visual guidance used at every generation stage; `distribution_type`
+independently controls pace, segment count, and visual density.
 
 Use `content_type` and `distribution_type` consistently in CLI arguments, JSON metadata, Python
 requests, stored job specifications, and generated schemas.
@@ -13,13 +13,17 @@ requests, stored job specifications, and generated schemas.
 
 | `content_type` | Objective | Prompt emphasis |
 |---|---|---|
-| `learning` | Knowledge transfer | Progressive explanation, examples, misconceptions, and retention. |
-| `creative_ad` | Creative persuasion | Audience tension, emotional story, benefits, and distinctive visuals. |
-| `business_report` | Decision support | KPI accuracy, trends, uncertainty, risks, and implications. |
-| `book_summary` | Faithful synthesis | Central thesis, key ideas, argument structure, and source fidelity. |
-| `promotional` | Awareness and conversion | Value proposition, brand position, evidence, and CTA. |
-| `documentary` | Factual exploration | Historical evidence, chronology, perspectives, and significance. |
-| `news_analysis` | Timely interpretation | Source verification, context, causes, perspectives, and implications. |
+| `learning` | Knowledge transfer | One concept at a time, supported explanations, examples, and retained takeaways. |
+| `creative_ad` | Creative persuasion | Relevant audience need, supplied benefits, credible proof, and supported offers. |
+| `business_report` | Decision support | Metric periods and units, comparisons, uncertainty, risks, and implications. |
+| `book_summary` | Faithful synthesis | Only supplied book content, author's thesis, argument structure, and explicit evidence gaps. |
+| `promotional` | Awareness and conversion | Supplied value proposition, audience relevance, brand position, evidence, and action. |
+| `documentary` | Factual exploration | Supported context, chronology, perspectives, uncertainty, and significance. |
+| `news_analysis` | Timely interpretation | Dated and attributed claims, context, competing interpretations, and uncertainty. |
+
+Each strategy supplies dedicated guidance to image analysis, content enrichment, narration, and
+visual planning. The strategy is a constraint on how the video is shaped, not permission to invent
+facts or fill in missing source material.
 
 ## Distribution formats
 
@@ -31,6 +35,23 @@ requests, stored job specifications, and generated schemas.
 Any content strategy can be combined with either distribution format. For example,
 `learning + short_form` creates an educational social clip, while
 `news_analysis + long_form` creates a complete factual analysis.
+
+For short-form videos, the pipeline selects the most important supported points instead of forcing
+every strategy element into the limited runtime. A hook, CTA, example, risk analysis, chronology, or
+competing interpretation is included only when the supplied evidence supports it.
+
+## Evidence and attribution rules
+
+- User `source_notes`, extracted image text, and visible image evidence are supplied source material,
+  not independent verification.
+- A URL in `source_notes` does not mean the pipeline fetched or checked that URL.
+- Verified evidence, attributed source claims, interpretations, and missing evidence are kept
+  separate in the generated content brief.
+- Unsupported statistics, quotations, citations, chronology, causality, guarantees, testimonials,
+  and offers must not be invented.
+- When evidence is incomplete, the narrative is narrowed and the gap is recorded.
+- Source attribution, contact details, and the closing CTA are rendered separately; scene prompts
+  must not duplicate them.
 
 ## CLI examples
 
@@ -86,4 +107,8 @@ news_analysis = VideoJobRequest(
 | `revision` | `str` | `""` | Changes deterministic job identity without changing inputs. |
 
 `source_notes` should contain source context, constraints, facts that must be covered, or claims that
-must be treated cautiously. `keywords` guide selection but do not replace source verification.
+must be treated cautiously. Supplied notes and image text are not independently verified, and
+providing a URL does not mean the pipeline has fetched or checked it. `keywords` guide selection
+but do not replace source verification. Short-form prompts prioritize the most important supported
+points rather than forcing every suggested element into the available segments. Use the optional
+`revision` field to distinguish a changed prompt request from otherwise identical inputs.

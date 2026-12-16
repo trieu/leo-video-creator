@@ -151,13 +151,13 @@ def test_visual_prompt_reserves_source_metadata_for_renderer(request_factory):
     assert "source attribution, contact details" in prompt
     assert "rendered automatically in a dedicated lower-third card" in prompt
     assert "trieu@leocdp.com" not in prompt
-    assert "http://leocdp.com/" not in prompt
+    assert "https://leocdp.com/" not in prompt
 
 
 @pytest.mark.parametrize("duplicated", [
     "Author: Trieu",
     "Email: trieu@leocdp.com",
-    "Website: http://leocdp.com/",
+    "Website: https://leocdp.com",
 ])
 def test_visual_prompt_rejects_duplicate_attribution(request_factory, duplicated):
     table = responses()
@@ -195,6 +195,45 @@ def test_short_form_composes_with_content_strategy(request_factory):
     assert "3-6" in narration and "Documentary" in narration
     assert request.content_type == "documentary"
     assert request.distribution_type == "short_form"
+
+
+def test_source_claims_keep_attribution_through_narration(request_factory):
+    request = request_factory(
+        content_type="news_analysis",
+        source_notes="Example Institute reports 77 points: https://example.com/report",
+    )
+    brief = ContentPrompt(request, Settings(), responses()[VisionResult]).render()
+    narration = NarrationPrompt(request, Settings(), responses()[ContentResult]).render()
+
+    assert "not independent verification" in brief
+    assert "checked a URL or consulted a source" in brief
+    assert "qualify attributed claims in key_messages" in brief
+    assert "retain attribution and uncertainty for source claims" in narration
+    assert "https://example.com/report" in brief
+
+
+@pytest.mark.parametrize("content_type", ["creative_ad", "promotional", "news_analysis"])
+def test_content_strategy_visual_guidance_respects_renderer_credits(request_factory, content_type):
+    request = request_factory(content_type=content_type, distribution_type="short_form")
+    table = responses()
+    prompt = VisualPlanPrompt(
+        request, Settings(), table[NarrationPlan], table[VisionResult], [_Asset()]
+    ).render()
+
+    assert "Never include author attribution, email, website, or credit labels" in prompt
+    assert "closing call to action is also rendered separately" in prompt
+    assert "Make the CTA explicit" not in prompt
+    assert "source labels" not in prompt
+
+
+def test_short_form_prioritizes_supported_points(request_factory):
+    request = request_factory(content_type="business_report", distribution_type="short_form")
+    prompt = NarrationPrompt(request, Settings(), responses()[ContentResult]).render()
+    brief = ContentPrompt(request, Settings(), responses()[VisionResult]).render()
+
+    assert "3-6" in prompt
+    assert "instead of forcing every content-strategy element" in prompt
+    assert "period, units, denominator, and uncertainty" in brief
 
 
 @pytest.mark.parametrize("distribution_type", ["long_form", "short_form"])
@@ -242,7 +281,7 @@ def test_source_metadata_is_persisted_in_job_spec(request_factory):
     assert spec.source_metadata.credit_lines() == (
         "Author: Trieu",
         "Email: trieu@leocdp.com",
-        "Website: http://leocdp.com",
+        "Website: https://leocdp.com",
     )
     assert spec.source_metadata.background_music_path() == (
         Path(__file__).resolve().parents[1] / "sounds/pufino-thoughtful.mp3"

@@ -9,6 +9,8 @@ from .base import LLMProvider, LLMResponse, TTSProvider
 
 def image_mime(path: Path) -> str:
     mime, _ = mimetypes.guess_type(path)
+    if path.suffix.lower() == ".avif":
+        mime = "image/avif"
     if not mime or not mime.startswith("image/"):
         raise ValueError(f"Unsupported image: {path}")
     return mime

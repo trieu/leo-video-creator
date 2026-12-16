@@ -57,12 +57,12 @@ class LearningStrategy(ContentStrategy):
         "understanding. Treat only observable content as evidence."
     )
     content = (
-        "Build progressive knowledge: starting point, central concept, mechanism, concrete example, "
-        "misconception, practical application, and takeaway. Separate verified facts from interpretation."
+        "Identify the learner's starting point and the central concept. Explain the mechanism with "
+        "a concrete example when supported; address a misconception only when relevant."
     )
     narration = (
-        "Teach one cognitive unit per segment. Define specialist terms, explain causal links, use a "
-        "concrete example, and consolidate key knowledge without oversimplifying."
+        "Teach one cognitive unit per segment. Define specialist terms, explain supported causal links, "
+        "and use an example when evidence permits. Consolidate key knowledge without oversimplifying."
     )
     visuals = (
         "Use diagrams and evidence that clarify the concept. Use concise text cards for definitions, "
@@ -78,12 +78,12 @@ class CreativeAdStrategy(ContentStrategy):
         "disclaimers. Never infer performance, safety, popularity, or testimonials."
     )
     content = (
-        "Connect an audience tension to a supplied value proposition and credible proof. Never invent "
-        "claims, specifications, prices, guarantees, certifications, testimonials, or scarcity."
+        "Connect a relevant audience need to the supplied value proposition and evidence. If the "
+        "audience, benefit, or proof is missing, leave it unspecified rather than inventing it."
     )
     narration = (
-        "Use an immediate hook, recognizable tension, relevant solution, one or two supported benefits, "
-        "credible proof, and a clear supplied call to action. Avoid empty superlatives."
+        "Build a concise hook, relevant solution, and supported benefit. Include proof or a call to "
+        "action only when supplied; never invent prices, guarantees, testimonials, or scarcity."
     )
     visuals = (
         "Favor authentic product framing, use context, concise benefit cards, and only visible or supplied "
@@ -99,8 +99,9 @@ class BusinessReportStrategy(ContentStrategy):
         "ambiguous, or missing evidence."
     )
     content = (
-        "Analyze verified KPIs, trends, baselines, variance, risks, uncertainty, and strategic implications. "
-        "Never estimate missing values or imply causality without evidence."
+        "Identify the decision-relevant takeaway and supported KPIs, comparisons, risks, and implications. "
+        "Preserve each metric's period, units, denominator, and uncertainty. Never estimate missing values "
+        "or imply causality without evidence."
     )
     narration = (
         "Lead with the executive takeaway, then evidence, comparison, implications, risks, and decisions. "
@@ -128,12 +129,13 @@ class BookSummaryStrategy(ContentStrategy):
         "material. A cover does not establish unseen book content."
     )
     content = (
-        "Preserve the author's central thesis, key concepts, arguments, relationships, and practical lessons. "
-        "Distinguish faithful summary from the writer's interpretation and record unsupported gaps."
+        "Summarize only the supplied book content, distinguishing the author's stated ideas from "
+        "interpretation. If only a cover or bibliographic details are available, record the missing "
+        "book content instead of inventing a thesis or lessons."
     )
     narration = (
-        "Present the thesis, major ideas, supporting logic, important distinctions, applications, and a "
-        "balanced takeaway without adding claims beyond the available references."
+        "Present the thesis and major ideas only where the supplied material supports them. Include "
+        "supporting logic or applications when available; do not infer unseen book content."
     )
     visuals = (
         "Use supplied book pages or cover imagery only when relevant. Prefer concise concept maps, argument "
@@ -153,12 +155,13 @@ class PromotionalStrategy(ContentStrategy):
         "and one desired action. Keep promotional framing distinct from unverified fact."
     )
     narration = (
-        "Build recognition, audience relevance, benefit, proof, and a clear call to action. Use compelling "
-        "messaging without invented discounts, guarantees, rankings, or outcomes."
+        "Build audience relevance around a supported benefit. Include proof and a call to action only "
+        "when supplied; do not invent discounts, guarantees, rankings, or outcomes."
     )
     visuals = (
-        "Emphasize supplied brand assets and authentic benefits. Make the CTA explicit and readable; never "
-        "fabricate logos, offers, interfaces, or testimonials."
+        "Emphasize supplied brand assets and supported benefits. A concise action may appear in scene "
+        "text, but leave contact details and the closing CTA to the renderer. Never fabricate logos, "
+        "offers, interfaces, or testimonials."
     )
     voice = "Audience-focused, confident presenter; energetic but grounded and specific."
 
@@ -191,16 +194,16 @@ class NewsAnalysisStrategy(ContentStrategy):
         "Flag missing provenance and do not treat screenshots as independently verified facts."
     )
     content = (
-        "Separate verified reporting, source claims, context, interpretation, and open questions. Cover "
-        "causes, effects, competing perspectives, timeliness, and audience implications."
+        "Separate supplied reporting, attributed source claims, interpretation, and open questions. "
+        "Include dates, causes, effects, or competing perspectives only when supported by the evidence."
     )
     narration = (
-        "State what is known, what changed, why it matters, the causal chain, credible competing interpretations, "
-        "uncertainty, and implications. Do not speculate beyond supplied evidence."
+        "Explain what is supported, what changed if known, and why it matters. Attribute claims and include "
+        "uncertainty or competing interpretations where relevant; do not invent a causal chain."
     )
     visuals = (
-        "Use source imagery, timeline cards, verified data, and source labels. Show dates and attribution "
-        "clearly; avoid sensational or misleading imagery."
+        "Use relevant source imagery, timeline cards, and supported data. Preserve meaningful dates; "
+        "attribute source claims in narration, not scene text, and avoid misleading imagery."
     )
     voice = "Calm, current-affairs analyst; precise, neutral, timely, and explicit about uncertainty."
 
@@ -232,8 +235,9 @@ class ShortFormStrategy(DistributionStrategy):
         "and without a greeting."
     )
     guidance = (
-        "Optimize for immediate retention: open with the strongest hook, state one central message, keep a "
-        "fast pace, remove repetition, and end with one memorable takeaway."
+        "Optimize for immediate retention: open with the strongest supported hook, focus on one central "
+        "message, and end with one memorable takeaway. Select the most important supported points "
+        "instead of forcing every content-strategy element into the short runtime."
     )
     visual_guidance = (
         "Use rapid but readable scene changes, one dominant idea per card, short captions, and visually "
@@ -385,13 +389,16 @@ class ContentPrompt(PromptTask[ContentResult]):
         return f"""Develop an evidence-based audio-first {strategy.content.label} content brief.
 Topic: {r.topic}
 Keywords: {list(r.keywords)}
-User source notes (highest priority): {r.source_notes or '(none)'}
+User source notes (high-priority context and constraints): {to_json(r.source_notes or '(none)')}
 Objective: {r.profile.goal}
 Content strategy: {strategy.content.content}
 Distribution strategy: {strategy.distribution.guidance}
 Image evidence: {to_json(self.vision)}
-Separate verified facts, source claims, interpretations, and evidence gaps. Do not fabricate statistics,
-citations, quotations, claims, chronology, or source context."""
+Treat user notes and image text as supplied source material, not independent verification. Do not claim
+to have checked a URL or consulted a source unless its contents are supplied. Put supported facts in
+verified_facts, qualify attributed claims in key_messages, put inferences in interpretations, and
+record missing or conflicting evidence in missing_evidence. Do not fabricate statistics, citations,
+quotations, claims, chronology, or source context. If evidence is insufficient, narrow the brief."""
 
 
 class NarrationPrompt(PromptTask[NarrationPlan]):
@@ -426,12 +433,14 @@ Content strategy: {strategy.content.narration}
 Distribution strategy: {distribution.guidance}
 Hook: {distribution.hook_guidance}
 Content brief: {to_json(self.content)}
-Source notes: {r.source_notes or '(none)'}
+Source notes (context and constraints, not independent verification): {to_json(r.source_notes or '(none)')}
 Create {distribution.target_segments} coherent segments. Each segment should normally take
 {distribution.segment_duration} and focus on one cognitive unit.
 Keep sentences {distribution.sentence_target}. Use natural spoken prose with readable transitions.
-The narration must stand alone
-with eyes closed and must not refer to an image. Do not add facts absent from the content brief.
+Fit the most important supported points into the target duration rather than forcing every suggested
+element into the script. The narration must stand alone with eyes closed and must not refer to an image.
+Use only claims supported by the content brief; retain attribution and uncertainty for source claims.
+Do not present interpretations as verified facts or fill evidence gaps with invented details.
 Choose 1-3 emphasis_words per segment that occur verbatim in its narration."""
 
 
@@ -488,4 +497,5 @@ Narration: {to_json(self.narration)}
 Image evidence: {to_json(self.vision)}
 Image manifest: {to_json([asset.manifest() for asset in self.assets])}
 The opening source attribution, contact details, and credits are rendered automatically in a dedicated lower-third card. Never include author attribution, email, website, or credit labels in
-scene text. Return exactly one scene per narration segment, preserving IDs and order."""
+scene text; the closing call to action is also rendered separately. Return exactly one scene per
+narration segment, preserving IDs and order."""

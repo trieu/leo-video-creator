@@ -14,7 +14,7 @@ from dotenv import load_dotenv
 from .ai import LLM_PROVIDERS, TTS_PROVIDERS
 from .config import CONTENT_TYPES, DISTRIBUTION_TYPES, LANGUAGE_ALIASES, LANGUAGES, Settings, normalize_language
 from .core_api import VideoCreator, VideoJobRequest, VideoJobResult
-from .jobs import PipelineRequest
+from .jobs import DEFAULT_SOURCE_METADATA, PipelineRequest
 from .runtime import open_service
 
 
@@ -157,7 +157,7 @@ def validate_delivery_paths(args: argparse.Namespace) -> tuple[Path, Path]:
     protected_files = {
         (project_root / ".env").resolve(),
         (project_root / "pyproject.toml").resolve(),
-        (project_root / "source-metadata.json").resolve(),
+        DEFAULT_SOURCE_METADATA.resolve(),
         (project_root / "main.py").resolve(),
         (project_root / "create-video.sh").resolve(),
         (project_root / "build.sh").resolve(),
