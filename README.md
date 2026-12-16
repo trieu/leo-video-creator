@@ -4,55 +4,75 @@ Turn a topic and a folder of images into a narrated, captioned video. The pipeli
 images, develops a fact-grounded story, writes narration, plans visuals, generates speech, renders
 scenes, and assembles the final video with synchronized subtitles and optional background music.
 
-LangGraph runs the generation workflow. The CLI executes one job synchronously, persists completed
-stages for recovery, and stores generated artifacts in a local directory.
+LangGraph runs the generation workflow. The CLI and Python API both submit through the same
+`VideoCreator`/`VideoService` application boundary, execute one job synchronously, persist completed
+stages for recovery, and store generated artifacts locally.
 
 ## Workflow architecture
 
-The project uses an audio-first pipeline: the narration is developed before visuals are planned,
-and every generated deliverable is persisted so a later run can reuse completed work.
+The project uses an audio-first pipeline: narration structure is created before scene visuals,
+then speech, scenes, subtitles, and the final MP4 are produced. Every owned stage artifact has an
+integrity receipt, allowing a retry to reuse valid work and regenerate stale or missing work.
 
 ```mermaid
-flowchart TD
-    CLI["CLI entry points<br/>main.py, leo_video_creator, console scripts"]
-    Resolve["Parse arguments and merge<br/>source-metadata.json defaults"]
-    Runtime["open_service()<br/>configure runtime, storage, and checkpoints"]
-    Service["VideoService<br/>submit, lock, execute, resume"]
-    Job["JobSpec and deterministic job ID"]
-    Graph["VideoPipeline / LangGraph"]
+flowchart LR
+    subgraph Entry["Request entry"]
+        Shell["create-video.sh"]
+        CLI["main.py / leo-video-creator"]
+        Metadata["source-metadata.json"]
+        Python["Python / FastAPI"]
+        Creator["VideoCreator"]
+    end
 
-    Vision["analyze_images<br/>vision.json"]
-    Content["enrich_content<br/>content.json"]
-    Narration["write_narration<br/>narration_plan.json"]
-    Visuals["plan_visuals<br/>visual_plan.json"]
-    Audio["create_audio<br/>full WAV/MP3 + timing"]
-    Render["render_scenes<br/>scene clips + completion marker"]
-    Assemble["assemble<br/>MP4, ASS, usage, result.json"]
+    subgraph Application["Application and runtime"]
+        Runtime["open_service or open_creator"]
+        Service["VideoService"]
+        JobStore["JobStore"]
+        Job["JobSpec<br/>deterministic job ID"]
+        Checkpoint["LangGraph checkpointer"]
+        ArtifactStore["LocalArtifactStore"]
+    end
 
-    Artifacts["LocalArtifactStore<br/>.video_store/jobs/&lt;job_id&gt;/"]
-    State["JobStore + LangGraph checkpointer<br/>memory, SQLite, or PostgreSQL"]
-    Providers["Google or OpenRouter<br/>LLM, vision, and TTS adapters"]
-    FFmpeg["FFmpeg / ffprobe<br/>audio, scenes, subtitles, final MP4"]
+    subgraph Pipeline["Linear LangGraph pipeline"]
+        Vision["analyze_images"]
+        Content["enrich_content"]
+        Narration["write_narration"]
+        Visuals["plan_visuals"]
+        Audio["create_audio"]
+        Render["render_scenes"]
+        Assemble["assemble"]
+    end
 
-    CLI --> Resolve --> Runtime --> Service
-    Service --> Job --> Graph
-    Graph --> Vision --> Content --> Narration --> Visuals --> Audio --> Render --> Assemble
-    Graph <--> Artifacts
-    Service <--> State
-    Graph <--> State
-    Vision -. prompts .-> Providers
-    Content -. prompts .-> Providers
-    Narration -. prompts .-> Providers
-    Visuals -. prompts .-> Providers
-    Audio -. speech .-> Providers
-    Audio --> FFmpeg
-    Render --> FFmpeg
-    Assemble --> FFmpeg
+    subgraph Adapters["External adapters"]
+        Providers["Google or OpenRouter"]
+        FFmpeg["FFmpeg / ffprobe"]
+    end
+
+    Shell --> CLI
+    Metadata -. CLI defaults .-> CLI
+    CLI --> Creator
+    Python --> Creator
+    Creator --> Runtime
+    Runtime --> Service
+    Runtime --> JobStore
+    Runtime --> Checkpoint
+    Runtime --> ArtifactStore
+    Service --> Job
+    Service -->|"submit / execute"| JobStore
+    Job --> Pipeline
+    Pipeline <--> ArtifactStore
+    Pipeline <--> Checkpoint
+    Vision -. structured prompt .-> Providers
+    Content -. structured prompt .-> Providers
+    Narration -. structured prompt .-> Providers
+    Visuals -. structured prompt .-> Providers
+    Audio -. speech synthesis .-> Providers
+    Audio & Render & Assemble --> FFmpeg
 ```
 
 ### Entry and job submission
 
-The shell launchers converge on `video_pipeline.cli:main`:
+The shell launchers converge on `video_pipeline.cli:main`, which invokes `CliApplication`:
 
 - `python main.py`
 - `python -m leo_video_creator`
@@ -64,8 +84,13 @@ Python applications use `VideoCreator` from `video_pipeline.core_api`, exposed b
 remains the lower-level application service used for dependency injection and internal tests.
 
 The CLI merges explicit arguments with `source-metadata.json`, validates the request and delivery
-paths, and reads the source images and optional music. `video_pipeline.runtime.open_service`
-creates the runtime using the selected job/checkpoint backend and a local artifact store.
+paths, loads source images and optional music, and creates a `VideoJobRequest`. Python applications
+construct the same request directly or convert uploads into `VideoInput` objects. Both adapters call
+`VideoCreator.submit` and `VideoCreator.execute`; the CLI additionally performs protected-path
+checks and atomic delivery to the requested MP4/MP3 paths.
+
+`video_pipeline.runtime.open_service` is the composition root for CLI use. `open_creator` wraps the
+same runtime for Python and supports explicit storage, database, and artifact options.
 
 `VideoService.submit` hashes the complete `JobSpec` into a deterministic job ID. The spec includes
 input file hashes, topic, language, profile, voice, source metadata, generation settings, revision,
@@ -93,10 +118,11 @@ dependencies and owned outputs:
 | `assemble` | `AssSubtitleWriter` → `VideoAssembler` → `FFmpeg`/`ffprobe` | Burned-in subtitles, mixed audio/music, final MP4, usage summary, and `result.json`. |
 
 `PromptRunner` validates structured Pydantic responses and retries a rejected answer once with
-corrective feedback. Provider adapters add transient request retries. Duplicate TTS sentences are
-deduplicated before concurrent synthesis, and a process-wide per-cache-key lock prevents concurrent
-jobs from paying for the same sentence twice. LLM usage is recorded even when a prompt node fails
-after a billed call.
+corrective feedback. Provider adapters add transient request retries. Duplicate sentences within
+one narration build are submitted only once. A process-wide per-cache-key lock prevents concurrent
+use in the same Python process from paying for the same TTS cache entry twice. Separate processes
+may still reach the same provider cache; the provider cache value itself is persisted atomically.
+LLM usage is recorded even when a prompt node fails after a billed call.
 
 ### Media flow
 
@@ -126,6 +152,12 @@ There are two persistence layers:
    matching LangGraph checkpointer stores graph progress. The implementation is selected by
    `STORAGE_BACKEND`: in memory, SQLite, or PostgreSQL.
 
+`memory` storage is intentionally process-local and is not durable across process restarts.
+`sqlite` stores job records, execution lock databases, and LangGraph checkpoints together beside
+`SQLITE_PATH`. `postgres` stores job records and LangGraph checkpoints in the configured database;
+session advisory locks prevent concurrent execution and are released when the worker connection
+closes. Regardless of job backend, final and intermediate artifacts remain in `LocalArtifactStore`.
+
 On invocation, LangGraph resumes from its `job_id` checkpoint when the recorded phases are still
 backed by valid artifacts. Independently, every node validates its integrity receipt and compares
 the fingerprints of direct dependencies and owned outputs. A changed input or upstream stage
@@ -141,7 +173,9 @@ artifact MP4 and `narration_full.mp3` to their requested delivery paths and prin
 
 | Area | Primary modules |
 |---|---|
-| CLI and request resolution | `video_pipeline/cli.py`, `video_pipeline/jobs.py` |
+| Shell and CLI adapter | `video_pipeline/cli.py`, `main.py` |
+| Python/FastAPI request facade | `video_pipeline/core_api.py`, `leo_video_creator/__init__.py` |
+| Request and job identity models | `video_pipeline/jobs.py` |
 | Runtime composition | `video_pipeline/runtime.py` |
 | Job lifecycle and locking | `video_pipeline/service.py`, `storage/` |
 | Workflow orchestration | `video_pipeline/pipeline.py` |
