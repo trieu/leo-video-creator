@@ -1,4 +1,4 @@
-"""One class per LLM task: what to ask, how to call, and how to judge the answer."""
+"""Composable content/distribution prompt strategies and validated LLM tasks."""
 from __future__ import annotations
 
 import json
@@ -20,32 +20,281 @@ log = logging.getLogger(__name__)
 R = TypeVar("R", bound=BaseModel)
 
 
-def to_json(value) -> str:
-    return json.dumps(value, ensure_ascii=False)
+def to_json(value: object) -> str:
+    """Serialize prompt context consistently, preserving non-ASCII text."""
+    if isinstance(value, BaseModel):
+        value = value.model_dump(mode="json")
+    return json.dumps(value, ensure_ascii=False, default=str)
+
+
+class ContentStrategy:
+    """Content-specific guidance shared by the four prompt tasks."""
+
+    name = ""
+    label = ""
+    vision = ""
+    content = ""
+    narration = ""
+    visuals = ""
+    voice = ""
+
+    def __init__(self, request: JobSpec, settings: Settings):
+        self.request, self.settings = request, settings
+
+    @property
+    def vision_thinking(self) -> str:
+        return self.settings.gemini_thinking_level
+
+    @property
+    def vision_media(self) -> str:
+        return self.settings.image_media_resolution
+
+
+class LearningStrategy(ContentStrategy):
+    name, label = "learning", "Educational explainer"
+    vision = (
+        "Inspect diagrams, processes, examples, annotations, and readable text that support "
+        "understanding. Treat only observable content as evidence."
+    )
+    content = (
+        "Build progressive knowledge: starting point, central concept, mechanism, concrete example, "
+        "misconception, practical application, and takeaway. Separate verified facts from interpretation."
+    )
+    narration = (
+        "Teach one cognitive unit per segment. Define specialist terms, explain causal links, use a "
+        "concrete example, and consolidate key knowledge without oversimplifying."
+    )
+    visuals = (
+        "Use diagrams and evidence that clarify the concept. Use concise text cards for definitions, "
+        "sequences, comparisons, and memorable principles."
+    )
+    voice = "Warm, clear educator; curious, measured, and never theatrical."
+
+
+class CreativeAdStrategy(ContentStrategy):
+    name, label = "creative_ad", "Creative advertising"
+    vision = (
+        "Identify visible product, brand, packaging, use, people, setting, readable offer details, and "
+        "disclaimers. Never infer performance, safety, popularity, or testimonials."
+    )
+    content = (
+        "Connect an audience tension to a supplied value proposition and credible proof. Never invent "
+        "claims, specifications, prices, guarantees, certifications, testimonials, or scarcity."
+    )
+    narration = (
+        "Use an immediate hook, recognizable tension, relevant solution, one or two supported benefits, "
+        "credible proof, and a clear supplied call to action. Avoid empty superlatives."
+    )
+    visuals = (
+        "Favor authentic product framing, use context, concise benefit cards, and only visible or supplied "
+        "offer details. Do not fabricate logos, screens, awards, or results."
+    )
+    voice = "Confident and memorable commercial narrator; energetic, credible, and not exaggerated."
+
+
+class BusinessReportStrategy(ContentStrategy):
+    name, label = "business_report", "Business report"
+    vision = (
+        "Read charts, tables, labels, periods, units, comparisons, and footnotes exactly. Flag cropped, "
+        "ambiguous, or missing evidence."
+    )
+    content = (
+        "Analyze verified KPIs, trends, baselines, variance, risks, uncertainty, and strategic implications. "
+        "Never estimate missing values or imply causality without evidence."
+    )
+    narration = (
+        "Lead with the executive takeaway, then evidence, comparison, implications, risks, and decisions. "
+        "Include units and periods; clearly separate fact from interpretation."
+    )
+    visuals = (
+        "Use supplied charts and tables where legible. Use concise KPI, trend, comparison, and risk cards; "
+        "preserve the meaning and units of the source."
+    )
+    voice = "Measured executive presenter; precise with numbers, units, uncertainty, and conclusions."
+
+    @property
+    def vision_thinking(self) -> str:
+        return "MEDIUM"
+
+    @property
+    def vision_media(self) -> str:
+        return self.settings.ocr_media_resolution
+
+
+class BookSummaryStrategy(ContentStrategy):
+    name, label = "book_summary", "Book summary"
+    vision = (
+        "Extract only visible bibliographic details, headings, quotations, diagrams, or other supplied "
+        "material. A cover does not establish unseen book content."
+    )
+    content = (
+        "Preserve the author's central thesis, key concepts, arguments, relationships, and practical lessons. "
+        "Distinguish faithful summary from the writer's interpretation and record unsupported gaps."
+    )
+    narration = (
+        "Present the thesis, major ideas, supporting logic, important distinctions, applications, and a "
+        "balanced takeaway without adding claims beyond the available references."
+    )
+    visuals = (
+        "Use supplied book pages or cover imagery only when relevant. Prefer concise concept maps, argument "
+        "flows, and quote cards without inventing quotations."
+    )
+    voice = "Thoughtful educator; calm, precise, and respectful of the author's meaning."
+
+
+class PromotionalStrategy(ContentStrategy):
+    name, label = "promotional", "Promotional video"
+    vision = (
+        "Identify visible brand assets, product benefits, audience context, offer terms, and exact CTA text. "
+        "Do not infer claims or urgency not present in supplied evidence."
+    )
+    content = (
+        "Define the audience, value proposition, credible benefits, brand position, supporting evidence, "
+        "and one desired action. Keep promotional framing distinct from unverified fact."
+    )
+    narration = (
+        "Build recognition, audience relevance, benefit, proof, and a clear call to action. Use compelling "
+        "messaging without invented discounts, guarantees, rankings, or outcomes."
+    )
+    visuals = (
+        "Emphasize supplied brand assets and authentic benefits. Make the CTA explicit and readable; never "
+        "fabricate logos, offers, interfaces, or testimonials."
+    )
+    voice = "Audience-focused, confident presenter; energetic but grounded and specific."
+
+
+class DocumentaryStrategy(ContentStrategy):
+    name, label = "documentary", "Documentary"
+    vision = (
+        "Treat supplied media as evidence: identify people, places, dates, documents, settings, and visible "
+        "context. Never infer identities, chronology, intent, or events not supported by the source."
+    )
+    content = (
+        "Organize credible evidence into a factual narrative with historical or thematic context, chronology, "
+        "multiple relevant perspectives, uncertainty, and significance."
+    )
+    narration = (
+        "Use a clear documentary arc: entry question, context, evidence, turning point or contrast, "
+        "perspectives, consequences, and a meaningful conclusion. Avoid dramatized speculation."
+    )
+    visuals = (
+        "Favor authentic source imagery, chronology, places, documents, and restrained context cards. Do not "
+        "stage or imply unseen events."
+    )
+    voice = "Measured documentary narrator; observant, human, and careful with context and uncertainty."
+
+
+class NewsAnalysisStrategy(ContentStrategy):
+    name, label = "news_analysis", "News analysis"
+    vision = (
+        "Extract visible dates, locations, people, headlines, figures, captions, and source marks exactly. "
+        "Flag missing provenance and do not treat screenshots as independently verified facts."
+    )
+    content = (
+        "Separate verified reporting, source claims, context, interpretation, and open questions. Cover "
+        "causes, effects, competing perspectives, timeliness, and audience implications."
+    )
+    narration = (
+        "State what is known, what changed, why it matters, the causal chain, credible competing interpretations, "
+        "uncertainty, and implications. Do not speculate beyond supplied evidence."
+    )
+    visuals = (
+        "Use source imagery, timeline cards, verified data, and source labels. Show dates and attribution "
+        "clearly; avoid sensational or misleading imagery."
+    )
+    voice = "Calm, current-affairs analyst; precise, neutral, timely, and explicit about uncertainty."
+
+
+class DistributionStrategy:
+    name = "long_form"
+    segment_range = (3, 16)
+    target_segments = "6-10"
+    segment_duration = "8-22 seconds"
+    sentence_target = "ideally 8-18 words"
+    hook_guidance = "Earn attention with a supported question, tension, or concrete fact within the first 3 seconds."
+    guidance = (
+        "Allow a complete explanatory arc, smooth transitions, examples, contrasts, and a recap when useful."
+    )
+    visual_guidance = (
+        "Vary visuals naturally and preserve enough time for phone-readable text. "
+        "Use up to 7 words in a title and 14 words in a caption."
+    )
+
+
+class ShortFormStrategy(DistributionStrategy):
+    name = "short_form"
+    segment_range = (3, 6)
+    target_segments = "3-6"
+    segment_duration = "3-8 seconds"
+    sentence_target = "ideally 5-12 words"
+    hook_guidance = (
+        "Deliver the strongest supported hook in the first spoken sentence, within 1-2 seconds "
+        "and without a greeting."
+    )
+    guidance = (
+        "Optimize for immediate retention: open with the strongest hook, state one central message, keep a "
+        "fast pace, remove repetition, and end with one memorable takeaway."
+    )
+    visual_guidance = (
+        "Use rapid but readable scene changes, one dominant idea per card, short captions, and visually "
+        "engaging motion without sacrificing comprehension. Keep titles under 5 words and captions under "
+        "10 words."
+    )
+
+
+CONTENT_STRATEGIES: dict[str, type[ContentStrategy]] = {
+    cls.name: cls for cls in (
+        LearningStrategy,
+        CreativeAdStrategy,
+        BusinessReportStrategy,
+        BookSummaryStrategy,
+        PromotionalStrategy,
+        DocumentaryStrategy,
+        NewsAnalysisStrategy,
+    )
+}
+DISTRIBUTION_STRATEGIES: dict[str, type[DistributionStrategy]] = {
+    "long_form": DistributionStrategy,
+    "short_form": ShortFormStrategy,
+}
+
+
+class PromptStrategy:
+    """Composition of one content strategy and one distribution strategy."""
+
+    def __init__(self, content: ContentStrategy, distribution: DistributionStrategy):
+        self.content, self.distribution = content, distribution
+
+    @classmethod
+    def for_request(cls, request: JobSpec, settings: Settings) -> PromptStrategy:
+        content_cls = CONTENT_STRATEGIES[request.content_type]
+        distribution_cls = DISTRIBUTION_STRATEGIES[request.distribution_type]
+        return cls(content_cls(request, settings), distribution_cls())
 
 
 class PromptTask(ABC, Generic[R]):
     """Validated prompt workflow for one structured LLM result."""
+
     schema: type[R]
     label: str
 
     def __init__(self, request: JobSpec, settings: Settings):
         self.request, self.settings = request, settings
+        self.strategy = PromptStrategy.for_request(request, settings)
 
     @abstractmethod
     def render(self) -> str:
-        """The prompt text."""
+        """Render the provider prompt."""
 
     def validate(self, result: R) -> None:
-        """Raise ValueError to reject an answer."""
+        del result
 
     def shortcut(self) -> R | None:
-        """An answer that needs no model call."""
         return None
 
     @property
     def thinking(self) -> str:
-        return self.settings.gemini_thinking_level
+        return self.settings.narration_thinking_level
 
     @property
     def media(self) -> str:
@@ -57,8 +306,7 @@ class PromptTask(ABC, Generic[R]):
 
 
 class PromptRunner:
-    """Executes prompt tasks with retries, validation, and usage capture."""
-    """Executes tasks; a rejected answer gets one corrective retry."""
+    """Execute tasks and retry one rejected structured response."""
 
     def __init__(self, llm: LLMProvider, usage: list[dict]):
         self.llm, self.usage = llm, usage
@@ -66,12 +314,13 @@ class PromptRunner:
     def run(self, task: PromptTask[R]) -> R:
         if (ready := task.shortcut()) is not None:
             return ready
-        prompt = base = task.render()
+        base = prompt = task.render()
         for attempt in (1, 2):
             try:
                 result, usage = self.llm.generate(
                     prompt, task.schema, images=task.images, media=task.media,
-                    thinking=task.thinking, label=task.label)
+                    thinking=task.thinking, label=task.label
+                )
                 self.usage.append(usage)
                 task.validate(result)
                 return result
@@ -86,7 +335,6 @@ class PromptRunner:
 
 
 class VisionPrompt(PromptTask[VisionResult]):
-    """Extracts observable facts and visual context from input images."""
     schema, label = VisionResult, "vision"
 
     def __init__(self, request, settings, images: Sequence[ImageAsset]):
@@ -94,20 +342,16 @@ class VisionPrompt(PromptTask[VisionResult]):
         self.assets = list(images)
 
     @property
-    def _is_report(self) -> bool:
-        return self.request.video_type == "business_report"
-
-    @property
     def thinking(self):
-        return "MEDIUM" if self._is_report else self.settings.gemini_thinking_level
+        return self.strategy.content.vision_thinking
 
     @property
     def media(self):
-        return self.settings.ocr_media_resolution if self._is_report else self.settings.image_media_resolution
+        return self.strategy.content.vision_media
 
     @property
     def images(self):
-        return [a.api_path for a in self.assets]
+        return [asset.api_path for asset in self.assets]
 
     def shortcut(self):
         if self.assets:
@@ -115,109 +359,133 @@ class VisionPrompt(PromptTask[VisionResult]):
         return VisionResult(image_facts=[], overall_visual_context="No images supplied.")
 
     def validate(self, result):
-        ids = sorted(f.i for f in result.image_facts)
+        ids = sorted(fact.i for fact in result.image_facts)
         if ids != list(range(len(self.assets))):
             raise ValueError(f"Vision image index mismatch: {ids}")
 
     def render(self):
-        return f"""Analyze the attached images as evidence for a narrated explainer. Topic: {self.request.topic}. Keywords: {list(self.request.keywords)}.
-Return one fact record per image in input order. Describe only visible content; transcribe legible text exactly; do not infer unseen facts. Identify concepts the image can genuinely illustrate. Manifest: {to_json([a.manifest() for a in self.assets])}"""
+        return f"""Analyze the attached images as evidence for a {self.strategy.content.label}.
+Topic: {self.request.topic}
+Keywords: {list(self.request.keywords)}
+Content strategy: {self.strategy.content.vision}
+Describe only visible content, transcribe legible text exactly, and identify useful concepts without
+inferring unseen facts. Return one record per image in input order.
+Manifest: {to_json([asset.manifest() for asset in self.assets])}"""
 
 
 class ContentPrompt(PromptTask[ContentResult]):
-    """Builds fact-grounded content from source vision output."""
     schema, label = ContentResult, "content_enrichment"
 
     def __init__(self, request, settings, vision: VisionResult):
         super().__init__(request, settings)
         self.vision = vision
 
-    @property
-    def thinking(self):
-        return self.settings.narration_thinking_level
-
     def render(self):
-        r = self.request
-        return f"""Develop accurate content for an audio-first video.
+        r, strategy = self.request, self.strategy
+        return f"""Develop an evidence-based audio-first {strategy.content.label} content brief.
 Topic: {r.topic}
 Keywords: {list(r.keywords)}
 User source notes (highest priority): {r.source_notes or '(none)'}
-Video objective: {r.profile.goal}
-Image evidence: {to_json(self.vision.model_dump())}
-Create a coherent learning path. Separate verified facts from interpretations. Do not fabricate statistics, citations, quotations or source claims. If evidence is insufficient, state the gap and keep the explanation conceptual. Focus on what a listener should understand and remember."""
+Objective: {r.profile.goal}
+Content strategy: {strategy.content.content}
+Distribution strategy: {strategy.distribution.guidance}
+Image evidence: {to_json(self.vision)}
+Separate verified facts, source claims, interpretations, and evidence gaps. Do not fabricate statistics,
+citations, quotations, claims, chronology, or source context."""
 
 
 class NarrationPrompt(PromptTask[NarrationPlan]):
-    """Writes a timed, evidence-based narration plan."""
     schema, label = NarrationPlan, "audio_first_narration"
 
     def __init__(self, request, settings, content: ContentResult):
         super().__init__(request, settings)
         self.content = content
 
-    @property
-    def thinking(self):
-        return self.settings.narration_thinking_level
-
     def validate(self, result):
-        if not 3 <= len(result.segments) <= 16:
-            raise ValueError(f"Narration should have 3-16 segments, got {len(result.segments)}")
-        if [s.segment_id for s in result.segments] != list(range(1, len(result.segments) + 1)):
+        minimum, maximum = self.strategy.distribution.segment_range
+        if not minimum <= len(result.segments) <= maximum:
+            raise ValueError(
+                f"Narration should have {minimum}-{maximum} segments, got {len(result.segments)}"
+            )
+        if [segment.segment_id for segment in result.segments] != list(
+            range(1, len(result.segments) + 1)
+        ):
             raise ValueError("Narration segment IDs must be sequential from 1")
-        if any(not s.narration.strip() for s in result.segments):
+        if any(not segment.narration.strip() for segment in result.segments):
             raise ValueError("Empty narration segment")
 
     def render(self):
-        r = self.request
-        return f"""Write the PRIMARY MEDIA: a complete spoken narration. Images are secondary visual aids, not the structure of the story.
+        r, strategy = self.request, self.strategy
+        distribution = strategy.distribution
+        return f"""Write the PRIMARY MEDIA: a complete spoken narration for a {strategy.content.label}.
 Topic: {r.topic}
 Keywords: {list(r.keywords)}
 Language: {r.language_name}
-Style: {r.profile.voice}
-Objective: {r.profile.goal}
-Content brief: {to_json(self.content.model_dump())}
+Voice direction: {r.profile.voice} {strategy.content.voice}
+Content strategy: {strategy.content.narration}
+Distribution strategy: {distribution.guidance}
+Hook: {distribution.hook_guidance}
+Content brief: {to_json(self.content)}
 Source notes: {r.source_notes or '(none)'}
-Create 6-12 coherent narration segments (adapt to topic complexity), each focused on ONE cognitive unit. Structure: hook/context, explain the core idea, mechanism/causal chain, concrete example or analogy, contrast/common misconception, practical implication, recap. Do not force every step if irrelevant.
-The first sentence must earn attention within three seconds: a concrete question, tension or surprising supported fact, never a greeting or "today we will".
-Each segment should normally take 8-22 seconds when spoken. Keep sentences short (ideally under 20 words) so subtitles stay readable. Use transitions between segments. The narration must stand alone with eyes closed: never refer to an image. Use natural spoken prose. Repeat key terms for retention without redundancy. Do not add facts absent from the content brief.
-For each segment choose 1-3 emphasis_words or short phrases that appear verbatim in its narration; they are highlighted in the subtitles. Return segments in exact playback order."""
+Create {distribution.target_segments} coherent segments. Each segment should normally take
+{distribution.segment_duration} and focus on one cognitive unit.
+Keep sentences {distribution.sentence_target}. Use natural spoken prose with readable transitions.
+The narration must stand alone
+with eyes closed and must not refer to an image. Do not add facts absent from the content brief.
+Choose 1-3 emphasis_words per segment that occur verbatim in its narration."""
 
 
 class VisualPlanPrompt(PromptTask[VisualPlan]):
-    """Maps narration segments to supported visual treatments."""
     schema, label = VisualPlan, "visual_alignment"
 
-    def __init__(self, request, settings, narration: NarrationPlan, vision: VisionResult,
-                 images: Sequence[ImageAsset]):
+    def __init__(
+        self,
+        request,
+        settings,
+        narration: NarrationPlan,
+        vision: VisionResult,
+        images: Sequence[ImageAsset],
+    ):
         super().__init__(request, settings)
         self.narration, self.vision, self.assets = narration, vision, list(images)
 
+    @property
+    def thinking(self):
+        return self.strategy.content.vision_thinking
+
     def validate(self, result):
-        if [s.segment_id for s in result.scenes] != [s.segment_id for s in self.narration.segments]:
+        if [scene.segment_id for scene in result.scenes] != [
+            segment.segment_id for segment in self.narration.segments
+        ]:
             raise ValueError("Visual plan must map one-to-one to narration segments")
         for scene in result.scenes:
             fields = " ".join((scene.title, scene.caption, scene.highlight))
             lowered = fields.casefold()
-            if (any(marker in lowered for marker in ("author:", "email:", "website:"))
-                    or re.search(r"\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b", fields, re.IGNORECASE)
-                    or re.search(r"https?://", fields, re.IGNORECASE)):
+            if (
+                any(marker in lowered for marker in ("author:", "email:", "website:"))
+                or re.search(r"\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b", fields, re.IGNORECASE)
+                or re.search(r"https?://", fields, re.IGNORECASE)
+            ):
                 raise ValueError(
                     f"Segment {scene.segment_id} duplicates author attribution; "
                     "leave source credits for the renderer"
                 )
-            index = scene.image_index
             if scene.visual_type == "text_card":
-                scene.image_index = None  # harmless model slip
-            elif index is None or not 0 <= index < len(self.assets):
+                scene.image_index = None
+            elif scene.image_index is None or not 0 <= scene.image_index < len(self.assets):
                 raise ValueError(f"Invalid image index in segment {scene.segment_id}")
 
     def render(self):
-        return f"""Create a visual support plan aligned to this narration.
-Narration is the main medium. Visuals should clarify, not compete with listening.
-Use an input image only when it genuinely illustrates the segment. Reuse an image if useful; do not force all images into the video. If no image fits, choose text_card. Use text cards for definitions, short frameworks, sequences, contrasts or key numbers. Keep on-screen text short and phone-readable, in {self.request.language_name}; never place the full narration on screen. Do not invent information. For text_card, image_index must be null. For image, image_index must be a valid zero-based index from the manifest.
-Vary motion between consecutive scenes; use static for screenshots, tables and dense text.
-Narration: {to_json(self.narration.model_dump())}
-Image evidence: {to_json(self.vision.model_dump())}
-Image manifest: {to_json([a.manifest() for a in self.assets])}
-The opening credit (author, email and website) is rendered automatically in a dedicated lower-third card. Never include source attribution, contact details, credit labels, email addresses, or website URLs in title, caption or highlight for any scene. For the first scene, use a strong topic title, one short framing sentence, and a distinct hook highlight. Avoid long captions because the lower third and subtitles reserve their own safe areas.
-Return exactly one visual scene for every narration segment, preserving segment_id and order. Keep title <= 7 words and caption <= 14 words. Do not repeat the same idea or text across highlight, title and caption; each field must add distinct information or remain concise."""
+        strategy = self.strategy
+        return f"""Create a visual support plan aligned one-to-one with the narration.
+Narration is the primary medium. Visuals clarify rather than compete.
+Content visual strategy: {strategy.content.visuals}
+Distribution visual strategy: {strategy.distribution.visual_guidance}
+Use source images only when they genuinely illustrate a segment; otherwise use text_card. Keep title,
+caption, and highlight concise, distinct, factual, and phone-readable in {self.request.language_name}.
+Never place the full narration on screen or invent source information.
+Narration: {to_json(self.narration)}
+Image evidence: {to_json(self.vision)}
+Image manifest: {to_json([asset.manifest() for asset in self.assets])}
+The opening source attribution, contact details, and credits are rendered automatically in a dedicated lower-third card. Never include author attribution, email, website, or credit labels in
+scene text. Return exactly one scene per narration segment, preserving IDs and order."""

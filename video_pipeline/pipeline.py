@@ -5,6 +5,8 @@ Nodes skip only when their dependency and output fingerprints still match.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import operator
 import tempfile
@@ -105,6 +107,12 @@ class VideoPipeline:
     def fingerprints(self, keys: list[str]) -> dict[str, str]:
         return {key: self.store.sha256(key) for key in keys}
 
+    def spec_fingerprint(self) -> str:
+        payload = self.spec.model_dump(mode="json")
+        return hashlib.sha256(
+            json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()
+        ).hexdigest()
+
     def output_keys(self, node: str) -> list[str]:
         marker = self.key(self.ARTIFACTS[node])
         if node == "create_audio":
@@ -121,6 +129,7 @@ class VideoPipeline:
 
     def record_complete(self, node: str) -> None:
         self.store.put_json(self.receipt_key(node), {
+            "spec": self.spec_fingerprint(),
             "dependencies": self.fingerprints(self.dependency_keys(node)),
             "outputs": self.fingerprints(self.output_keys(node)),
         })
@@ -133,7 +142,8 @@ class VideoPipeline:
         expected_dependencies = self.dependency_keys(node)
         expected_outputs = receipt.get("outputs", {})
         return (
-            receipt.get("dependencies") == self.fingerprints(expected_dependencies)
+            receipt.get("spec") == self.spec_fingerprint()
+            and receipt.get("dependencies") == self.fingerprints(expected_dependencies)
             and set(expected_outputs) == set(self.output_keys(node))
             and all(self.store.exists(key) for key in expected_outputs)
             and all(self.store.sha256(key) == digest

@@ -78,8 +78,8 @@ same runtime for Python and supports explicit storage, database, and artifact op
 ### Submission and job identity
 
 `VideoService.submit` hashes the complete `JobSpec` into a deterministic job ID. The spec includes
-input file hashes, topic, language, `video_type` (which selects the narrative profile), voice, source
-metadata, generation settings, revision, and pipeline version. Inputs are persisted before the
+input file hashes, topic, language, `content_type`, `distribution_type`, voice, source metadata,
+generation settings, revision, and pipeline version. Inputs are persisted before the
 queued job record is created. Identical requests reuse the existing job; a failed job is requeued
 when submitted again.
 
@@ -104,7 +104,8 @@ flowchart LR
 
 Each graph node reads its prerequisites from the artifact store, writes its completion marker, and
 only then receives an integrity receipt. The receipt records SHA-256 fingerprints for the node's
-direct dependencies and owned outputs:
+generation spec, direct dependencies, and owned outputs. The spec signature includes the pipeline
+version and therefore invalidates old prompt artifacts after a prompt architecture change:
 
 | Node | Main call path | Output and responsibility |
 |---|---|---|
@@ -115,6 +116,27 @@ direct dependencies and owned outputs:
 | `create_audio` | `NarrationBuilder` → `CachingTTS` → `TTSProvider` | Sentence clips, sample-accurate segment timing, `narration_full.wav`, and MP3. |
 | `render_scenes` | `ImageLibrary` → `FrameComposer` → `SceneRenderer` → `FFmpeg` | Independent scene clips plus the branded closing scene and `render/complete.json`. |
 | `assemble` | `AssSubtitleWriter` → `VideoAssembler` → `FFmpeg`/`ffprobe` | Burned-in subtitles, mixed audio/music, final MP4, usage summary, and `result.json`. |
+
+Prompt behavior is composed from two independent dimensions. `content_type` selects one of seven
+dedicated editorial strategies (`learning`, `creative_ad`, `business_report`, `book_summary`,
+`promotional`, `documentary`, or `news_analysis`). `distribution_type` independently selects
+`long_form` or `short_form`, controlling segment count, pacing, duration, and visual density.
+`short_form` can therefore be combined with any content strategy.
+
+| `content_type` | Primary objective | Prompt emphasis |
+|---|---|---|
+| `learning` | Knowledge transfer | Progressive explanation, examples, misconceptions, and retention. |
+| `creative_ad` | Creative persuasion | Audience tension, emotional story, supported benefits, and distinctive visuals. |
+| `business_report` | Decision support | KPI accuracy, trends, uncertainty, risks, and implications. |
+| `book_summary` | Faithful synthesis | Central thesis, key ideas, argument structure, and source fidelity. |
+| `promotional` | Awareness and conversion | Value proposition, brand positioning, evidence, and CTA. |
+| `documentary` | Factual exploration | Historical/contextual evidence, chronology, perspectives, and significance. |
+| `news_analysis` | Timely interpretation | Source verification, current context, causes, perspectives, and implications. |
+
+| `distribution_type` | Typical narration shape | Intended use |
+|---|---|---|
+| `long_form` | 6-10 planned segments, normally 8-22 seconds each | Complete explanation with examples, context, contrast, and recap. |
+| `short_form` | 3-6 planned segments, normally 3-8 seconds each | Immediate hook, one central message, rapid pacing, and concise visuals. |
 
 `PromptRunner` validates structured Pydantic responses and retries a rejected answer once with
 corrective feedback. Provider adapters add transient request retries. Duplicate sentences within
@@ -319,6 +341,8 @@ from leo_video_creator import VideoInput, VideoJobRequest, open_creator
 
 request = VideoJobRequest(
     topic="What is a customer data platform?",
+    content_type="learning",
+    distribution_type="short_form",
     language="en",
     images=tuple(
         VideoInput(name=path.name, content=path.read_bytes())
@@ -339,7 +363,8 @@ with open_creator() as creator:
 | `topic` | `str` | Required | The subject the narration explains. Leading and trailing whitespace is removed; an empty topic is rejected. |
 | `images` | `tuple[VideoInput, ...]` | `()` | Source images. Names must be unique and use a supported image extension: JPG, JPEG, PNG, WebP, BMP, TIFF, or TIF. |
 | `keywords` | `tuple[str, ...]` | `()` | Optional terms that guide content and fact selection. |
-| `video_type` | `learning \| creative_ad \| business_report \| book_summary` | `learning` | Selects the narrative objective and speaking style. |
+| `content_type` | `learning \| creative_ad \| business_report \| book_summary \| promotional \| documentary \| news_analysis` | `learning` | Selects the narrative objective, evidence rules, speaking style, and visual strategy. |
+| `distribution_type` | `long_form \| short_form` | `long_form` | Controls pacing, target segment count, segment duration, and visual density. |
 | `language` | `str` | `vi` | Narration language code: `vi`, `en`, `ja`, `ko`, `zh`, `fr`, `de`, `es`, `th`, or `id`. `vn` is accepted and normalized to `vi`. |
 | `source_notes` | `str` | `""` | Optional source context or constraints. These notes have high priority in prompt generation. |
 | `voice` | `str \| null` | `null` | Optional voice override. Provider-specific voice resolution is applied later. |
@@ -359,6 +384,29 @@ Each `VideoInput` contains:
 `SourceMetadata` contains `author`, `email`, `website`, `final_title`, `call_to_action`, and
 `background_music`. Email and HTTP(S) website formats are validated, while author and closing
 title fields must be non-empty.
+
+Example combinations:
+
+```python
+# Educational social clip
+VideoJobRequest(
+    topic="How vector search works",
+    content_type="learning",
+    distribution_type="short_form",
+    images=images,
+)
+
+# Long-form factual current-event analysis
+VideoJobRequest(
+    topic="What the latest AI regulation changes",
+    content_type="news_analysis",
+    distribution_type="long_form",
+    images=images,
+)
+```
+
+Use `content_type` and `distribution_type` consistently in Python, JSON, CLI, stored job specifications,
+and generated JSON schemas.
 
 #### `VideoCreator` API
 
@@ -470,7 +518,8 @@ With these values, each of two concurrent renderers receives at most four FFmpeg
 | `--keywords WORD...` | Optional keywords to guide the content. |
 | `--source-notes TEXT` | Optional source context for the content. |
 | `--output FILE` | Video output path; defaults to `output/video.mp4`. |
-| `--type TYPE` | Narrative profile: `learning` (default), `creative_ad`, `business_report`, or `book_summary`. |
+| `--content-type TYPE` | Content strategy: `learning` (default), `creative_ad`, `business_report`, `book_summary`, `promotional`, `documentary`, or `news_analysis`. |
+| `--distribution-type TYPE` | Distribution strategy: `long_form` (default) or `short_form`. |
 | `--language CODE` | Narration language: `vi` (default), `en`, `ja`, `ko`, `zh`, `fr`, `de`, `es`, `th`, or `id`. `vn` is accepted as an alias for Vietnamese and normalized to `vi`. |
 | `--voice NAME` | Override `TTS_VOICE` for this job. Provider-specific voice resolution is applied later. |
 | `--music FILE`, `--background-music FILE` | Override `background_music` from the JSON configuration. |
@@ -501,7 +550,8 @@ Example with optional inputs:
   --topic "The history of flight" \
   --keywords aviation engineering \
   --source-notes "Focus on the key engineering milestones." \
-  --type learning \
+  --content-type learning \
+  --distribution-type long_form \
   --language en \
   --music music/theme.mp3 \
   --output output/flight.mp4
@@ -521,7 +571,8 @@ To keep the request reproducible, put the same fields in `source-metadata.json`:
   "topic": "The history of flight",
   "keywords": ["aviation", "engineering"],
   "source_notes": "Focus on the key engineering milestones.",
-  "type": "learning",
+  "content_type": "learning",
+  "distribution_type": "long_form",
   "language": "en",
   "output": "output/flight.mp4",
   "storage_backend": "sqlite",

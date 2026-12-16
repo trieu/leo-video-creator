@@ -104,6 +104,20 @@ def test_cli_accepts_vn_and_normalizes_to_vi(tmp_path):
     assert fields["language"] == "vi"
 
 
+def test_cli_accepts_content_and_distribution_strategies(tmp_path):
+    (tmp_path / "a.png").write_bytes(b"png")
+    args = build_parser().parse_args([
+        "--input-dir", str(tmp_path),
+        "--topic", "A short documentary",
+        "--content-type", "documentary",
+        "--distribution-type", "short_form",
+    ])
+    fields = read_inputs(args)
+
+    assert fields["content_type"] == "documentary"
+    assert fields["distribution_type"] == "short_form"
+
+
 @pytest.mark.parametrize("flag", ["--force", "--overwrite", "-f"])
 def test_cli_force_flags_create_fresh_revision(tmp_path, flag):
     (tmp_path / "a.png").write_bytes(b"png")
@@ -136,7 +150,7 @@ def test_cli_reads_complete_request_from_source_metadata(tmp_path):
         "keywords": ["aviation", "engineering"],
         "source_notes": "Milestones",
         "output": "output/flight.mp4",
-        "type": "learning",
+        "content_type": "learning",
         "language": "en",
         "voice": "Kore",
     }))

@@ -120,6 +120,22 @@ def test_corrupt_final_video_is_regenerated_without_repeating_ai(env):
     assert (len(env.llm.prompts), len(env.tts.calls)) == calls
 
 
+def test_pipeline_spec_change_invalidates_existing_stage_receipts(env):
+    record, _ = env.submit()
+    env.service().execute(record.job_id)
+    old_pipeline = env.service().pipeline(JobSpec.model_validate(record.spec))
+    receipt = env.store.get_json(old_pipeline.receipt_key("analyze_images"))
+
+    new_spec = JobSpec.model_validate({
+        **record.spec,
+        "pipeline_version": "future",
+    })
+    new_pipeline = env.service().pipeline(new_spec)
+
+    assert receipt["spec"] != new_pipeline.spec_fingerprint()
+    assert not new_pipeline.done("analyze_images")
+
+
 def test_finished_job_regenerates_when_voiceover_is_missing(env, monkeypatch):
     record, _ = env.submit()
     result = {

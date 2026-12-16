@@ -12,7 +12,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from .ai import LLM_PROVIDERS, TTS_PROVIDERS
-from .config import LANGUAGE_ALIASES, LANGUAGES, PROFILES, Settings, normalize_language
+from .config import CONTENT_TYPES, DISTRIBUTION_TYPES, LANGUAGE_ALIASES, LANGUAGES, Settings, normalize_language
 from .core_api import VideoCreator, VideoJobRequest, VideoJobResult
 from .jobs import PipelineRequest
 from .runtime import open_service
@@ -26,7 +26,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--keywords", nargs="*")
     p.add_argument("--source-notes")
     p.add_argument("--output", type=Path)
-    p.add_argument("--type", choices=list(PROFILES))
+    p.add_argument("--content-type", dest="content_type", choices=CONTENT_TYPES)
+    p.add_argument("--distribution-type", dest="distribution_type",
+                   choices=DISTRIBUTION_TYPES)
     p.add_argument("--language", choices=[*LANGUAGES, *LANGUAGE_ALIASES], type=normalize_language)
     p.add_argument("--voice")
     p.add_argument("--music", "--background-music", type=Path,
@@ -92,8 +94,10 @@ def resolve_request(args: argparse.Namespace) -> argparse.Namespace:
         cli_overrides["output"] = cli_path(resolved.output)
     if resolved.sqlite_path is not None:
         cli_overrides["sqlite_path"] = cli_path(resolved.sqlite_path)
-    if resolved.type is not None:
-        cli_overrides["type"] = resolved.type
+    if resolved.content_type is not None:
+        cli_overrides["content_type"] = resolved.content_type
+    if resolved.distribution_type is not None:
+        cli_overrides["distribution_type"] = resolved.distribution_type
     if resolved.language is not None:
         cli_overrides["language"] = normalize_language(resolved.language)
     if resolved.music is not None:
@@ -110,7 +114,8 @@ def resolve_request(args: argparse.Namespace) -> argparse.Namespace:
     resolved.keywords = list(request.keywords)
     resolved.source_notes = request.source_notes
     resolved.output = request.output
-    resolved.type = request.video_type
+    resolved.content_type = request.content_type
+    resolved.distribution_type = request.distribution_type
     resolved.language = request.language
     resolved.voice = request.voice
     resolved.music = Path(request.background_music) if request.background_music else None

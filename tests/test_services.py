@@ -11,8 +11,15 @@ from video_pipeline.ai.base import with_retry
 from video_pipeline.config import Settings
 from video_pipeline.core_api import VideoCreator, VideoInput, VideoJobRequest
 from video_pipeline.jobs import JobSpec, SourceMetadata, generation_settings
-from video_pipeline.models import NarrationPlan, VisionResult, VisualPlan
-from video_pipeline.prompts import PromptRunner, PromptTask, VisualPlanPrompt
+from video_pipeline.models import ContentResult, NarrationPlan, VisionResult, VisualPlan
+from video_pipeline.prompts import (
+    ContentPrompt,
+    NarrationPrompt,
+    PromptRunner,
+    PromptStrategy,
+    PromptTask,
+    VisualPlanPrompt,
+)
 
 
 class ApiError(Exception):
@@ -85,6 +92,8 @@ def test_public_creator_submits_validated_python_request(env):
 def test_public_request_schema_and_validation():
     schema = VideoJobRequest.model_json_schema()
     assert "topic" in schema["properties"]
+    assert "content_type" in schema["properties"]
+    assert "type" not in schema["properties"]
     assert "SourceMetadata" in str(schema)
 
     with pytest.raises(Exception, match="topic must not be empty"):
@@ -160,6 +169,65 @@ def test_visual_prompt_rejects_duplicate_attribution(request_factory, duplicated
     with pytest.raises(ValueError, match="duplicates author attribution"):
         task.validate(bad)
 
+
+@pytest.mark.parametrize("content_type", [
+    "learning",
+    "creative_ad",
+    "business_report",
+    "book_summary",
+    "promotional",
+    "documentary",
+    "news_analysis",
+])
+def test_content_strategies_produce_dedicated_prompt_guidance(request_factory, content_type):
+    request = request_factory(content_type=content_type)
+    prompt = ContentPrompt(request, Settings(), responses()[VisionResult]).render()
+
+    assert PromptStrategy.for_request(request, Settings()).content.name == content_type
+    assert "evidence-based" in prompt
+    assert request.profile.label in prompt
+
+
+def test_short_form_composes_with_content_strategy(request_factory):
+    request = request_factory(content_type="documentary", distribution_type="short_form")
+    narration = NarrationPrompt(request, Settings(), responses()[ContentResult]).render()
+
+    assert "3-6" in narration and "Documentary" in narration
+    assert request.content_type == "documentary"
+    assert request.distribution_type == "short_form"
+
+
+@pytest.mark.parametrize("distribution_type", ["long_form", "short_form"])
+@pytest.mark.parametrize("content_type", [
+    "learning",
+    "creative_ad",
+    "business_report",
+    "book_summary",
+    "promotional",
+    "documentary",
+    "news_analysis",
+])
+def test_every_content_distribution_composition(request_factory, content_type, distribution_type):
+    request = request_factory(content_type=content_type, distribution_type=distribution_type)
+    strategy = PromptStrategy.for_request(request, Settings())
+
+    assert strategy.content.name == content_type
+    assert strategy.distribution.name == distribution_type
+    assert strategy.content.vision
+    assert strategy.content.content
+    assert strategy.content.narration
+    assert strategy.content.visuals
+
+
+def test_content_distribution_contracts_are_consistent():
+    from video_pipeline.config import CONTENT_TYPES, DISTRIBUTION_TYPES
+    from video_pipeline.jobs import JobSpec
+    from video_pipeline.prompts import CONTENT_STRATEGIES, DISTRIBUTION_STRATEGIES
+
+    assert tuple(CONTENT_STRATEGIES) == CONTENT_TYPES
+    assert tuple(DISTRIBUTION_STRATEGIES) == DISTRIBUTION_TYPES
+    assert set(JobSpec.model_fields["content_type"].annotation.__args__) == set(CONTENT_TYPES)
+    assert set(JobSpec.model_fields["distribution_type"].annotation.__args__) == set(DISTRIBUTION_TYPES)
 
 @pytest.mark.parametrize("visual_type,image_index", [("image", None), ("text_card", 0)])
 def test_visual_scene_validates_image_index_contract(visual_type, image_index):
@@ -251,11 +319,6 @@ def test_card_font_affects_generation_identity():
     assert generation_settings(settings)["card_font_path"] == "/fonts/custom.ttf"
 
 
-def test_settings_supports_legacy_gemini_model():
-    s = Settings.from_env({"GEMINI_MODEL": "gemini-custom"})
-    assert s.gemini_text_model_id == "gemini-custom"
-
-
 def test_gemini_cloud_tts_default():
     s = Settings()
     assert s.tts_model == "gemini-3.1-flash-tts-preview"
@@ -267,7 +330,12 @@ def test_settings_reject_bad_values(env):
         Settings.from_env(env)
 
 
-@pytest.mark.parametrize("override", [{"language": "xx"}, {"video_type": "xx"}, {"topic": " "}])
+@pytest.mark.parametrize("override", [
+    {"language": "xx"},
+    {"content_type": "xx"},
+    {"distribution_type": "xx"},
+    {"topic": " "},
+])
 def test_request_validation(request_factory, override):
     with pytest.raises(ValueError):
         request_factory(**override)

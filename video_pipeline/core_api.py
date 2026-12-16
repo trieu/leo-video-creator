@@ -44,7 +44,7 @@ class VideoJobRequest(BaseModel):
     ``VideoCreator``.
     """
 
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = ConfigDict(frozen=True, extra="forbid", populate_by_name=True)
 
     topic: StrictStr = Field(
         min_length=1,
@@ -59,9 +59,21 @@ class VideoJobRequest(BaseModel):
         default=(),
         description="Optional search terms or concepts that guide content selection.",
     )
-    video_type: Literal["learning", "creative_ad", "business_report", "book_summary"] = Field(
+    content_type: Literal[
+        "learning",
+        "creative_ad",
+        "business_report",
+        "book_summary",
+        "promotional",
+        "documentary",
+        "news_analysis",
+    ] = Field(
         default="learning",
-        description="Narrative profile controlling the prompt objective and narration style.",
+        description="Content objective and narrative strategy.",
+    )
+    distribution_type: Literal["long_form", "short_form"] = Field(
+        default="long_form",
+        description="Distribution format that composes with the selected content strategy.",
     )
     language: StrictStr = Field(
         default="vi",
@@ -184,7 +196,8 @@ class VideoJobRequest(BaseModel):
             topic=request.topic,
             keywords=request.keywords,
             source_notes=request.source_notes,
-            video_type=request.video_type,
+            content_type=request.content_type,
+            distribution_type=request.distribution_type,
             language=request.language,
             voice=request.voice,
             source_metadata=request.source_metadata,

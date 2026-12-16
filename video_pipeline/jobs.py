@@ -10,9 +10,17 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, field_validator
 
-from .config import LANGUAGES, PROFILES, Profile, Settings, normalize_language
+from .config import (
+    CONTENT_TYPES,
+    DISTRIBUTION_TYPES,
+    LANGUAGES,
+    PROFILES,
+    Profile,
+    Settings,
+    normalize_language,
+)
 
-PIPELINE_VERSION = "5"  # bump when a code change should produce new videos for old inputs
+PIPELINE_VERSION = "6"  # bump when a code change should produce new videos for old inputs
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SOURCE_METADATA = PROJECT_ROOT / "source-metadata.json"
 
@@ -115,16 +123,17 @@ class SourceMetadata(BaseModel):
 class PipelineRequest(SourceMetadata):
     """Validated, merged CLI and JSON request configuration."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     input_dir: Path | None = None
     topic: StrictStr | None = None
     keywords: tuple[StrictStr, ...] = ()
     source_notes: StrictStr = ""
     output: Path = Path("output/video.mp4")
-    video_type: Literal["learning", "creative_ad", "business_report", "book_summary"] = Field(
-        default="learning", alias="type"
+    content_type: Literal[*CONTENT_TYPES] = Field(
+        default="learning",
     )
+    distribution_type: Literal[*DISTRIBUTION_TYPES] = "long_form"
     language: StrictStr = "vi"
     voice: StrictStr | None = None
     provider: Literal["google", "openrouter"] | None = None
@@ -209,11 +218,12 @@ class InputFile(BaseModel):
 class JobSpec(BaseModel):
     """Complete reproducible definition and identity of one video job."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    model_config = ConfigDict(extra="forbid", frozen=True, populate_by_name=True)
 
     topic: str
     keywords: tuple[str, ...] = ()
-    video_type: str = "learning"
+    content_type: Literal[*CONTENT_TYPES] = "learning"
+    distribution_type: Literal[*DISTRIBUTION_TYPES] = "long_form"
     language: str = "vi"
     voice: str = "Kore"
     source_notes: str = ""
@@ -231,13 +241,6 @@ class JobSpec(BaseModel):
             raise ValueError("Topic must not be empty")
         return value.strip()
 
-    @field_validator("video_type")
-    @classmethod
-    def known_type(cls, value: str) -> str:
-        if value not in PROFILES:
-            raise ValueError(f"Invalid video type: {value}")
-        return value
-
     @field_validator("language")
     @classmethod
     def known_language(cls, value: str) -> str:
@@ -253,7 +256,7 @@ class JobSpec(BaseModel):
 
     @property
     def profile(self) -> Profile:
-        return PROFILES[self.video_type]
+        return PROFILES[self.content_type]
 
     @property
     def language_name(self) -> str:

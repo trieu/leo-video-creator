@@ -28,7 +28,7 @@ def normalize_language(value: str) -> str:
 
 @dataclass(frozen=True)
 class Profile:
-    """Narrative goal and voice direction for one video type."""
+    """Narrative goal and voice direction for one content strategy."""
     label: str
     goal: str
     voice: str
@@ -51,7 +51,22 @@ PROFILES = {
         "Book summary",
         "Explain thesis, concepts, relationships, applications and takeaways using only supplied source evidence. Do not infer contents from a cover.",
         "Thoughtful educator. Calm pace, clear conceptual emphasis."),
+    "promotional": Profile(
+        "Promotional video",
+        "Communicate a clear value proposition, audience-relevant benefits, brand positioning and one credible next action.",
+        "Confident, audience-focused presenter. Clear and persuasive without exaggerated claims."),
+    "documentary": Profile(
+        "Documentary",
+        "Explain a real-world subject through accurate context, credible evidence, multiple perspectives and meaningful narrative progression.",
+        "Measured documentary narrator. Curious, grounded and attentive to uncertainty and chronology."),
+    "news_analysis": Profile(
+        "News analysis",
+        "Explain a current development with verified context, source attribution, causes, competing interpretations and audience implications.",
+        "Calm, precise analyst. Distinguish verified reporting from interpretation and avoid speculation."),
 }
+
+CONTENT_TYPES = tuple(PROFILES)
+DISTRIBUTION_TYPES = ("long_form", "short_form")
 
 # Field name -> environment variable, where it differs from the upper-cased field name.
 _ENV_NAMES = {
@@ -146,7 +161,4 @@ class Settings:
             if f.name.endswith(("thinking_level", "media_resolution")):
                 value = value.upper()
             values[f.name] = value
-        legacy_model = env.get("GEMINI_MODEL")
-        if "gemini_text_model_id" not in values and legacy_model:
-            values["gemini_text_model_id"] = legacy_model.strip()
         return cls(**values)
