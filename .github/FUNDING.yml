@@ -1,6 +1,5 @@
-
 # Support LEO Video Creator
 # Help us build and maintain open-source AI video creation tools.
 
 custom:
-  - funding/FUNDING.md
+  - "https://github.com/trieu/leo-video-creator/blob/main/funding/FUNDING.md"
