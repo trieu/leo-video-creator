@@ -8,7 +8,7 @@ language, assigns one explanation segment to each image, generates speech, rende
 visual scenes, burns in synchronized subtitles, and assembles a complete MP4.
 
 <center>
-<img src="cdp-demo-screenshot.png" alt="Generated LEO video preview" height="450" />
+<img src="https://raw.githubusercontent.com/trieu/leo-video-creator/main/video-demo-screenshot.png" alt="Generated LEO video preview" height="450" />
 </center>
 
 ## Video demo
@@ -451,9 +451,9 @@ The test suite covers:
 
 ## Documentation
 
-- [Architecture](docs/architecture.md)
-- [Developer notes](docs/developer-notes.md)
-- [Content types and distribution formats](docs/content-types.md)
+- [Architecture](https://github.com/trieu/leo-video-creator/blob/main/docs/architecture.md)
+- [Developer notes](https://github.com/trieu/leo-video-creator/blob/main/docs/developer-notes.md)
+- [Content types and distribution formats](https://github.com/trieu/leo-video-creator/blob/main/docs/content-types.md)
 
 ## Security
 
@@ -469,9 +469,9 @@ Keep credentials in `.env` or your deployment secret manager. Never commit:
 LEO Video Creator is independently developed and maintained. Community support helps fund
 development, infrastructure, AI research, maintenance, and open-source documentation.
 
-See [funding details](funding/FUNDING.md), or scan the TPBank QR code:
+See [funding details](https://github.com/trieu/leo-video-creator/blob/main/funding/FUNDING.md), or scan the TPBank QR code:
 
-[![TPBank QR Code](funding/tpbank.JPG)](funding/FUNDING.md)
+[![TPBank QR Code](https://raw.githubusercontent.com/trieu/leo-video-creator/main/funding/tpbank.JPG)](https://github.com/trieu/leo-video-creator/blob/main/funding/FUNDING.md)
 
 ## Community
 
