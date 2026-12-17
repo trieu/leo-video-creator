@@ -705,19 +705,27 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
             if not scene.narration.strip():
                 raise ValueError(f"Summary scene {scene.scene_number} has empty narration")
             if scene.scene_number == 1:
-                if scene.takeaway_rank is not None or scene.evidence_gap:
-                    raise ValueError("Summary scene 1 must be the three-idea overview")
+                scene.takeaway_rank = None
+                scene.evidence_gap = False
             else:
                 expected_rank = scene.scene_number - 1
                 if scene.takeaway_rank != expected_rank:
-                    raise ValueError(
-                        f"Summary scene {scene.scene_number} must explain key idea #{expected_rank}"
+                    log.warning(
+                        "Summary scene %s takeaway_rank normalized from %s to %s by scene position",
+                        scene.scene_number,
+                        scene.takeaway_rank,
+                        expected_rank,
                     )
-                if scene.evidence_gap != (expected_rank not in supported_ranks):
-                    raise ValueError(
-                        f"Summary scene {scene.scene_number} evidence-gap state does not match "
-                        "the extracted takeaways"
+                    scene.takeaway_rank = expected_rank
+                expected_gap = expected_rank not in supported_ranks
+                if scene.evidence_gap != expected_gap:
+                    log.warning(
+                        "Summary scene %s evidence_gap normalized from %s to %s from ranked ideas",
+                        scene.scene_number,
+                        scene.evidence_gap,
+                        expected_gap,
                     )
+                    scene.evidence_gap = expected_gap
 
     def render(self):
         r, strategy = self.request, self.strategy
@@ -734,7 +742,10 @@ Distribution: {r.distribution_type}; give each scene a duration from {minimum:g}
 Ranked evidence: {to_json(self.takeaways)}
 Full content brief: {to_json(self.content)}
 Primary editorial narration (avoid restating it verbatim): {to_json(self.narration)}
-If an evidence gap exists, say clearly what cannot be concluded in the affected key-idea scene.
+Set evidence_gap to true ONLY when that scene's takeaway_rank is absent from Ranked evidence ideas.
+A non-empty Ranked evidence evidence_gaps list may describe uncertainty, missing context, or limits
+around supported ideas; it does NOT mean a ranked idea is absent. If a rank is absent, say clearly
+what cannot be concluded in the affected key-idea scene.
 Never invent a third idea or fill the overview with unsupported content. Missing evidence is the
 message, not permission to speculate.
 Do not duplicate author attribution, contact details, or the existing final CTA. Do not assign or

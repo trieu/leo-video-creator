@@ -126,6 +126,65 @@ def test_summary_records_evidence_gap_instead_of_fabricating_third_idea(request_
     assert plan.scenes[3].evidence_gap
 
 
+def test_summary_normalizes_gap_flag_from_supported_rank(request_factory):
+    table = responses()
+    plan = table[SummaryPlan].model_copy(deep=True)
+    plan.scenes[3].evidence_gap = True
+    task = SummarySceneGenerator(
+        request_factory(),
+        Settings(),
+        table[KeyTakeawayResult],
+        table[ContentResult],
+        table[NarrationPlan],
+    )
+
+    task.validate(plan)
+
+    assert plan.scenes[3].evidence_gap is False
+
+
+def test_summary_normalizes_internal_fields_from_scene_position(request_factory):
+    table = responses()
+    plan = table[SummaryPlan].model_copy(deep=True)
+    plan.scenes[0].takeaway_rank = 3
+    plan.scenes[0].evidence_gap = True
+    plan.scenes[2].takeaway_rank = 3
+    task = SummarySceneGenerator(
+        request_factory(),
+        Settings(),
+        table[KeyTakeawayResult],
+        table[ContentResult],
+        table[NarrationPlan],
+    )
+
+    task.validate(plan)
+
+    assert plan.scenes[0].takeaway_rank is None
+    assert plan.scenes[0].evidence_gap is False
+    assert plan.scenes[2].takeaway_rank == 2
+
+
+def test_summary_normalizes_false_gap_flag_for_missing_rank(request_factory):
+    table = responses()
+    takeaways = KeyTakeawayResult(
+        ideas=list(table[KeyTakeawayResult].ideas[:2]),
+        evidence_gaps=["No distinct third lesson is supported."],
+    )
+    plan = table[SummaryPlan].model_copy(deep=True)
+    plan.scenes[3].evidence_gap = False
+    task = SummarySceneGenerator(
+        request_factory(),
+        Settings(),
+        takeaways,
+        table[ContentResult],
+        table[NarrationPlan],
+    )
+
+    task.validate(plan)
+
+    assert plan.scenes[3].evidence_gap is True
+
+
 def test_summary_extractor_rejects_duplicate_key_ideas(request_factory):
     table = responses()
     takeaways = table[KeyTakeawayResult].model_copy(deep=True)
