@@ -1,5 +1,8 @@
 # LEO Video Creator
 
+[![PyPI version](https://img.shields.io/pypi/v/leo-video-creator.svg)](https://pypi.org/project/leo-video-creator/)
+[![Python versions](https://img.shields.io/pypi/pyversions/leo-video-creator.svg)](https://pypi.org/project/leo-video-creator/)
+
 An audio-first, fact-grounded Python library for turning a topic and a set of source images into a
 narrated, captioned video.
 
@@ -338,10 +341,16 @@ Force a new deterministic revision after changing code, prompts, settings, or so
 
 ## Python usage
 
-Install:
+Install the current `0.2.5` release:
 
 ```bash
-pip install leo-video-creator
+python -m pip install "leo-video-creator==0.2.5"
+```
+
+To install the latest published release instead, omit the version constraint:
+
+```bash
+python -m pip install leo-video-creator
 ```
 
 Create from a local directory:

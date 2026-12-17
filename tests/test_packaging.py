@@ -3,7 +3,7 @@ from dataclasses import fields
 from pathlib import Path
 
 import leo_video_creator
-from video_pipeline.config import Settings, _ENV_NAMES
+from video_pipeline.config import _ENV_NAMES, Settings
 
 
 def test_distribution_name_and_console_entry_points():
