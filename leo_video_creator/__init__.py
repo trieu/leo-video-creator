@@ -18,7 +18,7 @@ from video_pipeline import (
 try:
     __version__ = version("leo-video-creator")
 except PackageNotFoundError:
-    __version__ = "0.2.0"
+    __version__ = "0+unknown"
 __all__ = [
     "JobSpec",
     "Settings",

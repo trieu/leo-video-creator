@@ -93,6 +93,36 @@ def test_errors_are_classified(status, body, transient):
 
 
 @pytest.mark.parametrize(
+    "body,message",
+    [
+        ([], "Response JSON must be an object"),
+        ({"choices": [{}]}, "Response choice has no message"),
+        ({"choices": "invalid"}, "Response has no choices"),
+    ],
+)
+def test_llm_rejects_malformed_success_responses(body, message):
+    llm = OpenRouterLLM(
+        client(lambda _: httpx.Response(200, json=body)),
+        "m",
+        max_retries=1,
+    )
+
+    with pytest.raises(OpenRouterError, match=message):
+        llm.generate("p", VisionResult)
+
+
+def test_llm_rejects_non_json_success_response():
+    llm = OpenRouterLLM(
+        client(lambda _: httpx.Response(200, content=b"not-json")),
+        "m",
+        max_retries=1,
+    )
+
+    with pytest.raises(OpenRouterError, match="not valid JSON"):
+        llm.generate("p", VisionResult)
+
+
+@pytest.mark.parametrize(
     "content_type,rate,channels,byte_count",
     [
         ("audio/pcm", 24000, 1, 24000),

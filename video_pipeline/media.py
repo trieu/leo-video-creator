@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import shlex
 import shutil
@@ -174,7 +175,12 @@ class FFmpeg:
             probe = json.loads(subprocess.check_output(
                 cmd, stderr=subprocess.STDOUT, text=True, timeout=30
             ))
-            streams = {stream.get("codec_type") for stream in probe.get("streams", [])}
+            streams = {
+                codec_type
+                for stream in probe.get("streams", [])
+                if isinstance(stream, dict)
+                and isinstance((codec_type := stream.get("codec_type")), str)
+            }
             actual = float(probe["format"]["duration"])
         except subprocess.TimeoutExpired as error:
             raise FFmpegError("ffprobe validation timed out", command=cmd,
@@ -184,6 +190,8 @@ class FFmpeg:
                               exit_code=error.returncode, stderr=str(error.stdout or error.stderr or "")) from error
         except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as error:
             raise FFmpegError(f"Invalid ffprobe result for {path}: {error}", command=cmd) from error
+        if not math.isfinite(actual):
+            raise FFmpegError(f"Invalid ffprobe duration for {path}: {actual}", command=cmd)
         return streams, actual
 
     def validate_audio(self, path: Path, expected_duration: float, tolerance: float = 0.25) -> float:

@@ -44,7 +44,8 @@ def check(response: httpx.Response) -> httpx.Response:
     if response.status_code < 400 and "json" not in response.headers.get("content-type", ""):
         return response
     try:
-        error = response.json().get("error")
+        payload = response.json()
+        error = payload.get("error") if isinstance(payload, dict) else None
     except ValueError:
         error = None
     if response.status_code >= 400 or error:
@@ -88,13 +89,24 @@ class OpenRouterLLM(LLMProvider):
         return body
 
     def _complete(self, request):
-        data = check(self.client.post("chat/completions", json=self.payload(request))).json()
+        response = check(self.client.post("chat/completions", json=self.payload(request)))
+        try:
+            data = response.json()
+        except ValueError as error:
+            raise OpenRouterError(None, "Response is not valid JSON") from error
+        if not isinstance(data, dict):
+            raise OpenRouterError(None, "Response JSON must be an object")
         choices = data.get("choices") or []
-        if not choices:
+        if not isinstance(choices, list) or not choices:
             raise OpenRouterError(None, "Response has no choices")
+        choice = choices[0]
+        if not isinstance(choice, dict) or not isinstance(choice.get("message"), dict):
+            raise OpenRouterError(None, "Response choice has no message")
         usage = data.get("usage") or {}
+        if not isinstance(usage, dict):
+            usage = {}
         return LLMResponse(
-            choices[0]["message"].get("content") or "",
+            choice["message"].get("content") or "",
             prompt_tokens=usage.get("prompt_tokens"), output_tokens=usage.get("completion_tokens"),
             thought_tokens=(usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
             total_tokens=usage.get("total_tokens"), cost=usage.get("cost"))

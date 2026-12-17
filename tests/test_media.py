@@ -1,3 +1,4 @@
+import json
 import subprocess
 import threading
 
@@ -47,6 +48,20 @@ def test_ffprobe_rejects_zero_duration(monkeypatch, tmp_path):
 
     with pytest.raises(FFmpegError, match="Invalid media duration"):
         FFmpeg().duration(video)
+
+
+def test_ffprobe_validation_rejects_non_finite_duration(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        subprocess,
+        "check_output",
+        lambda *args, **kwargs: json.dumps({
+            "streams": [{"codec_type": "audio"}, {"codec_type": None}],
+            "format": {"duration": "NaN"},
+        }),
+    )
+
+    with pytest.raises(FFmpegError, match="Invalid ffprobe duration"):
+        FFmpeg().validate_audio(tmp_path / "audio.wav", expected_duration=1.0)
 
 
 def test_ffmpeg_allocates_cpu_threads_per_worker(monkeypatch):

@@ -23,6 +23,14 @@ class Pcm:
     channels: int = 1
     width: int = 2
 
+    def __post_init__(self) -> None:
+        if self.rate < 1 or self.channels < 1 or self.width != 2:
+            raise ValueError(
+                f"PCM must be 16-bit with a positive rate and channel count: {self.format}"
+            )
+        if len(self.data) % self.frame_size:
+            raise ValueError("PCM data does not contain complete frames")
+
     @property
     def frame_size(self) -> int:
         return self.channels * self.width
@@ -37,8 +45,18 @@ class Pcm:
 
     @classmethod
     def from_wav(cls, payload: bytes) -> Pcm:
-        with wave.open(io.BytesIO(payload)) as w:
-            pcm = cls(w.readframes(w.getnframes()), w.getframerate(), w.getnchannels(), w.getsampwidth())
+        try:
+            with wave.open(io.BytesIO(payload)) as wav:
+                if wav.getcomptype() != "NONE":
+                    raise ValueError(f"Unsupported WAV compression: {wav.getcomptype()}")
+                pcm = cls(
+                    wav.readframes(wav.getnframes()),
+                    wav.getframerate(),
+                    wav.getnchannels(),
+                    wav.getsampwidth(),
+                )
+        except (EOFError, wave.Error) as error:
+            raise ValueError("Invalid WAV audio") from error
         if not pcm.data:
             raise ValueError("Audio clip contains no samples")
         return pcm

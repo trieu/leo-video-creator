@@ -78,6 +78,16 @@ def test_mismatched_audio_formats_are_rejected():
         Pcm.from_wav(wav_bytes(0.1, 24000)) + Pcm.from_wav(wav_bytes(0.1, 16000))
 
 
+def test_invalid_wav_has_clear_domain_error():
+    with pytest.raises(ValueError, match="Invalid WAV audio"):
+        Pcm.from_wav(b"not-a-wave-file")
+
+
+def test_pcm_rejects_incomplete_frames():
+    with pytest.raises(ValueError, match="complete frames"):
+        Pcm(data=b"\x00", rate=24000)
+
+
 def test_narration_language_must_match_job_language(tmp_path, request_factory):
     plan = responses()[NarrationPlan].model_copy(update={"language": "vi"})
     with pytest.raises(ValueError, match="does not match job language"):
