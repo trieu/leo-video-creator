@@ -185,6 +185,12 @@ with open_creator(
 
 The distribution includes PEP 561 typing markers for editor and static type-checker support.
 
+Detail scenes use classified fitting policies. Infographics, charts, screenshots, illustrations,
+and documents are contained without cropping; photography may use a controlled cover crop.
+`DETAIL_TITLE_ZONE`, `DETAIL_IMAGE_BOTTOM`, and `DETAIL_IMAGE_PADDING` configure the title,
+source-image, and subtitle-safe regions. Content-rich detail images are always rendered with a
+static camera to avoid zooming across their edges.
+
 Narration language is enforced from `JobSpec.language`, independently of OCR or image text.
 Provider prompts treat English or other source-language image text as evidence, not speech, and
 require numbers and units to be written in the target language. Before TTS, Vietnamese integer

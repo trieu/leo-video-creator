@@ -7,6 +7,15 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+ImageContentType = Literal[
+    "infographic",
+    "chart",
+    "screenshot",
+    "photography",
+    "illustration",
+    "document",
+]
+
 
 class Schema(BaseModel):
     """Strict base schema shared by persisted LLM responses."""
@@ -16,6 +25,9 @@ class Schema(BaseModel):
 class ImageFact(Schema):
     """Facts and text observed in one source image."""
     i: int = Field(description="Zero-based source image index")
+    content_type: ImageContentType = Field(
+        description="Visual content category used to choose a lossless fitting strategy",
+    )
     description: str = Field(description="Only visible content")
     readable_text: list[str] = Field(description="Exact readable text, empty when none")
     evidence: list[str] = Field(description="Verifiable facts visible in this image")
@@ -27,6 +39,21 @@ class VisionResult(Schema):
     """Structured image inventory and overall visual context."""
     image_facts: list[ImageFact]
     overall_visual_context: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def migrate_legacy_content_types(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+        facts = value.get("image_facts")
+        if not isinstance(facts, list):
+            return value
+        migrated = []
+        for fact in facts:
+            if isinstance(fact, dict) and "content_type" not in fact:
+                fact = {**fact, "content_type": "infographic"}
+            migrated.append(fact)
+        return {**value, "image_facts": migrated}
 
 
 class ContentResult(Schema):
@@ -114,9 +141,16 @@ class ImageAsset:
     api_path: Path
     width: int
     height: int
+    content_type: ImageContentType = "infographic"
 
     def manifest(self) -> dict:
-        return {"i": self.index, "name": self.name, "width": self.width, "height": self.height}
+        return {
+            "i": self.index,
+            "name": self.name,
+            "width": self.width,
+            "height": self.height,
+            "content_type": self.content_type,
+        }
 
 
 @dataclass(frozen=True)

@@ -5,6 +5,7 @@ import logging
 import re
 import shutil
 import subprocess
+from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -15,7 +16,7 @@ from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 from .config import SUPPORTED_EXTENSIONS, Settings
 from .jobs import SourceMetadata
 from .media import FFmpeg
-from .models import ImageAsset, VisualScene
+from .models import ImageAsset, ImageContentType, VisualScene
 from .text import wrap
 
 log = logging.getLogger(__name__)
@@ -57,6 +58,67 @@ class ImageLibrary:
         if not assets:
             log.warning("No images supplied: visuals will be concept cards only")
         return assets
+
+
+@dataclass(frozen=True)
+class FrameBox:
+    """Pixel rectangle within a rendered frame."""
+
+    left: int
+    top: int
+    right: int
+    bottom: int
+
+    @property
+    def size(self) -> tuple[int, int]:
+        return self.right - self.left, self.bottom - self.top
+
+
+@dataclass(frozen=True)
+class DetailLayout:
+    """Non-overlapping title, source image, and subtitle safe zones."""
+
+    frame_size: tuple[int, int]
+    title: FrameBox
+    source: FrameBox
+    subtitle: FrameBox
+
+
+class ImageFitStrategy(ABC):
+    """Places one source image inside a constrained target box."""
+
+    @abstractmethod
+    def place(self, image: Image.Image, size: tuple[int, int]) -> Image.Image: ...
+
+
+class ContainFitStrategy(ImageFitStrategy):
+    """Preserve every source edge and the original aspect ratio."""
+
+    def place(self, image: Image.Image, size: tuple[int, int]) -> Image.Image:
+        fitted = ImageOps.contain(image, size, Image.Resampling.LANCZOS)
+        if fitted.width < 1 or fitted.height < 1:
+            raise ValueError("Image cannot fit into the requested safe zone")
+        return fitted
+
+
+class CoverFitStrategy(ImageFitStrategy):
+    """Controlled crop for decorative or photographic imagery."""
+
+    def place(self, image: Image.Image, size: tuple[int, int]) -> Image.Image:
+        fitted = ImageOps.fit(image, size, Image.Resampling.LANCZOS)
+        if fitted.width < 1 or fitted.height < 1:
+            raise ValueError("Image cannot fit into the requested safe zone")
+        return fitted
+
+
+FIT_STRATEGIES: dict[ImageContentType, ImageFitStrategy] = {
+    "infographic": ContainFitStrategy(),
+    "chart": ContainFitStrategy(),
+    "screenshot": ContainFitStrategy(),
+    "photography": CoverFitStrategy(),
+    "illustration": ContainFitStrategy(),
+    "document": ContainFitStrategy(),
+}
 
 
 class FontProvider:
@@ -118,22 +180,59 @@ class FrameComposer:
         self.settings, self.fonts = settings, fonts
         self.size = (settings.width, settings.height)
 
-    def image_background(self, source: Path) -> Image.Image:
-        """Fill the frame if little is lost; otherwise show the whole image over a blurred copy."""
+    def detail_layout(self, content_type: ImageContentType) -> DetailLayout:
+        """Calculate separate, non-overlapping detail-scene safe zones."""
+        width, height = self.size
+        padding = int(width * self.settings.detail_image_padding)
+        title_bottom = int(height * self.settings.detail_title_zone)
+        source_bottom = int(height * self.settings.detail_image_bottom)
+        source = FrameBox(padding, title_bottom, width - padding, source_bottom)
+        subtitle = FrameBox(
+            padding,
+            source_bottom,
+            width - padding,
+            height,
+        )
+        title = FrameBox(padding, int(height * 0.035), width - padding, source.top)
+        if content_type == "photography":
+            source = FrameBox(
+                0,
+                int(height * 0.18),
+                width,
+                source_bottom,
+            )
+        if not (title.bottom <= source.top and source.bottom <= subtitle.top):
+            raise ValueError("Detail layout zones overlap")
+        return DetailLayout(self.size, title, source, subtitle)
+
+    def image_background(
+        self,
+        source: Path,
+        content_type: ImageContentType = "infographic",
+    ) -> Image.Image:
+        """Fit classified content into dedicated safe zones without distortion."""
         s = self.settings
         w, h = s.width * s.supersample, s.height * s.supersample
         image = open_upright(source)
-        ratio = (image.width / image.height) / (w / h)
-        if min(ratio, 1 / ratio) >= 0.8:
-            return ImageOps.fit(image, (w, h), Image.Resampling.LANCZOS)
-        small = ImageOps.fit(image, (max(2, s.width // 8), max(2, s.height // 8)))
+        layout = self.detail_layout(content_type)
+        scale_x, scale_y = w / s.width, h / s.height
+        box = FrameBox(
+            round(layout.source.left * scale_x),
+            round(layout.source.top * scale_y),
+            round(layout.source.right * scale_x),
+            round(layout.source.bottom * scale_y),
+        )
+        small = ImageOps.fit(image, (max(2, w // 8), max(2, h // 8)))
         backdrop = small.filter(ImageFilter.GaussianBlur(6)).resize((w, h), Image.Resampling.BICUBIC)
-        backdrop = ImageEnhance.Brightness(backdrop).enhance(0.45)
-        # Safe area: below the title panel, above the subtitles, with room for camera motion.
-        subtitle_top = 1 - (s.subtitle_margin_v / 1920) - 3 * s.subtitle_font_size / 1920
-        top, bottom = int(h * 0.25), int(h * max(0.62, min(0.92, subtitle_top)))
-        front = ImageOps.contain(image, (int(w * 0.85), bottom - top), Image.Resampling.LANCZOS)
-        backdrop.paste(front, ((w - front.width) // 2, top + (bottom - top - front.height) // 2))
+        backdrop = ImageEnhance.Brightness(backdrop).enhance(0.32)
+        front = FIT_STRATEGIES[content_type].place(image, box.size)
+        backdrop.paste(
+            front,
+            (
+                box.left + (box.size[0] - front.width) // 2,
+                box.top + (box.size[1] - front.height) // 2,
+            ),
+        )
         return backdrop
 
     def card_background(self) -> Image.Image:
@@ -221,23 +320,32 @@ class FrameComposer:
         unit = min(h, w * 16 // 9)
         overlay = Image.new("RGBA", self.size, (0, 0, 0, 0))
         draw = ImageDraw.Draw(overlay)
-        panel = int(h * 0.27)
+        panel = int(h * self.settings.detail_title_zone)
         for y in range(panel):
             draw.line((0, y, w, y), fill=(0, 0, 0, int(200 * (1 - y / panel))))
-        margin, y = int(w * 0.065), int(h * 0.045)
+        margin, y = int(w * self.settings.detail_image_padding), int(h * 0.035)
         if scene.highlight:
-            font = self.fonts.get(max(10, int(unit * 0.025)))
+            font = self.fonts.get(max(10, int(unit * 0.018)))
             text = self._lines(draw, scene.highlight, font, w - 2 * margin - 24, 1)
             if text:
                 box = draw.textbbox((margin + 12, y), text[0], font=font)
                 draw.rounded_rectangle((margin, box[1] - 10, box[2] + 12, box[3] + 10), radius=12,
                                        fill=(255, 255, 255, 40))
                 draw.text((margin + 12, y), text[0], font=font, fill=(255, 230, 130, 255))
-                y = box[3] + int(unit * 0.025)
-        for text, size, bold, color in ((scene.title, 0.045, True, "white"),
-                                        (scene.caption, 0.024, False, (240, 240, 240, 255))):
+                y = box[3] + int(unit * 0.012)
+        for text, size, bold, color, lines in (
+            (scene.title, 0.036, True, "white", 2),
+            (scene.caption, 0.018, False, (240, 240, 240, 255), 1),
+        ):
             font = self.fonts.get(max(10, int(unit * size)), bold)
-            y = self._block(draw, self._lines(draw, text, font, w - 2 * margin, 2), font, margin, y, color)
+            y = self._block(
+                draw,
+                self._lines(draw, text, font, w - 2 * margin, lines),
+                font,
+                margin,
+                y,
+                color,
+            )
         return overlay
 
     def card_overlay(self, scene: VisualScene) -> Image.Image:
@@ -420,8 +528,17 @@ class SceneRenderer:
         if scene.visual_type == "image":
             if scene.image_index is None:
                 raise ValueError("Image visuals require image_index")
-            background = self.composer.image_background(images[scene.image_index].path)
-            overlay, motion = self.composer.title_overlay(scene), MOTIONS[scene.motion]
+            asset = images[scene.image_index]
+            background = self.composer.image_background(
+                asset.path,
+                asset.content_type,
+            )
+            motion = (
+                MOTIONS["static"]
+                if asset.content_type != "photography"
+                else MOTIONS[scene.motion]
+            )
+            overlay = self.composer.title_overlay(scene)
         else:
             background = self.composer.card_background()
             overlay, motion = self.composer.card_overlay(scene), MOTIONS["static"]

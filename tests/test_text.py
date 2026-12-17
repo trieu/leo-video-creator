@@ -41,7 +41,8 @@ def test_localize_spoken_numbers_only_changes_supported_locale():
 @pytest.mark.parametrize("text,expected", [
     ("Tăng 7.7 điểm", "Tăng bảy phẩy bảy điểm"),
     ("Khoảng 3,5 lần", "Khoảng ba phẩy năm lần"),
-    ("Giai đoạn 2027-2032", "Giai đoạn hai nghìn hai mươi bảy-hai nghìn ba mươi hai"),
+    ("Giai đoạn 2027-2032", "Giai đoạn hai nghìn không trăm hai mươi bảy đến hai nghìn không trăm ba mươi hai"),
+    ("Có tám-mươi-hai phần trăm", "Có tám mươi hai phần trăm"),
 ])
 def test_localize_vietnamese_numbers_in_common_metric_forms(text, expected):
     assert localize_spoken_numbers(text, "vi") == expected

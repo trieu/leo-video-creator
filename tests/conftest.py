@@ -80,10 +80,12 @@ def responses() -> dict:
     return {
         VisionResult: VisionResult(overall_visual_context="c", image_facts=[
             ImageFact(
-                i=0, description="d", readable_text=[], evidence=[], concepts=[], quality="good"
+                i=0, content_type="infographic", description="d",
+                readable_text=[], evidence=[], concepts=[], quality="good",
             ),
             ImageFact(
-                i=1, description="d2", readable_text=[], evidence=[], concepts=[], quality="good"
+                i=1, content_type="infographic", description="d2",
+                readable_text=[], evidence=[], concepts=[], quality="good",
             ),
         ]),
         ContentResult: ContentResult(central_topic="t", learning_objective="o", key_messages=[], verified_facts=[],

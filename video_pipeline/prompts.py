@@ -403,7 +403,10 @@ Topic: {self.request.topic}
 Keywords: {list(self.request.keywords)}
 Content strategy: {self.strategy.content.vision}
 Describe only visible content, transcribe legible text exactly, and identify useful concepts without
-inferring unseen facts. Return one record per image in input order.
+inferring unseen facts. Classify each image as one of infographic, chart, screenshot, photography,
+illustration, or document. Use chart for axis/legend/data plots, infographic for designed explanatory
+graphics, screenshot for software/UI captures, photography for camera imagery, illustration for drawn
+art, and document for text-heavy pages. Return one record per image in input order.
 Manifest: {to_json([asset.manifest() for asset in self.assets])}"""
 
 

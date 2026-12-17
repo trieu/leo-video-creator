@@ -254,6 +254,23 @@ class VideoPipeline:
         keys = []
         with self.workdir() as work:
             images = self.images(work)
+            vision = self.load("analyze_images", VisionResult)
+            classifications = {
+                fact.i: fact.content_type
+                for fact in vision.image_facts
+            }
+            images = [
+                ImageAsset(
+                    image.index,
+                    image.name,
+                    image.path,
+                    image.api_path,
+                    image.width,
+                    image.height,
+                    classifications.get(image.index, "infographic"),
+                )
+                for image in images
+            ]
             render_jobs = []
             for i, segment in enumerate(narration.segments, 1):
                 keys.append(self.key(f"render/visual_{i:03d}.mp4"))

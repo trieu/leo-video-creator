@@ -25,6 +25,11 @@ _SCRIPT_MARKERS = {
 Span = tuple[int, int]
 _NUMBER_TOKEN = re.compile(r"(?<!\w)([+-]?\d+(?:[.,]\d+)?)(%?)(?!\w)")
 _VI_DIGITS = ("không", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín")
+_VI_NUMBER_WORD = (
+    "không|một|mốt|hai|ba|bốn|năm|lăm|sáu|bảy|tám|chín|mười|mươi|"
+    "trăm|nghìn|triệu|tỷ|lẻ|phẩy"
+)
+_VI_HYPHENATED_NUMBER = re.compile(rf"\b(?:{_VI_NUMBER_WORD})(?:-(?:{_VI_NUMBER_WORD}))+\b")
 
 
 def _vietnamese_below_thousand(value: int) -> str:
@@ -70,8 +75,10 @@ def _vietnamese_integer(value: int) -> str:
             if words:
                 skipped_group = True
             continue
-        if skipped_group or (words and group < 10):
-            words.extend(("không trăm", "lẻ"))
+        if skipped_group or (words and group < 100):
+            words.append("không trăm")
+            if group < 10:
+                words.append("lẻ")
         words.append(_vietnamese_below_thousand(group))
         if units[index]:
             words.append(units[index])
@@ -93,6 +100,12 @@ def localize_spoken_numbers(text: str, language: str) -> str:
     if language.casefold() != "vi":
         return text
 
+    text = re.sub(
+        r"(?<!\w)([+-]?\d+(?:[.,]\d+)?)\s*[-–—]\s*([+-]?\d+(?:[.,]\d+)?)(?!\w)",
+        r"\1 đến \2",
+        text,
+    )
+
     def replace(match: re.Match[str]) -> str:
         raw = match.group(1).replace(",", ".")
         whole, separator, fraction = raw.partition(".")
@@ -102,7 +115,8 @@ def localize_spoken_numbers(text: str, language: str) -> str:
             spoken = f"{spoken} phẩy {decimal_words}"
         return f"{spoken} phần trăm" if match.group(2) else spoken
 
-    return _NUMBER_TOKEN.sub(replace, text)
+    text = _NUMBER_TOKEN.sub(replace, text)
+    return _VI_HYPHENATED_NUMBER.sub(lambda match: match.group().replace("-", " "), text)
 
 
 def normalize(text: str) -> str:

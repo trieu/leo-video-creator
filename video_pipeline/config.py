@@ -149,6 +149,9 @@ class Settings:
     subtitle_font_size: int = 72
     subtitle_margin_v: int = 120
     subtitle_outline: int = 5
+    detail_title_zone: float = 0.22
+    detail_image_bottom: float = 0.80
+    detail_image_padding: float = 0.055
     card_font_path: str = ""
     supersample: int = 2
     overlay_fade: float = 0.35
@@ -161,6 +164,14 @@ class Settings:
     def __post_init__(self) -> None:
         if self.width < 64 or self.height < 64 or self.width % 2 or self.height % 2:
             raise ValueError("VIDEO_WIDTH and VIDEO_HEIGHT must be even numbers >= 64")
+        if not (
+            0.12 <= self.detail_title_zone < self.detail_image_bottom <= 0.90
+            and 0 <= self.detail_image_padding <= 0.15
+        ):
+            raise ValueError(
+                "Detail layout requires 0.12 <= detail_title_zone < detail_image_bottom "
+                "<= 0.90 and detail_image_padding between 0 and 0.15"
+            )
         if (self.fps < 1 or self.supersample < 1 or self.tts_concurrency < 1
                 or self.max_retries < 1 or self.anthropic_max_tokens < 1
                 or self.final_scene_seconds <= 0

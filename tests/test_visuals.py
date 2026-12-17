@@ -6,8 +6,16 @@ from PIL import Image, ImageDraw
 
 from video_pipeline.config import Settings
 from video_pipeline.jobs import SourceMetadata
-from video_pipeline.models import VisualScene
-from video_pipeline.visuals import MOTIONS, FontProvider, FrameComposer, ImageLibrary
+from video_pipeline.media import FFmpeg
+from video_pipeline.models import ImageAsset, VisualScene
+from video_pipeline.visuals import (
+    FIT_STRATEGIES,
+    MOTIONS,
+    FontProvider,
+    FrameComposer,
+    ImageLibrary,
+    SceneRenderer,
+)
 
 
 def test_wide_image_is_contained_not_cropped(tmp_path):
@@ -20,6 +28,119 @@ def test_wide_image_is_contained_not_cropped(tmp_path):
     colours = {c for _, c in frame.getcolors(frame.width * frame.height)}
     assert frame.size == (540, 960)
     assert (255, 0, 0) in colours and (0, 0, 255) in colours
+
+
+@pytest.mark.parametrize("size", [(1600, 900), (900, 1600), (1000, 1000)])
+@pytest.mark.parametrize("content_type", ["infographic", "chart", "screenshot", "document"])
+def test_content_rich_images_are_fully_contained(tmp_path, size, content_type):
+    image = Image.new("RGB", size, "white")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((0, 0, max(1, size[0] // 20), size[1]), fill=(255, 0, 0))
+    draw.rectangle((size[0] - max(1, size[0] // 20), 0, size[0], size[1]), fill=(0, 0, 255))
+    path = tmp_path / "content.png"
+    image.save(path)
+    settings = Settings(width=540, height=960, supersample=1)
+    composer = FrameComposer(settings, FontProvider("en"))
+
+    frame = composer.image_background(path, content_type)
+    layout = composer.detail_layout(content_type)
+    crop = frame.crop((layout.source.left, layout.source.top, layout.source.right, layout.source.bottom))
+    colours = {colour for _, colour in crop.getcolors(crop.width * crop.height)}
+
+    assert frame.size == composer.size
+    assert (255, 0, 0) in colours and (0, 0, 255) in colours
+
+
+def test_detail_layout_has_non_overlapping_title_source_and_subtitle_zones():
+    settings = Settings(width=540, height=960)
+    layout = FrameComposer(settings, FontProvider("en")).detail_layout("infographic")
+
+    assert layout.title.bottom <= layout.source.top
+    assert layout.source.bottom <= layout.subtitle.top
+    assert layout.source.left > 0 and layout.source.right < settings.width
+    assert layout.subtitle.top >= int(settings.height * 0.75)
+
+
+def test_long_vietnamese_detail_text_stays_in_title_zone():
+    settings = Settings(width=540, height=960, supersample=1)
+    composer = FrameComposer(settings, FontProvider("vi"))
+    scene = VisualScene(
+        segment_id=2,
+        visual_type="image",
+        image_index=0,
+        title=(
+            "Bảy trong mười kỹ năng hàng đầu là phi kỹ thuật và con người "
+            "vẫn giữ vai trò trung tâm"
+        ),
+        caption=(
+            "AI literacy phải đi cùng tư duy phản biện, khả năng thích nghi "
+            "và hợp tác để tạo giá trị bền vững."
+        ),
+        highlight="phi kỹ thuật",
+        motion="static",
+        visual_reason="Long translated text must fit without covering the source image.",
+    )
+
+    overlay = composer.title_overlay(scene)
+    layout = composer.detail_layout("infographic")
+
+    assert overlay.getbbox() is not None
+    assert overlay.getbbox()[3] <= layout.title.bottom
+
+
+def test_photography_uses_cover_but_information_types_use_contain():
+    image = Image.new("RGB", (1600, 900), "white")
+
+    photo = FIT_STRATEGIES["photography"].place(image, (400, 500))
+    infographic = FIT_STRATEGIES["infographic"].place(image, (400, 500))
+
+    assert photo.size == (400, 500)
+    assert infographic.size == (400, 225)
+
+
+@pytest.mark.integration
+def test_rendered_detail_video_frame_preserves_chart_edges(tmp_path):
+    settings = Settings(
+        width=540,
+        height=960,
+        supersample=1,
+        overlay_fade=0,
+        fps=10,
+    )
+    source = tmp_path / "chart.png"
+    image = Image.new("RGB", (1200, 1000), "white")
+    image.paste((255, 0, 0), (0, 0, 80, 1000))
+    image.paste((0, 0, 255), (1120, 0, 1200, 1000))
+    image.save(source)
+    asset = ImageAsset(0, source.name, source, source, 1200, 1000, "chart")
+    scene = VisualScene(
+        segment_id=2,
+        visual_type="image",
+        image_index=0,
+        title="Biểu đồ kỹ năng năm 2032",
+        caption="Toàn bộ giá trị và nhãn được giữ nguyên.",
+        highlight="77 điểm",
+        motion="zoom_in",
+        visual_reason="The chart directly supports the spoken values and labels.",
+    )
+    ffmpeg = FFmpeg()
+    ffmpeg.require()
+    video = SceneRenderer(
+        settings,
+        FrameComposer(settings, FontProvider("vi")),
+        ffmpeg,
+        SourceMetadata.load(),
+    ).render(scene, [asset], 20, 2, tmp_path)
+    frame_path = tmp_path / "frame.png"
+    ffmpeg.run([
+        "-ss", "1", "-i", str(video), "-frames:v", "1", "-y", str(frame_path)
+    ], label="extract detail regression frame")
+    frame = Image.open(frame_path).convert("RGB").resize((108, 192))
+    pixels = list(frame.get_flattened_data())
+
+    assert any(red > 150 and green < 80 and blue < 80 for red, green, blue in pixels)
+    assert any(blue > 150 and red < 80 and green < 80 for red, green, blue in pixels)
+    assert frame.size == (108, 192)
 
 
 def test_exif_rotation_and_natural_order(tmp_path):
