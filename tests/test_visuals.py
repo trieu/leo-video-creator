@@ -203,6 +203,26 @@ def test_card_layout_preserves_full_long_title():
     assert scale <= 1
 
 
+def test_mobile_summary_card_keeps_text_out_of_subtitle_zone():
+    settings = Settings(width=270, height=480, supersample=1)
+    composer = FrameComposer(settings, FontProvider("en"))
+    scene = VisualScene(
+        segment_id=4,
+        visual_type="text_card",
+        image_index=None,
+        title="Three key ideas",
+        caption="Unify context, improve decisions, then act.",
+        highlight="Customer 360",
+        motion="static",
+        visual_reason="A mobile-first summary card with one dominant headline.",
+    )
+
+    overlay = composer.card_overlay(scene)
+
+    assert overlay.getbbox() is not None
+    assert overlay.getbbox()[3] <= int(settings.height * 0.64)
+
+
 def test_card_layout_rejects_unrenderable_text():
     settings = Settings(width=120, height=240, supersample=1)
     composer = FrameComposer(settings, FontProvider("en"))

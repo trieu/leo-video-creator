@@ -118,6 +118,20 @@ def test_cli_accepts_content_and_distribution_strategies(tmp_path):
 
     assert fields["content_type"] == "documentary"
     assert fields["distribution_type"] == "short_form"
+    assert fields["summary_enabled"] is True
+
+
+def test_cli_can_disable_summary_section(tmp_path):
+    (tmp_path / "a.png").write_bytes(b"png")
+    args = build_parser().parse_args([
+        "--input-dir", str(tmp_path),
+        "--topic", "No summary",
+        "--no-summary",
+    ])
+
+    fields = read_inputs(args)
+
+    assert fields["summary_enabled"] is False
 
 
 @pytest.mark.parametrize("flag", ["--force", "--overwrite", "-f"])

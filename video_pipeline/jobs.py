@@ -22,7 +22,7 @@ from .config import (
     normalize_language,
 )
 
-PIPELINE_VERSION = "16"  # bump when a code change should produce new videos for old inputs
+PIPELINE_VERSION = "18"  # bump when a code change should produce new videos for old inputs
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SOURCE_METADATA = PROJECT_ROOT / "sample/input/source-metadata.json"
 
@@ -137,6 +137,7 @@ class PipelineRequest(SourceMetadata):
         default="learning",
     )
     distribution_type: DistributionType = "long_form"
+    summary_enabled: StrictBool = True
     language: StrictStr = "vi"
     voice: StrictStr | None = None
     provider: AIProviderName | None = None
@@ -227,6 +228,7 @@ class JobSpec(BaseModel):
     keywords: tuple[str, ...] = ()
     content_type: ContentType = "learning"
     distribution_type: DistributionType = "long_form"
+    summary_enabled: StrictBool = True
     language: str = "vi"
     voice: str = "Kore"
     source_notes: str = ""

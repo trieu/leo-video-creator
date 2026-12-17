@@ -19,8 +19,12 @@ from video_pipeline.jobs import JobSpec
 from video_pipeline.models import (
     ContentResult,
     ImageFact,
+    KeyTakeaway,
+    KeyTakeawayResult,
     NarrationPlan,
     NarrationSegment,
+    SummaryPlan,
+    SummaryScene,
     VisionResult,
     VisualPlan,
     VisualScene,
@@ -67,6 +71,7 @@ def segment(i: int) -> NarrationSegment:
     return NarrationSegment(segment_id=i, section="s", purpose="hook" if i == 1 else "explain", key_idea="k",
                             narration=f"Customer three sixty unifies data. This is part {ordinal}.",
                             emphasis_words=["Customer three sixty"],
+                            duration=None,
                             source_image_index=None if i == 1 else i - 2)
 
 
@@ -77,6 +82,85 @@ def scene(i: int, kind: str = "text_card", index=None, motion: str = "static") -
 
 
 def responses() -> dict:
+    takeaways = KeyTakeawayResult(
+        ideas=[
+            KeyTakeaway(
+                rank=1,
+                title="Unified customer context",
+                explanation="A shared profile connects the supplied customer data.",
+                highlight="Customer 360",
+                evidence=["The supplied brief states that customer data becomes one shared view."],
+                claim_type="fact",
+            ),
+            KeyTakeaway(
+                rank=2,
+                title="Context improves decisions",
+                explanation="The shared view supports more consistent customer decisions.",
+                highlight="Consistent decisions",
+                evidence=["The supplied brief links unified context to decision consistency."],
+                claim_type="interpretation",
+            ),
+            KeyTakeaway(
+                rank=3,
+                title="Start with one trusted view",
+                explanation="A practical starting point is a trusted customer profile.",
+                highlight="Trusted profile",
+                evidence=["The supplied learning objective emphasizes a unified profile."],
+                claim_type="interpretation",
+            ),
+        ],
+        evidence_gaps=[],
+    )
+    summary = SummaryPlan(
+        enabled=True,
+        language="en",
+        scenes=[
+            SummaryScene(
+                scene_number=1,
+                title="Three key ideas",
+                caption="Unify context, improve decisions, then act.",
+                highlight="Customer 360",
+                visual_prompt="A centered three-part vertical hierarchy with one large headline and clear icon space.",
+                narration="Unified context supports clearer and more consistent customer decisions.",
+                duration=8.0,
+                takeaway_rank=None,
+                evidence_gap=False,
+            ),
+            SummaryScene(
+                scene_number=2,
+                title="Unify customer context",
+                caption="One trusted profile connects the supplied data.",
+                highlight="Customer 360",
+                visual_prompt="A large profile node connects small evidence cards in a clean 9:16 composition.",
+                narration="Customer three sixty creates one trusted view of the supplied customer data.",
+                duration=8.0,
+                takeaway_rank=1,
+                evidence_gap=False,
+            ),
+            SummaryScene(
+                scene_number=3,
+                title="Improve decision consistency",
+                caption="Shared context helps teams decide consistently.",
+                highlight="Consistent decisions",
+                visual_prompt="A balanced comparison shows shared context leading to aligned decisions.",
+                narration="A shared customer context supports more consistent decisions.",
+                duration=8.0,
+                takeaway_rank=2,
+                evidence_gap=False,
+            ),
+            SummaryScene(
+                scene_number=4,
+                title="Build a trusted profile",
+                caption="Start with one reliable customer view.",
+                highlight="Trusted profile",
+                visual_prompt="A single verified profile card anchors the mobile frame without dense detail.",
+                narration="Start with one trusted customer profile as the practical next step.",
+                duration=8.0,
+                takeaway_rank=3,
+                evidence_gap=False,
+            ),
+        ],
+    )
     return {
         VisionResult: VisionResult(overall_visual_context="c", image_facts=[
             ImageFact(
@@ -88,10 +172,23 @@ def responses() -> dict:
                 readable_text=[], evidence=[], concepts=[], quality="good",
             ),
         ]),
-        ContentResult: ContentResult(central_topic="t", learning_objective="o", key_messages=[], verified_facts=[],
-                                     interpretations=[], missing_evidence=[], narrative_arc=[], closing_takeaway="c"),
+        ContentResult: ContentResult(
+            central_topic="t",
+            learning_objective="o",
+            key_messages=[
+                "Unified customer context supports consistent decisions.",
+                "A trusted profile is a practical starting point.",
+            ],
+            verified_facts=["The supplied content describes a shared customer view."],
+            interpretations=["A shared view can improve decision consistency."],
+            missing_evidence=[],
+            narrative_arc=["Unify context.", "Improve decisions."],
+            closing_takeaway="Build a trusted customer profile.",
+        ),
         NarrationPlan: NarrationPlan(title="t", thesis="t", language="en", final_recap="r",
                                      segments=[segment(1), segment(2), segment(3)]),
+        KeyTakeawayResult: takeaways,
+        SummaryPlan: summary,
         VisualPlan: VisualPlan(style="s", scenes=[scene(1), scene(2, "image", 0),
                                                   scene(3, "image", 1, "pan_left")]),
     }
@@ -104,7 +201,7 @@ class FakeLLM(LLMProvider):
 
     def __init__(self, table=None):
         super().__init__("llm")
-        self.table, self.prompts = table or responses(), []
+        self.table, self.prompts, self.requests = table or responses(), [], []
 
     @classmethod
     def from_settings(cls, settings):
@@ -112,9 +209,17 @@ class FakeLLM(LLMProvider):
 
     def _complete(self, request):
         self.prompts.append(request.prompt)
+        self.requests.append(request)
         answer = self.table[request.schema]
         if isinstance(answer, list):
             answer = answer.pop(0)
+        if request.schema is VisionResult and len(request.images) == 1:
+            index = int(request.images[0].stem.rsplit("_", 1)[-1])
+            answer = answer.model_copy(deep=True)
+            answer.image_facts = [
+                fact.model_copy(update={"i": index})
+                for fact in answer.image_facts[:1]
+            ]
         return LLMResponse(answer if isinstance(answer, str) else answer.model_dump_json(), total_tokens=1)
 
 

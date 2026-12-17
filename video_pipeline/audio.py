@@ -130,7 +130,7 @@ class NarrationBuilder:
                 track = clip if track is None else track + clip
             if track is None:
                 raise ValueError(f"Segment {planned.segment_id} has no speakable text")
-            minimum = self.settings.min_scene
+            minimum = max(self.settings.min_scene, planned.duration or 0.0)
             if planned.segment_id == 1:
                 minimum = max(minimum, 5.0)
             track += track.silence(max(self.settings.scene_tail, minimum - track.duration))

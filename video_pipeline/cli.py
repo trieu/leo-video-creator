@@ -30,6 +30,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--content-type", dest="content_type", choices=CONTENT_TYPES)
     p.add_argument("--distribution-type", dest="distribution_type",
                    choices=DISTRIBUTION_TYPES)
+    p.add_argument("--no-summary", dest="summary_enabled", action="store_false", default=None,
+                   help="disable the four-scene key-takeaways section")
     p.add_argument("--language", choices=[*LANGUAGES, *LANGUAGE_ALIASES], type=normalize_language)
     p.add_argument("--voice")
     p.add_argument("--music", "--background-music", type=Path,
@@ -99,6 +101,8 @@ def resolve_request(args: argparse.Namespace) -> argparse.Namespace:
         cli_overrides["content_type"] = resolved.content_type
     if resolved.distribution_type is not None:
         cli_overrides["distribution_type"] = resolved.distribution_type
+    if resolved.summary_enabled is not None:
+        cli_overrides["summary_enabled"] = resolved.summary_enabled
     if resolved.language is not None:
         cli_overrides["language"] = normalize_language(resolved.language)
     if resolved.music is not None:
@@ -117,6 +121,7 @@ def resolve_request(args: argparse.Namespace) -> argparse.Namespace:
     resolved.output = request.output
     resolved.content_type = request.content_type
     resolved.distribution_type = request.distribution_type
+    resolved.summary_enabled = request.summary_enabled
     resolved.language = request.language
     resolved.voice = request.voice
     resolved.music = Path(request.background_music) if request.background_music else None
@@ -144,6 +149,7 @@ def request_from_pipeline(request: PipelineRequest) -> VideoJobRequest:
         source_notes=request.source_notes,
         content_type=request.content_type,
         distribution_type=request.distribution_type,
+        summary_enabled=request.summary_enabled,
         language=request.language,
         voice=request.voice,
         source_metadata=request.source_metadata,

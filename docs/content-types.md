@@ -29,7 +29,8 @@ Each strategy supplies dedicated guidance to:
 1. vision analysis;
 2. content enrichment;
 3. audio-first narration;
-4. visual planning.
+4. visual planning;
+5. key-idea extraction and summary prioritization.
 
 The strategy constrains how a video is shaped. It never authorizes the model to fill evidence gaps.
 
@@ -75,18 +76,22 @@ The opening must earn attention without sensationalism, unsupported certainty, o
 infographic. Product images, logos, interfaces, offers, news images, and CTAs are deliberately
 excluded from scene 1 when those details are relevant to the selected strategy.
 
-When source images are supplied, the video uses exactly three visual layout types:
+When source images are supplied, the video uses these presentation sections:
 
 1. **Opening:** scene 1 is a meaningful text-only hook with a specific title and supporting caption.
 2. **Details:** each supplied source image receives exactly one explanation scene, in input order,
    with concise title, caption, highlight, and the matching narration segment.
-3. **Final:** the renderer creates a separate closing title/CTA card; it is not part of the visual
+3. **Summary:** four 9:16 text-card scenes appear before the closing card: one overview followed by
+   one scene for each ranked key idea. Missing evidence is stated explicitly rather than fabricated.
+4. **Final:** the renderer creates a separate closing title/CTA card; it is not part of the visual
    model plan.
 
 For three input images, the narration plan therefore contains four segments:
-one opening plus three image-explanation segments. Generic text-card detail scenes and image reuse
-are rejected when image inputs exist. Images are assigned by evidence relevance, not alphabetical
-file order; visible figures and labels in scene text must occur in the selected image.
+one opening plus three image-explanation segments. The separate summary plan adds four more
+text-card segments, followed by the renderer-owned closing card. Generic text-card detail scenes
+and image reuse are rejected when image inputs exist. Images are assigned by evidence relevance,
+not alphabetical file order; visible figures and labels in scene text must occur in the selected
+image.
 
 ## Distribution formats
 
@@ -100,7 +105,10 @@ Any content strategy can be combined with either distribution format. For exampl
 `news_analysis + long_form` creates a complete factual analysis.
 
 The segment range is a validation boundary. The generation target is the preferred shape in the
-prompt, not a guarantee that every accepted job uses the exact middle of the range.
+prompt, not a guarantee that every accepted job uses the exact middle of the range. These limits
+apply to editorial narration, including the opening and image-detail segments. They do not include
+the four summary segments or the non-narrated closing card. Results report opening, editorial
+content, summary, closing, and total rendered scene counts separately.
 
 For short-form videos, the pipeline selects the most important supported points instead of forcing
 every strategy element into the limited runtime. A hook, CTA, example, risk analysis, chronology,
@@ -202,6 +210,7 @@ image files into the request and sorts them by name for deterministic submission
 | `keywords` | `tuple[str, ...]` | `()` | Optional terms that guide fact selection. |
 | `content_type` | enum | `learning` | Selects the editorial strategy. |
 | `distribution_type` | enum | `long_form` | Controls pacing and visual density. |
+| `summary_enabled` | `bool` | `true` | Generate the four-scene key-takeaways section; use CLI `--no-summary` to disable. |
 | `language` | `str` | `vi` | Narration and scene language; `vn` is normalized to `vi`. |
 | `source_notes` | `str` | `""` | Source context or constraints with high prompt priority. |
 | `voice` | `str \| null` | `null` | Optional provider-specific voice override. |

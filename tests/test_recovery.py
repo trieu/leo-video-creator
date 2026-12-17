@@ -50,14 +50,14 @@ def test_failed_job_resumes_without_repeating_ai_calls(env):
     with pytest.raises(RuntimeError, match="provider down"):
         env.service().execute(record.job_id)
     assert env.jobs.get(record.job_id).status == "failed"
-    assert len(env.llm.prompts) == 4 and not env.tts.calls
+    assert len(env.llm.prompts) == 7 and not env.tts.calls
 
     snapshot = env.service().pipeline(JobSpec.model_validate(record.spec)).build_graph(env.saver).get_state(
         {"configurable": {"thread_id": record.job_id}})
     assert snapshot.next == ("plan_visuals",)          # LangGraph checkpoint points at the failed node
 
     env.service().execute(record.job_id)
-    assert len(env.llm.prompts) == 5                   # only plan_visuals ran again
+    assert len(env.llm.prompts) == 8                   # only plan_visuals ran again
     done = env.jobs.get(record.job_id)
     assert done.status == "succeeded" and done.attempts == 2 and done.error is None
 
@@ -78,7 +78,7 @@ def test_render_resumes_scene_by_scene_and_tts_is_not_repeated(env, monkeypatch)
         env.service().execute(record.job_id)
     llm_calls, tts_calls = len(env.llm.prompts), len(env.tts.calls)
     env.service().execute(record.job_id)
-    assert rendered == [1, 2, 3, 3]
+    assert rendered == [1, 2, 3, 4, 5, 6, 7, 3]
     assert (len(env.llm.prompts), len(env.tts.calls)) == (llm_calls, tts_calls)
 
 
@@ -107,7 +107,7 @@ def test_changed_stage_invalidates_only_downstream_work(env):
     env.jobs.update(record.job_id, status="queued", result=None)
 
     env.service().execute(record.job_id)
-    assert (len(env.llm.prompts), len(env.tts.calls)) == (calls[0] + 1, calls[1])
+    assert (len(env.llm.prompts), len(env.tts.calls)) == (calls[0] + 3, calls[1])
 
 
 def test_corrupt_final_video_is_regenerated_without_repeating_ai(env):

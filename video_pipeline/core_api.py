@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Literal, TypeAlias, cast
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBytes, StrictStr, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictBytes, StrictStr, field_validator, model_validator
 
 from .config import (
     LANGUAGES,
@@ -78,6 +78,10 @@ class VideoJobRequest(BaseModel):
     distribution_type: DistributionType = Field(
         default="long_form",
         description="Distribution format that composes with the selected content strategy.",
+    )
+    summary_enabled: StrictBool = Field(
+        default=True,
+        description="Generate the four-scene key-takeaways section before the closing card.",
     )
     language: StrictStr = Field(
         default="vi",
@@ -247,6 +251,28 @@ class VideoJobResult(BaseModel):
     video: StrictStr = Field(min_length=1, description="Video artifact-store key or delivered path.")
     voiceover: StrictStr = Field(min_length=1, description="Audio artifact-store key or delivered path.")
     segments: int = Field(ge=0, description="Number of narrated segments.")
+    editorial_segments: int = Field(
+        default=0,
+        ge=0,
+        description="Narrated editorial segments, including the opening hook.",
+    )
+    editorial_content_segments: int = Field(
+        default=0,
+        ge=0,
+        description="Narrated detail segments, excluding the opening hook and summary.",
+    )
+    summary_segments: int = Field(
+        default=0,
+        ge=0,
+        description="Narrated key-takeaways segments.",
+    )
+    opening_scenes: int = Field(default=1, ge=0)
+    closing_scenes: int = Field(default=1, ge=0)
+    rendered_scenes: int = Field(
+        default=0,
+        ge=0,
+        description="Total visual scenes, including opening, summary, and closing.",
+    )
     duration: float = Field(ge=0, description="Video duration in seconds.")
     av_delta_seconds: float = Field(description="Audio/video duration difference in seconds.")
 

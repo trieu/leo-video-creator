@@ -1,37 +1,268 @@
 # LEO Video Creator
 
-Turn a topic and a folder of images into a narrated, captioned video. LEO analyzes the images,
-builds a fact-grounded story, writes narration, plans visuals, generates speech, renders scenes,
-and assembles the final MP4 with synchronized subtitles and optional background music.
+An audio-first, fact-grounded Python library for turning a topic and a set of source images into a
+narrated, captioned video.
 
-## Core features
+LEO analyzes source material, builds an evidence-aware narrative, writes narration in the requested
+language, assigns one explanation segment to each image, generates speech, renders mobile-first
+visual scenes, burns in synchronized subtitles, and assembles a complete MP4.
 
-- **Audio-first workflow:** narration is planned before scene visuals.
-- **Multiple content strategies:** learning, advertising, business reporting, book summaries,
-  documentaries, news analysis, and promotion.
-- **Flexible distribution:** long-form explanation or short-form social output.
-- **Durable jobs:** resumable LangGraph execution with artifact integrity receipts and per-job locks.
-- **Local or shared state:** memory, SQLite, or PostgreSQL job backends.
-- **Python and CLI APIs:** run through the same `VideoCreator`/`VideoService` application boundary.
-- **Multiple providers:** Google Gemini/Vertex AI and OpenRouter for generation, with Google or
-  OpenRouter text-to-speech.
-- **Atomic delivery:** generated MP4 and MP3 artifacts are staged and replaced safely.
+<center>
+<img src="cdp-demo-screenshot.png" alt="Generated LEO video preview" height="450" />
+</center>
+
+## Why LEO?
+
+Generic image-to-video workflows often:
+
+- crop charts and infographics;
+- let English OCR override the requested narration language;
+- render arbitrary text cards that do not match the spoken segment;
+- read numbers with the wrong language or pronunciation;
+- lose completed work when rendering fails;
+- couple application code directly to one AI vendor.
+
+LEO makes those concerns first-class pipeline contracts rather than prompt suggestions.
+
+## Features
+
+### Four-scene key takeaways, by default
+
+LEO analyzes the **complete content brief, source notes, image evidence, and editorial narration**
+after the main content is written. It extracts up to three distinct ideas ranked by importance and
+builds exactly four summary scenes:
+
+1. `Key Takeaways` — one concise overview;
+2. `Key Idea #1` — the most important insight;
+3. `Key Idea #2` — another supporting insight;
+4. `Key Idea #3` — the final useful lesson, implication, or action.
+
+Summary behavior is evidence-first and content-aware:
+
+- learning, advertising, reporting, books, promotion, documentaries, and news use dedicated
+  ranking guidance;
+- facts, metrics, periods, units, denominators, attribution, and uncertainty are preserved;
+- unsupported statistics, causality, quotes, and interpretations are rejected;
+- fewer than three supported ideas produces an explicit evidence gap instead of a fabricated point;
+- summary cards are designed for 9:16 mobile viewing with short headlines, readable captions,
+  strong hierarchy, safe-zone spacing, localized narration, and synchronized subtitles;
+- summary scenes never reuse source images and never duplicate the author, contact details, or
+  closing CTA;
+- the section is inserted immediately before the unchanged final-scene renderer;
+- use `--no-summary` or `summary_enabled=False` when a job needs the legacy editorial-plus-closing
+  sequence.
+
+### Evidence-grounded generation
+
+- Analyzes `.jpg`, `.jpeg`, `.png`, `.webp`, `.bmp`, `.tif`, `.tiff`, and `.avif` inputs.
+- Analyzes every source image independently, then merges records by original manifest index so a
+  multimodal provider cannot silently omit images from a multi-image response.
+- Applies EXIF rotation, natural image ordering, and configurable source-image limits.
+- Rejects corrupt or unusable provider image payloads before generation.
+- Preserves OCR text as evidence without treating it as independently verified.
+- Separates verified facts, attributed claims, interpretations, and missing evidence.
+- Keeps source notes as high-priority context.
+- Rejects unsupported claims, invented chronology, fabricated statistics, and mismatched image
+  assignments.
+
+### Audio-first storytelling
+
+- Narration is generated and validated before visual planning.
+- Supports long-form explanations and short-form social content.
+- Editorial segment limits remain separate from summary and closing presentation scenes.
+- Long-form summaries use up to 7-word titles and 14-word captions; short-form summaries stay under
+  5 words and 10 words respectively.
+- Seven built-in content strategies:
+  - `learning`
+  - `creative_ad`
+  - `business_report`
+  - `book_summary`
+  - `promotional`
+  - `documentary`
+  - `news_analysis`
+- Opens with a meaningful text hook, assigns exactly one narration explanation to each input
+  image, adds four evidence-grounded key-takeaway scenes by default, and renders a separate
+  closing CTA card.
+- Binds every narration segment to a `source_image_index`, so audio, subtitles, and visuals explain
+  the same evidence.
+- Extracts the three highest-value ideas from the complete content brief and evidence inventory.
+  If the source supports fewer than three distinct ideas, the summary records the evidence gap
+  instead of inventing a takeaway.
+- Returns explicit `editorial_segments`, `editorial_content_segments`, `summary_segments`,
+  opening/closing counts, `rendered_scenes`, and total duration.
+
+### Language-safe narration
+
+- Supported codes: `vi` (Vietnamese), `en` (English), `ja` (Japanese), `ko` (Korean),
+  `zh` (Chinese), `fr` (French), `de` (German), `es` (Spanish), `th` (Thai), and `id`
+  (Indonesian).
+- `vn` is normalized to `vi`.
+- OCR and image text in another language remain evidence; they are not copied into the spoken
+  script.
+- Detects and rejects source-language narration mixed into the requested language.
+- Normalizes Vietnamese integers, decimals, percentages, dates, year ranges, and compound
+  number words before TTS.
+- Example: `82%` becomes `tám mươi hai phần trăm`; `2027–2032` is rendered as a natural
+  Vietnamese spoken range.
+
+### Provider-neutral AI
+
+Language and vision generation:
+
+| Provider | Structured text | Vision | Notes |
+|---|:---:|:---:|---|
+| Google Gemini / Vertex AI | Yes | Yes | Gemini Developer API or Application Default Credentials |
+| OpenAI | Yes | Yes | Responses API with Pydantic structured output |
+| Anthropic | Yes | Yes | Structured Messages API |
+| OpenRouter | Yes | Yes | OpenAI-compatible structured chat and multimodal routing |
+
+Speech generation:
+
+| Provider | Notes |
+|---|---|
+| Google Cloud TTS | Named voices and PCM/WAV output |
+| OpenAI TTS | Configurable model and voice |
+| OpenRouter TTS | Raw PCM normalization, Qwen and catalog voice support |
+
+Generation and speech providers can be mixed. Anthropic is generation-only, so configure
+`TTS_PROVIDER` explicitly.
+
+- Direct provider adapters send strict structured schemas, multimodal evidence, reasoning controls,
+  and normalized usage metadata.
+- Provider secrets are excluded from deterministic job identity and persisted job records.
+- Transient transport/provider failures are retried, while invalid response and contract errors fail
+  explicitly.
+
+### Content-aware visual rendering
+
+Every image is classified before rendering:
+
+- `infographic`
+- `chart`
+- `screenshot`
+- `photography`
+- `illustration`
+- `document`
+
+Content-rich images use `contain` fitting, preserve their complete boundaries, and remain static.
+Photography may use controlled `cover` cropping. Detail scenes use separate safe zones for:
+
+- title and highlight;
+- the complete source image;
+- burned-in subtitles.
+
+The result avoids cropped labels, chart edges, title/image collisions, and subtitle overlap.
+
+### Production-ready audio and video assembly
+
+- Renders sentence-level TTS with bounded concurrency and a content-addressed speech cache.
+- Builds a sample-accurate global narration timeline with subtitle synchronization.
+- Rejects implausibly long TTS clips and incompatible WAV formats.
+- Enforces minimum scene duration, including at least five seconds for the opening hook.
+- Adds sentence pauses, scene tails, and an isolated silent closing-card interval.
+- Loudness-normalizes the voiceover before delivery.
+- Supports optional background music with trimming, looping, fades, and side-chain ducking.
+- Renders bounded parallel scene jobs with per-worker CPU/thread limits.
+- Encodes the final MP4 as H.264/AAC with `faststart`.
+- Validates audio, frame count, stream duration, sample rate, and final A/V delta with FFmpeg and
+  `ffprobe`.
+- Delivers the generated MP4 and MP3 atomically so partial files are not published.
+
+### Synchronized subtitles
+
+- Generated directly from the same sentence clips used for TTS timing.
+- Burned in with ASS subtitles through FFmpeg/libass.
+- Supports phrase highlighting and configurable font, outline, and margins.
+- Wraps long Vietnamese and multilingual text into balanced, mobile-readable cards.
+- Prevents subtitles from entering the source-image safe zone.
+- Balances multi-line subtitle cards and highlights configured emphasis words.
+- Uses ASS escaping and target-language-aware word display widths.
+
+### Durable and resumable jobs
+
+The pipeline uses LangGraph checkpoints and SHA-256 integrity receipts:
+
+1. analyze source images;
+2. enrich evidence;
+3. write narration;
+4. extract ranked key takeaways;
+5. generate four summary scenes;
+6. plan editorial visuals;
+7. create narration audio;
+8. render editorial and summary scenes;
+9. assemble and validate the final video.
+
+Completed stages resume without repeating paid provider calls. Failed requests can be requeued.
+Per-job locks prevent two workers from executing the same job concurrently.
+
+Storage backends:
+
+- in-memory for tests and local workflows;
+- SQLite for development and single-host deployments;
+- PostgreSQL for shared workers.
+
+### Fault-tolerant, deterministic workflows
+
+- Identical validated requests reuse the same deterministic job ID.
+- Job identity covers source hashes, request fields, generation settings, metadata, and pipeline
+  version while excluding secrets and operational settings.
+- A stage runs only when its dependency and output fingerprints still match.
+- Missing, changed, or corrupt stage outputs invalidate only the required downstream work.
+- Completed TTS clips and rendered scenes can be reused after an interrupted stage.
+- Per-job locks prevent duplicate workers from performing the same paid generation.
+- Repeated failed submissions are requeued; successful cached results are integrity-checked before
+  they are returned.
+- Closing timestamps, receipts, result metadata, and usage records are persisted with the artifacts.
+- Result metadata exposes narration duration and A/V synchronization delta for monitoring.
+
+### Package-quality public API
+
+- Stable `leo_video_creator` import surface with PEP 561 typing markers.
+- Immutable Pydantic request and result models.
+- CLI, JSON metadata, Python, and web applications use the same `VideoJobRequest`.
+- Scoped `open_creator` context manager manages database and checkpoint resources.
+- Lifecycle methods:
+  - `submit(request)`
+  - `execute(job_id)`
+  - `run(request)`
+  - `deliver(job_id, output)`
+- Atomic MP4 and MP3 delivery.
+- `VideoJobRequest.from_directory(...)` for local-file workflows.
+- The same request model is shared by CLI, JSON metadata, Python, FastAPI, Dagster, and Airflow
+  adapters.
+- Public imports and PEP 561 typing metadata are regression-tested.
+- Source metadata keeps author, contact, website, final title, CTA, and optional default music in
+  the reproducible job specification.
+
+### Automation and deployment integrations
+
+- Run one process locally, submit/execute through FastAPI, or enqueue workers with an orchestrator.
+- The repository includes Dagster and Airflow adapter examples.
+- Durable workflows can use SQLite for single-host execution or PostgreSQL plus a shared artifact
+  mount for multiple workers.
+- CLI JSON metadata, local-file directories, in-memory uploads, and resumed job IDs all enter
+  through the same validated request boundary.
+- `open_creator` scopes database resources and LangGraph checkpoint lifecycle safely.
+
+## Requirements
+
+- Python 3.11 or newer
+- FFmpeg and `ffprobe`
+- FFmpeg built with `libass`
+- Credentials for at least one configured AI provider
+- Optional Docker Compose for PostgreSQL
 
 ## Quick start
 
-Requirements:
-
-- Python 3.11 or newer
-- FFmpeg and `ffprobe`, with the FFmpeg `libass` subtitles filter
-- Credentials for a configured AI provider
-
-Create the development environment:
+Set up the development environment:
 
 ```bash
 ./setup-dev.sh
 ```
 
-Configure one provider in `.env`, for example OpenRouter:
+Configure a provider in `.env`.
+
+### OpenRouter
 
 ```dotenv
 AI_PROVIDER=openrouter
@@ -39,7 +270,7 @@ OPENROUTER_API_KEY=your-openrouter-api-key
 TTS_PROVIDER=openrouter
 ```
 
-Direct OpenAI configuration supports both generation and speech:
+### OpenAI
 
 ```dotenv
 AI_PROVIDER=openai
@@ -47,7 +278,16 @@ OPENAI_API_KEY=your-openai-api-key
 TTS_PROVIDER=openai
 ```
 
-Anthropic supports language and vision generation only; configure a separate speech provider:
+### Google Gemini
+
+```dotenv
+AI_PROVIDER=google
+GEMINI_API_KEY=your-gemini-api-key
+TTS_PROVIDER=google
+GOOGLE_CLOUD_PROJECT=your-project
+```
+
+### Anthropic generation with separate speech
 
 ```dotenv
 AI_PROVIDER=anthropic
@@ -56,27 +296,41 @@ TTS_PROVIDER=openai
 OPENAI_API_KEY=your-openai-api-key
 ```
 
-Run the included real WEF 2027 sample:
+Run the included example:
 
 ```bash
 ./create-video.sh \
   --source-metadata sample/input/source-metadata.json
 ```
 
-The sample images and metadata are in `sample/input/`. Its `source-metadata.json` contains the
-WEF 2027–2032 topic, verified source notes, closing card, and output settings.
+Force a new deterministic revision after changing code, prompts, settings, or source inputs:
 
-The CLI, Python API, and JSON metadata route submit the same `VideoJobRequest`.
+```bash
+./create-video.sh \
+  --source-metadata sample/input/source-metadata.json \
+  --overwrite
+```
+
+## Python usage
+
+Install:
+
+```bash
+pip install leo-video-creator
+```
+
+Create from a local directory:
 
 ```python
 from leo_video_creator import VideoJobRequest, open_creator
 
 request = VideoJobRequest.from_directory(
     "sample/input",
-    topic="Top 10 skills on the rise between 2027 and 2032",
+    topic="Top skills for the future of work",
     content_type="business_report",
     distribution_type="short_form",
-    language="en",
+    language="vi",
+    source_notes="Explain only supported WEF figures and distinguish percentages from net points.",
 )
 
 with open_creator() as creator:
@@ -84,18 +338,118 @@ with open_creator() as creator:
     print(result.model_dump())
 ```
 
-<center>
-<img src="cdp-demo-screenshot.png" alt="Generated LEO video preview" height="450" />
-</center>
+Submit and execute as separate workflow steps:
+
+```python
+with open_creator(storage_backend="sqlite") as creator:
+    submission = creator.submit(request)
+    result = creator.execute(submission.job_id)
+```
+
+Deliver final files to a requested path:
+
+```python
+with open_creator() as creator:
+    result = creator.deliver("vid-your-job-id", "output/final-video.mp4")
+```
+
+`deliver` writes:
+
+- `output/final-video.mp4`
+- `output/narration_full.mp3`
+
+## CLI
+
+```bash
+leo-video-creator \
+  --input-dir photos \
+  --topic "How AI changes the future of work" \
+  --content-type business_report \
+  --distribution-type short_form \
+  --language vi \
+  --provider openrouter \
+  --tts-provider openrouter \
+  --output output/video.mp4
+```
+
+Common options:
+
+| Option | Purpose |
+|---|---|
+| `--source-metadata FILE` | Load metadata and request defaults |
+| `--input-dir DIR` | Source image directory |
+| `--topic TEXT` | Required generation topic |
+| `--source-notes TEXT` | High-priority evidence and constraints |
+| `--content-type TYPE` | Editorial strategy |
+| `--distribution-type TYPE` | `long_form` or `short_form` |
+| `--no-summary` | Disable the default four-scene key-takeaways section |
+| `--language CODE` | Narration and scene language |
+| `--provider NAME` | LLM/vision provider override |
+| `--tts-provider NAME` | Speech provider override |
+| `--storage-backend NAME` | `memory`, `sqlite`, or `postgres` |
+| `--job-id ID` | Resume or execute an existing job |
+| `--overwrite` | Create a fresh revision |
+
+## Media and layout behavior
+
+Videos follow this presentation order:
+
+1. **Opening** — meaningful text-only hook with a specific title and caption.
+2. **Details** — exactly one evidence-matched explanation for each input image.
+3. **Summary 1** — mobile overview of the three selected ideas.
+4. **Summary 2-4** — one concise scene for each ranked key idea or explicit evidence gap.
+5. **Final** — separately rendered title and CTA card.
+
+For a three-image request, LEO creates one opening, three image explanation scenes, four summary
+scenes, and one closing card. Summary scenes use text cards and never reuse source images. The same
+source-image index is persisted through editorial narration, visual planning, rendering, and
+subtitles.
+
+Visual safe zones can be configured:
+
+```dotenv
+DETAIL_TITLE_ZONE=0.22
+DETAIL_IMAGE_BOTTOM=0.80
+DETAIL_IMAGE_PADDING=0.055
+```
+
+## Testing and development
+
+```bash
+pytest -m "not integration"
+pytest tests/test_visuals.py::test_rendered_detail_video_frame_preserves_chart_edges
+ruff check video_pipeline leo_video_creator tests
+python -m build --wheel
+```
+
+The test suite covers:
+
+- provider payloads and structured outputs;
+- retries, recovery, and artifact integrity;
+- all seven content types combined with both distribution formats;
+- exactly three ranked ideas, evidence gaps, and exactly four summary scenes;
+- summary ordering, scene counts, narration timing, and disabled-summary compatibility;
+- multilingual narration and Vietnamese number pronunciation;
+- image-to-audio/subtitle consistency;
+- portrait, landscape, square, chart, screenshot, and content-rich rendering;
+- mobile summary text safe zones and clipping prevention;
+- actual FFmpeg-rendered frame edge preservation;
+- package exports and PEP 561 typing metadata.
 
 ## Documentation
 
-- [Architecture](docs/architecture.md): workflow stages, application boundaries, media flow,
-  persistence, recovery, and delivery.
-- [Developer notes](docs/developer-notes.md): setup, CLI and Python usage, provider configuration,
-  storage, tests, packaging, and troubleshooting.
-- [Content types](docs/content-types.md): editorial strategies, distribution formats, and prompt
-  behavior.
+- [Architecture](docs/architecture.md)
+- [Developer notes](docs/developer-notes.md)
+- [Content types and distribution formats](docs/content-types.md)
+
+## Security
+
+Keep credentials in `.env` or your deployment secret manager. Never commit:
+
+- provider API keys;
+- database URLs or passwords;
+- service-account credentials;
+- private source media.
 
 ## Funding
 
@@ -108,5 +462,5 @@ See [funding details](funding/FUNDING.md), or scan the TPBank QR code:
 
 ## Community
 
-Use GitHub issues for bugs and feature proposals. Keep credentials in `.env`; never commit API keys,
-database passwords, or other secrets.
+Use GitHub issues for bugs and feature proposals. Contributions should preserve the public Python
+API, strict structured-output schemas, evidence-first behavior, and deterministic job identity.

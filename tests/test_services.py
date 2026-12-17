@@ -18,6 +18,7 @@ from video_pipeline.prompts import (
     PromptRunner,
     PromptStrategy,
     PromptTask,
+    VisionPrompt,
     VisualPlanPrompt,
 )
 
@@ -129,7 +130,10 @@ def test_succeeded_job_without_integrity_receipts_is_rebuilt(env):
     rebuilt = env.service().execute(record.job_id)
     assert rebuilt["video"] == result["video"]
     assert rebuilt["voiceover"] == result["voiceover"]
-    assert rebuilt["segments"] == 3
+    assert rebuilt["segments"] == 7
+    assert rebuilt["editorial_segments"] == 3
+    assert rebuilt["summary_segments"] == 4
+    assert rebuilt["rendered_scenes"] == 8
     assert env.llm.prompts and env.tts.calls
 
 
@@ -558,6 +562,7 @@ def test_every_content_distribution_composition(request_factory, content_type, d
     assert strategy.content.content
     assert strategy.content.narration
     assert strategy.content.visuals
+    assert strategy.content.summary
 
 
 def test_content_distribution_contracts_are_consistent():
@@ -568,6 +573,7 @@ def test_content_distribution_contracts_are_consistent():
     assert tuple(CONTENT_STRATEGIES) == CONTENT_TYPES
     assert tuple(DISTRIBUTION_STRATEGIES) == DISTRIBUTION_TYPES
     assert all(cls.opening for cls in CONTENT_STRATEGIES.values())
+    assert all(cls.summary for cls in CONTENT_STRATEGIES.values())
     assert set(JobSpec.model_fields["content_type"].annotation.__args__) == set(CONTENT_TYPES)
     assert set(JobSpec.model_fields["distribution_type"].annotation.__args__) == set(DISTRIBUTION_TYPES)
 
@@ -633,8 +639,41 @@ def test_pipeline_node_logs_status(env, caplog):
 
     pipeline._node("analyze_images")({"job_id": record.job_id})
 
-    assert "[1/7] Analyze source images started" in caplog.text
-    assert "[1/7] Analyze source images completed" in caplog.text
+    assert "[1/9] Analyze source images started" in caplog.text
+    assert "[1/9] Analyze source images completed" in caplog.text
+
+
+def test_vision_analyzes_each_source_image_in_its_own_request(env):
+    record, _ = env.submit()
+    pipeline = env.service().pipeline(JobSpec.model_validate(record.spec))
+
+    pipeline.analyze_images()
+
+    vision_requests = [
+        request
+        for request in env.llm.requests
+        if request.schema is VisionResult
+    ]
+    result = VisionResult.model_validate(
+        env.store.get_json(f"jobs/{record.job_id}/vision.json")
+    )
+    assert len(vision_requests) == 2
+    assert all(len(request.images) == 1 for request in vision_requests)
+    assert [fact.i for fact in result.image_facts] == [0, 1]
+
+
+def test_single_image_vision_normalizes_provider_local_index(request_factory):
+    asset = type("_VisionAsset", (), {
+        "index": 2,
+        "manifest": lambda self: {"i": 2, "name": "source.png"},
+    })()
+    task = VisionPrompt(request_factory(), Settings(), [asset])
+    result = responses()[VisionResult].model_copy(deep=True)
+    result.image_facts = [result.image_facts[0].model_copy(update={"i": 0})]
+
+    task.validate(result)
+
+    assert result.image_facts[0].i == 2
 
 
 def test_malformed_json_is_retried_and_still_counted(request_factory):

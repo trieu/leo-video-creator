@@ -14,7 +14,15 @@ from pydantic import BaseModel
 from .ai import InvalidResponse, LLMProvider
 from .config import Settings
 from .jobs import JobSpec
-from .models import ContentResult, ImageAsset, NarrationPlan, VisionResult, VisualPlan
+from .models import (
+    ContentResult,
+    ImageAsset,
+    KeyTakeawayResult,
+    NarrationPlan,
+    SummaryPlan,
+    VisionResult,
+    VisualPlan,
+)
 from .text import localize_spoken_numbers, validate_spoken_language
 
 log = logging.getLogger(__name__)
@@ -29,7 +37,7 @@ def to_json(value: object) -> str:
 
 
 class ContentStrategy:
-    """Content-specific guidance shared by the four prompt tasks."""
+    """Content-specific guidance shared by validated generation tasks."""
 
     name = ""
     label = ""
@@ -38,6 +46,7 @@ class ContentStrategy:
     narration = ""
     visuals = ""
     opening = ""
+    summary = ""
     voice = ""
 
     def __init__(self, request: JobSpec, settings: Settings):
@@ -74,6 +83,10 @@ class LearningStrategy(ContentStrategy):
         "Open with a clean text-only scene for at least five seconds. Turn the topic into a specific, "
         "curiosity-driving question or a concise declarative hook. Do not use a source image on scene 1."
     )
+    summary = (
+        "Rank fundamental concepts, mechanisms, and practical lessons. The final idea must add a distinct "
+        "lesson or application supported by the supplied material."
+    )
     voice = "Warm, clear educator; curious, measured, and never theatrical."
 
 
@@ -98,6 +111,10 @@ class CreativeAdStrategy(ContentStrategy):
     opening = (
         "Open with a text-only tension or audience question that makes the supplied problem feel immediate. "
         "Name a supported benefit or desired outcome; do not use a product image, invented claim, or CTA on scene 1."
+    )
+    summary = (
+        "Rank the audience need, the central creative idea, and a supported benefit. Never elevate an "
+        "invented product result, testimonial, price, or offer."
     )
     voice = "Confident and memorable commercial narrator; energetic, credible, and not exaggerated."
 
@@ -124,6 +141,10 @@ class BusinessReportStrategy(ContentStrategy):
     opening = (
         "Open with a text-only decision question or the strongest supported headline metric. Make the "
         "business consequence clear immediately, and do not show a dense chart on scene 1."
+    )
+    summary = (
+        "Rank the decision-relevant KPI or finding, the strongest supported comparison or risk, and the "
+        "clearest decision implication. Preserve metric periods, units, denominators, and uncertainty."
     )
     voice = "Measured executive presenter; precise with numbers, units, uncertainty, and conclusions."
 
@@ -159,6 +180,10 @@ class BookSummaryStrategy(ContentStrategy):
         "Open with a text-only question, tension, or one supplied central idea that earns interest in the book. "
         "Do not rely on the cover alone and do not state an unseen thesis."
     )
+    summary = (
+        "Rank the author's supplied thesis and central arguments. Distinguish the author's claims from "
+        "interpretation, and never infer lessons from a cover or missing book pages."
+    )
     voice = "Thoughtful educator; calm, precise, and respectful of the author's meaning."
 
 
@@ -185,6 +210,10 @@ class PromotionalStrategy(ContentStrategy):
         "Open with a text-only audience outcome or relevant problem, followed by the most distinctive "
         "supported value proposition. Do not show a logo, interface, offer, or CTA on scene 1."
     )
+    summary = (
+        "Rank the value proposition, strongest supported audience benefit, and brand position or desired "
+        "action. Keep contact details and the closing CTA out of the summary."
+    )
     voice = "Audience-focused, confident presenter; energetic but grounded and specific."
 
 
@@ -209,6 +238,10 @@ class DocumentaryStrategy(ContentStrategy):
     opening = (
         "Open with a text-only central question, human stake, or mystery supported by the evidence. "
         "Establish what the audience is about to discover without dramatizing unseen events."
+    )
+    summary = (
+        "Rank consequential historical or thematic facts, relevant perspectives, and broader significance. "
+        "Preserve chronology and uncertainty without dramatized speculation."
     )
     voice = "Measured documentary narrator; observant, human, and careful with context and uncertainty."
 
@@ -235,6 +268,10 @@ class NewsAnalysisStrategy(ContentStrategy):
         "Open with a precise text-only statement of what changed or a neutral question about why it matters. "
         "Anchor it to the supplied date and evidence; do not use sensational language or a news image on scene 1."
     )
+    summary = (
+        "Rank what changed, why it matters, and the strongest attribution, uncertainty, or remaining question. "
+        "Keep claims attributed and do not manufacture a causal chain."
+    )
     voice = "Calm, current-affairs analyst; precise, neutral, timely, and explicit about uncertainty."
 
 
@@ -243,6 +280,9 @@ class DistributionStrategy:
     segment_range = (3, 16)
     target_segments = "6-10"
     segment_duration = "8-22 seconds"
+    duration_range = (8.0, 22.0)
+    title_limit = 7
+    caption_limit = 14
     sentence_target = "ideally 8-18 words"
     hook_guidance = "Earn attention with a supported question, tension, or concrete fact within the first 3 seconds."
     guidance = (
@@ -259,6 +299,9 @@ class ShortFormStrategy(DistributionStrategy):
     segment_range = (3, 6)
     target_segments = "3-6"
     segment_duration = "3-8 seconds"
+    duration_range = (3.0, 8.0)
+    title_limit = 4
+    caption_limit = 9
     sentence_target = "ideally 5-12 words"
     hook_guidance = (
         "Deliver the strongest supported hook in the first spoken sentence, within 1-2 seconds "
@@ -304,6 +347,61 @@ class PromptStrategy:
         content_cls = CONTENT_STRATEGIES[request.content_type]
         distribution_cls = DISTRIBUTION_STRATEGIES[request.distribution_type]
         return cls(content_cls(request, settings), distribution_cls())
+
+
+class SummaryVisualPlanner:
+    """Prompt guidance for summary cards rendered inside the existing 9:16 compositor."""
+
+    @staticmethod
+    def guidance(request: JobSpec, strategy: PromptStrategy) -> str:
+        distribution = strategy.distribution
+        title_limit = (
+            f"fewer than {distribution.title_limit + 1}"
+            if distribution.name == "short_form"
+            else f"at most {distribution.title_limit}"
+        )
+        caption_limit = (
+            f"fewer than {distribution.caption_limit + 1}"
+            if distribution.name == "short_form"
+            else f"at most {distribution.caption_limit}"
+        )
+        return (
+            f"Design for a 9:16 mobile frame with one dominant headline, strong contrast, consistent "
+            f"typography and spacing, and clear safe-zone placement. Use {title_limit} words in titles "
+            f"and {caption_limit} words in captions. Do not use dense paragraphs, excessive decoration, "
+            "or overlap text with a visual "
+            "focal point. Every visual_prompt must direct a concise, phone-readable 9:16 composition in "
+            f"{request.language_name} with subtitles left clear at the bottom."
+        )
+
+
+class SummaryNarrationGenerator:
+    """Shared localization and speech guidance for summary-only narration."""
+
+    @staticmethod
+    def guidance(request: JobSpec, strategy: PromptStrategy) -> str:
+        return (
+            f"Write narration in {request.language_name} ({request.locale}) with natural "
+            f"{request.language_name} speech. Keep sentences {strategy.distribution.sentence_target}. "
+            "Spell numbers, dates, percentages, units, and symbols naturally; never copy unintended OCR "
+            "language into speech. Keep narration concise, preserve attribution and uncertainty, and "
+            "communicate the same supported meaning as the displayed text without repeating the whole "
+            "editorial narration. For Vietnamese, use natural vi-VN phrasing."
+        )
+
+    @staticmethod
+    def normalize(request: JobSpec, scene_number: int, text: str) -> str:
+        normalized = localize_spoken_numbers(text, request.language)
+        try:
+            validate_spoken_language(normalized, request.language)
+        except ValueError as error:
+            raise ValueError(f"Summary scene {scene_number}: {error}") from error
+        if any(character.isdigit() for character in normalized):
+            raise ValueError(
+                f"Summary scene {scene_number} still contains digits that cannot be converted safely "
+                f"to {request.language_name}"
+            )
+        return normalized
 
 
 class PromptTask(ABC, Generic[R]):
@@ -393,11 +491,33 @@ class VisionPrompt(PromptTask[VisionResult]):
         return VisionResult(image_facts=[], overall_visual_context="No images supplied.")
 
     def validate(self, result):
+        if len(self.assets) == 1 and len(result.image_facts) == 1:
+            expected_index = self.assets[0].index
+            if result.image_facts[0].i != expected_index:
+                log.warning(
+                    "Vision normalized local image index %s to manifest index %s",
+                    result.image_facts[0].i,
+                    expected_index,
+                )
+                result.image_facts[0].i = expected_index
         ids = sorted(fact.i for fact in result.image_facts)
-        if ids != list(range(len(self.assets))):
-            raise ValueError(f"Vision image index mismatch: {ids}")
+        expected = sorted(asset.index for asset in self.assets)
+        if ids != expected:
+            raise ValueError(
+                f"Vision image index mismatch: expected {expected}, got {ids}"
+            )
 
     def render(self):
+        expected = [asset.index for asset in self.assets]
+        count_instruction = (
+            f"There is exactly one attached image. Return exactly one image_facts record and use "
+            f"manifest index {expected[0]} for its i field; do not omit it or return a different index."
+            if len(expected) == 1
+            else (
+                f"There are exactly {len(expected)} attached images. Return exactly "
+                f"{len(expected)} image_facts records using these manifest indices in order: {expected}."
+            )
+        )
         return f"""Analyze the attached images as evidence for a {self.strategy.content.label}.
 Topic: {self.request.topic}
 Keywords: {list(self.request.keywords)}
@@ -406,7 +526,7 @@ Describe only visible content, transcribe legible text exactly, and identify use
 inferring unseen facts. Classify each image as one of infographic, chart, screenshot, photography,
 illustration, or document. Use chart for axis/legend/data plots, infographic for designed explanatory
 graphics, screenshot for software/UI captures, photography for camera imagery, illustration for drawn
-art, and document for text-heavy pages. Return one record per image in input order.
+art, and document for text-heavy pages. {count_instruction}
 Manifest: {to_json([asset.manifest() for asset in self.assets])}"""
 
 
@@ -435,6 +555,191 @@ to have checked a URL or consulted a source unless its contents are supplied. Pu
 verified_facts, qualify attributed claims in key_messages, put inferences in interpretations, and
 record missing or conflicting evidence in missing_evidence. Do not fabricate statistics, citations,
 quotations, claims, chronology, or source context. If evidence is insufficient, narrow the brief."""
+
+
+class KeyTakeawayExtractor(PromptTask[KeyTakeawayResult]):
+    """Extract and rank at most three distinct, supported ideas from all source material."""
+
+    schema, label = KeyTakeawayResult, "key_takeaway_extraction"
+
+    def __init__(
+        self,
+        request: JobSpec,
+        settings: Settings,
+        content: ContentResult,
+        vision: VisionResult,
+        narration: NarrationPlan,
+    ):
+        super().__init__(request, settings)
+        self.content, self.vision, self.narration = content, vision, narration
+
+    def shortcut(self):
+        if self.request.summary_enabled:
+            return None
+        return KeyTakeawayResult(ideas=[], evidence_gaps=["Summary disabled by request."])
+
+    def validate(self, result):
+        normalized = [
+            re.sub(r"\W+", " ", f"{idea.title} {idea.explanation}".casefold()).strip()
+            for idea in result.ideas
+        ]
+        if len(set(normalized)) != len(normalized):
+            raise ValueError("Key takeaways must be distinct and non-overlapping")
+        for idea in result.ideas:
+            if not idea.evidence:
+                raise ValueError(f"Key takeaway {idea.rank} has no supporting evidence")
+            if not idea.title.strip() or not idea.explanation.strip() or not idea.highlight.strip():
+                raise ValueError(f"Key takeaway {idea.rank} is incomplete")
+
+    def render(self):
+        r, strategy = self.request, self.strategy
+        return f"""Analyze the COMPLETE supplied source evidence for a {strategy.content.label}.
+Extract exactly three distinct key ideas only when the evidence supports three. Rank them:
+1. Most Important Insight: the central concept, finding, or message.
+2. Second Key Insight: another important, non-overlapping supporting idea, relationship, or finding.
+3. Third Key Insight: the most valuable additional lesson, implication, or actionable takeaway.
+Content-type ranking strategy: {strategy.content.summary}
+Evaluate the entire source context, including the full content brief, all image evidence, and the
+primary narration. Preserve important facts, numbers, terminology, periods, units, denominators, and
+attribution. Never introduce unsupported conclusions, causality, statistics, quotations, or
+interpretations. Treat supplied user notes and OCR as evidence supplied by the user, not independent
+verification. If fewer than three distinct ideas are supported, return only supported ideas and write
+specific evidence gaps instead of fabricating the remainder.
+Language: write the result in {r.language_name}.
+Topic: {r.topic}
+Keywords: {list(r.keywords)}
+User source notes: {to_json(r.source_notes or '(none)')}
+Full content brief: {to_json(self.content)}
+Complete image evidence: {to_json(self.vision)}
+Primary editorial narration: {to_json(self.narration)}
+For each idea, label attributed source claims and interpretations explicitly. Cite the concrete
+supporting content in evidence; do not cite the generated narration as a substitute for source evidence."""
+
+
+class SummarySceneGenerator(PromptTask[SummaryPlan]):
+    """Generate the four evidence-grounded summary scenes before the renderer's final CTA."""
+
+    schema, label = SummaryPlan, "key_takeaway_summary"
+
+    def __init__(
+        self,
+        request: JobSpec,
+        settings: Settings,
+        takeaways: KeyTakeawayResult,
+        content: ContentResult,
+        narration: NarrationPlan,
+    ):
+        super().__init__(request, settings)
+        self.takeaways, self.content, self.narration = takeaways, content, narration
+
+    def shortcut(self):
+        if self.request.summary_enabled:
+            return None
+        return SummaryPlan(enabled=False, language=self.request.language, scenes=[])
+
+    def validate(self, result):
+        accepted_languages = {
+            self.request.language.casefold(),
+            self.request.language_name.casefold(),
+            self.request.locale.casefold(),
+        }
+        if result.language.strip().casefold() not in accepted_languages:
+            raise ValueError(
+                f"Summary language must be {self.request.language_name} "
+                f"({self.request.language}), got {result.language!r}"
+            )
+        if result.enabled != self.request.summary_enabled:
+            raise ValueError(
+                f"Summary enabled state must match the request ({self.request.summary_enabled})"
+            )
+        if not result.enabled:
+            return
+        distribution = self.strategy.distribution
+        minimum, maximum = distribution.duration_range
+        supported_ranks = {idea.rank for idea in self.takeaways.ideas}
+        for scene in result.scenes:
+            title_limit = distribution.title_limit
+            caption_limit = distribution.caption_limit
+            if distribution.name == "short_form":
+                valid_title = len(scene.title.split()) < 5
+                valid_caption = len(scene.caption.split()) < 10
+            else:
+                valid_title = len(scene.title.split()) <= title_limit
+                valid_caption = len(scene.caption.split()) <= caption_limit
+            if not valid_title:
+                raise ValueError(
+                    f"Summary scene {scene.scene_number} title exceeds the "
+                    f"{self.request.distribution_type} word limit"
+                )
+            if not valid_caption:
+                raise ValueError(
+                    f"Summary scene {scene.scene_number} caption exceeds the "
+                    f"{self.request.distribution_type} word limit"
+                )
+            if not minimum <= scene.duration <= maximum:
+                raise ValueError(
+                    f"Summary scene {scene.scene_number} duration {scene.duration:.1f}s is outside "
+                    f"the {minimum:g}-{maximum:g}s {self.request.distribution_type} range"
+                )
+            if not scene.visual_prompt.strip():
+                raise ValueError(f"Summary scene {scene.scene_number} has no visual direction")
+            fields = " ".join((scene.title, scene.caption, scene.highlight, scene.visual_prompt))
+            protected_closing = {
+                self.request.source_metadata.final_title.strip().casefold(),
+                self.request.source_metadata.call_to_action.strip().casefold(),
+            }
+            if (
+                re.search(r"\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b", fields, re.IGNORECASE)
+                or re.search(r"https?://", fields, re.IGNORECASE)
+                or any(marker in fields.casefold() for marker in ("author:", "email:", "website:"))
+                or any(value and value in fields.casefold() for value in protected_closing)
+            ):
+                raise ValueError(
+                    f"Summary scene {scene.scene_number} duplicates attribution or closing CTA content"
+                )
+            scene.narration = SummaryNarrationGenerator.normalize(
+                self.request,
+                scene.scene_number,
+                scene.narration,
+            )
+            if not scene.narration.strip():
+                raise ValueError(f"Summary scene {scene.scene_number} has empty narration")
+            if scene.scene_number == 1:
+                if scene.takeaway_rank is not None or scene.evidence_gap:
+                    raise ValueError("Summary scene 1 must be the three-idea overview")
+            else:
+                expected_rank = scene.scene_number - 1
+                if scene.takeaway_rank != expected_rank:
+                    raise ValueError(
+                        f"Summary scene {scene.scene_number} must explain key idea #{expected_rank}"
+                    )
+                if scene.evidence_gap != (expected_rank not in supported_ranks):
+                    raise ValueError(
+                        f"Summary scene {scene.scene_number} evidence-gap state does not match "
+                        "the extracted takeaways"
+                    )
+
+    def render(self):
+        r, strategy = self.request, self.strategy
+        minimum, maximum = strategy.distribution.duration_range
+        return f"""Generate exactly four summary scenes for a {strategy.content.label}.
+Summary 1 (Key Takeaways) must introduce all three supported important ideas in one concise visual
+overview. Summary 2 must explain Key Idea #1, Summary 3 Key Idea #2, and Summary 4 Key Idea #3.
+Each scene communicates one dominant message and must contain the requested title, caption, highlight,
+visual_prompt, localized narration, and an appropriate duration.
+Use this content-type-specific ranking: {strategy.content.summary}
+Distribution: {r.distribution_type}; give each scene a duration from {minimum:g} to {maximum:g} seconds.
+{SummaryVisualPlanner.guidance(r, strategy)}
+{SummaryNarrationGenerator.guidance(r, strategy)}
+Ranked evidence: {to_json(self.takeaways)}
+Full content brief: {to_json(self.content)}
+Primary editorial narration (avoid restating it verbatim): {to_json(self.narration)}
+If an evidence gap exists, say clearly what cannot be concluded in the affected key-idea scene.
+Never invent a third idea or fill the overview with unsupported content. Missing evidence is the
+message, not permission to speculate.
+Do not duplicate author attribution, contact details, or the existing final CTA. Do not assign or
+reuse a source image. Summary scenes are text-card scenes and will render immediately before the
+separate closing card. Keep titles meaningful and captions concise rather than using a generic label."""
 
 
 class NarrationPrompt(PromptTask[NarrationPlan]):
@@ -472,6 +777,11 @@ class NarrationPrompt(PromptTask[NarrationPlan]):
         if exact_segments is None and not minimum <= len(result.segments) <= maximum:
             raise ValueError(
                 f"Narration should have {minimum}-{maximum} segments, got {len(result.segments)}"
+            )
+        if exact_segments is not None and not minimum <= len(result.segments) <= maximum:
+            raise ValueError(
+                f"The requested image count requires {exact_segments} editorial segments, "
+                f"outside the {minimum}-{maximum} accepted range for {self.request.distribution_type}"
             )
         if [segment.segment_id for segment in result.segments] != list(
             range(1, len(result.segments) + 1)
@@ -544,7 +854,9 @@ Hook: {distribution.hook_guidance}{opening}
 Content brief: {to_json(self.content)}
 Image evidence for segment assignment: {to_json(self.vision) if self.vision else "not supplied"}
 Source notes (context and constraints, not independent verification): {to_json(r.source_notes or '(none)')}
-{segment_instruction} Each segment should normally take
+{segment_instruction} These {distribution.segment_range[0]}-{distribution.segment_range[1]} editorial
+limits include the opening hook and detail segments, but exclude the four generated summary segments
+and the separately rendered closing card. Each editorial segment should normally take
 {distribution.segment_duration} and focus on one cognitive unit.
 Keep sentences {distribution.sentence_target}. Use natural spoken prose with readable transitions.
 Fit the most important supported points into the target duration rather than forcing every suggested
@@ -618,7 +930,11 @@ class VisualPlanPrompt(PromptTask[VisualPlan]):
         image_scenes = [scene for scene in result.scenes if scene.visual_type == "image"]
         if self.assets:
             expected_images = list(range(len(self.assets)))
-            actual_images = [scene.image_index for scene in image_scenes]
+            actual_images = []
+            for scene in image_scenes:
+                if scene.image_index is None:
+                    raise ValueError(f"Image scene {scene.segment_id} has no image index")
+                actual_images.append(scene.image_index)
             if sorted(actual_images) != expected_images:
                 raise ValueError(
                     "Visual plan must assign every supplied image exactly once "

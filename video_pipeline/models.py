@@ -68,6 +68,61 @@ class ContentResult(Schema):
     closing_takeaway: str
 
 
+class KeyTakeaway(Schema):
+    """One ranked idea supported by the complete supplied evidence."""
+    rank: Literal[1, 2, 3]
+    title: str
+    explanation: str
+    highlight: str
+    evidence: list[str] = Field(
+        description="Concrete facts or supplied statements that support the idea",
+    )
+    claim_type: Literal["fact", "attributed_claim", "interpretation"]
+
+
+class KeyTakeawayResult(Schema):
+    """Ranked takeaways plus explicit gaps when three cannot be supported."""
+    ideas: list[KeyTakeaway] = Field(max_length=3)
+    evidence_gaps: list[str]
+
+    @model_validator(mode="after")
+    def valid_ranks(self):
+        expected = list(range(1, len(self.ideas) + 1))
+        if [idea.rank for idea in self.ideas] != expected:
+            raise ValueError(f"Key takeaway ranks must be sequential: {expected}")
+        if len(self.ideas) < 3 and not self.evidence_gaps:
+            raise ValueError("Fewer than three takeaways requires an explicit evidence gap")
+        return self
+
+
+class SummaryScene(Schema):
+    """One of four mobile-first summary scenes."""
+    scene_number: Literal[1, 2, 3, 4]
+    title: str
+    caption: str
+    highlight: str
+    visual_prompt: str
+    narration: str
+    duration: float = Field(gt=0)
+    takeaway_rank: Literal[1, 2, 3] | None
+    evidence_gap: bool
+
+
+class SummaryPlan(Schema):
+    """Complete four-scene summary, independent from editorial narration."""
+    enabled: bool
+    language: str
+    scenes: list[SummaryScene] = Field(max_length=4)
+
+    @model_validator(mode="after")
+    def valid_scene_count(self):
+        if self.enabled and [scene.scene_number for scene in self.scenes] != [1, 2, 3, 4]:
+            raise ValueError("An enabled summary plan requires exactly four sequential scenes")
+        if not self.enabled and self.scenes:
+            raise ValueError("A disabled summary plan cannot contain scenes")
+        return self
+
+
 class NarrationSegment(Schema):
     """One independently rendered narration section."""
     segment_id: int = Field(description="One-based narration segment ID")
@@ -76,6 +131,10 @@ class NarrationSegment(Schema):
     key_idea: str = Field(description="One central idea the listener should retain")
     narration: str = Field(description="Complete spoken narration. No stage directions or visual directions.")
     emphasis_words: list[str] = Field(description="One to three important terms, if applicable")
+    duration: float | None = Field(
+        gt=0,
+        description="Requested minimum scene duration, when a presentation scene requires one",
+    )
     source_image_index: int | None = Field(
         description="Input image explained by this segment; null only for an opening or image-free request.",
     )
@@ -100,8 +159,12 @@ class NarrationPlan(Schema):
             return value
         migrated = []
         for segment in segments:
-            if isinstance(segment, dict) and "source_image_index" not in segment:
-                segment = {**segment, "source_image_index": None}
+            if isinstance(segment, dict):
+                segment = {
+                    **segment,
+                    "duration": segment.get("duration"),
+                    "source_image_index": segment.get("source_image_index"),
+                }
             migrated.append(segment)
         return {**value, "segments": migrated}
 
@@ -130,6 +193,45 @@ class VisualPlan(Schema):
     """Ordered visual treatment for all narration segments."""
     style: str
     scenes: list[VisualScene]
+
+
+def summary_narration_plan(
+    narration: NarrationPlan,
+    summary: SummaryPlan,
+) -> tuple[NarrationPlan, list[NarrationSegment], list[VisualScene]]:
+    """Merge a summary after editorial segments while preserving editorial IDs and contracts."""
+    summary_segments = [
+        NarrationSegment(
+            segment_id=len(narration.segments) + scene.scene_number,
+            section=f"summary_{scene.scene_number}",
+            purpose="recap",
+            key_idea=scene.highlight,
+            narration=scene.narration,
+            emphasis_words=[scene.highlight] if scene.highlight else [],
+            source_image_index=None,
+            duration=scene.duration,
+        )
+        for scene in summary.scenes
+    ]
+    summary_visuals = [
+        VisualScene(
+            segment_id=len(narration.segments) + scene.scene_number,
+            visual_type="text_card",
+            image_index=None,
+            title=scene.title,
+            caption=scene.caption,
+            highlight=scene.highlight,
+            motion="static",
+            visual_reason=scene.visual_prompt,
+        )
+        for scene in summary.scenes
+    ]
+    segments = [*narration.segments, *summary_segments]
+    return (
+        narration.model_copy(update={"segments": segments}),
+        summary_segments,
+        summary_visuals,
+    )
 
 
 @dataclass(frozen=True)

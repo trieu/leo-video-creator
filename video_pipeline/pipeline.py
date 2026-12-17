@@ -30,8 +30,29 @@ from .audio import Narration, NarrationBuilder
 from .config import Settings
 from .jobs import JobSpec
 from .media import FFmpeg
-from .models import ContentResult, ImageAsset, NarrationPlan, SegmentAudio, SentenceClip, VisionResult, VisualPlan
-from .prompts import ContentPrompt, NarrationPrompt, PromptRunner, PromptTask, VisionPrompt, VisualPlanPrompt
+from .models import (
+    ContentResult,
+    ImageAsset,
+    ImageContentType,
+    KeyTakeawayResult,
+    NarrationPlan,
+    SegmentAudio,
+    SentenceClip,
+    SummaryPlan,
+    VisionResult,
+    VisualPlan,
+    summary_narration_plan,
+)
+from .prompts import (
+    ContentPrompt,
+    KeyTakeawayExtractor,
+    NarrationPrompt,
+    PromptRunner,
+    PromptTask,
+    SummarySceneGenerator,
+    VisionPrompt,
+    VisualPlanPrompt,
+)
 from .subtitles import AssSubtitleWriter
 from .visuals import FontProvider, FrameComposer, ImageLibrary, SceneRenderer
 
@@ -51,6 +72,8 @@ class VideoPipeline:
         "analyze_images": "vision.json",
         "enrich_content": "content.json",
         "write_narration": "narration_plan.json",
+        "extract_takeaways": "takeaways.json",
+        "generate_summary": "summary_plan.json",
         "plan_visuals": "visual_plan.json",
         "create_audio": "audio/narration.json",
         "render_scenes": "render/complete.json",
@@ -60,6 +83,8 @@ class VideoPipeline:
         "analyze_images": "Analyze source images",
         "enrich_content": "Enrich content",
         "write_narration": "Write narration",
+        "extract_takeaways": "Extract key takeaways",
+        "generate_summary": "Generate summary scenes",
         "plan_visuals": "Plan visuals",
         "create_audio": "Create narration audio",
         "render_scenes": "Render scenes",
@@ -87,13 +112,23 @@ class VideoPipeline:
             ],
             "enrich_content": ["vision.json"],
             "write_narration": ["content.json"],
+            "extract_takeaways": ["content.json", "vision.json", "narration_plan.json"],
+            "generate_summary": [
+                "content.json",
+                "narration_plan.json",
+                "takeaways.json",
+            ],
             "plan_visuals": [
                 "narration_plan.json",
                 "vision.json",
                 *(f"inputs/images/{item.name}" for item in self.spec.images),
             ],
-            "create_audio": ["narration_plan.json"],
-            "render_scenes": ["visual_plan.json", "audio/narration.json"],
+            "create_audio": ["narration_plan.json", "summary_plan.json"],
+            "render_scenes": [
+                "visual_plan.json",
+                "summary_plan.json",
+                "audio/narration.json",
+            ],
             "assemble": [
                 "render/complete.json",
                 "audio/narration.json",
@@ -199,7 +234,45 @@ class VideoPipeline:
 
     def analyze_images(self) -> None:
         with self.workdir() as work:
-            self.ask("analyze_images", VisionPrompt(self.spec, self.settings, self.images(work)))
+            assets = self.images(work)
+            if not assets:
+                self.ask("analyze_images", VisionPrompt(self.spec, self.settings, assets))
+                return
+
+            usage: list[dict] = []
+            results: list[VisionResult] = []
+            try:
+                for asset in assets:
+                    task = VisionPrompt(self.spec, self.settings, [asset])
+                    results.append(PromptRunner(self.llm, usage).run(task))
+            finally:
+                if usage:
+                    self.store.put_json(
+                        self.key(f"usage/analyze_images-{uuid.uuid4().hex}.json"),
+                        usage,
+                    )
+
+            result = VisionResult(
+                image_facts=[
+                    fact
+                    for vision in sorted(results, key=lambda item: item.image_facts[0].i)
+                    for fact in vision.image_facts
+                ],
+                overall_visual_context=" ".join(
+                    vision.overall_visual_context.strip()
+                    for vision in results
+                    if vision.overall_visual_context.strip()
+                ),
+            )
+            self.store.put_json(
+                self.key(self.ARTIFACTS["analyze_images"]),
+                result.model_dump(mode="json"),
+            )
+            log.info(
+                "%s: %s: artifact ready",
+                self.spec.job_id,
+                self.PHASE_LABELS["analyze_images"],
+            )
 
     def enrich_content(self) -> None:
         vision = self.load("analyze_images", VisionResult)
@@ -210,14 +283,45 @@ class VideoPipeline:
         vision = self.load("analyze_images", VisionResult)
         self.ask("write_narration", NarrationPrompt(self.spec, self.settings, content, vision))
 
+    def extract_takeaways(self) -> None:
+        self.ask("extract_takeaways", KeyTakeawayExtractor(
+            self.spec,
+            self.settings,
+            self.load("enrich_content", ContentResult),
+            self.load("analyze_images", VisionResult),
+            self.load("write_narration", NarrationPlan),
+        ))
+
+    def generate_summary(self) -> None:
+        self.ask("generate_summary", SummarySceneGenerator(
+            self.spec,
+            self.settings,
+            self.load("extract_takeaways", KeyTakeawayResult),
+            self.load("enrich_content", ContentResult),
+            self.load("write_narration", NarrationPlan),
+        ))
+
     def plan_visuals(self) -> None:
         with self.workdir() as work:
             self.ask("plan_visuals", VisualPlanPrompt(
                 self.spec, self.settings, self.load("write_narration", NarrationPlan),
                 self.load("analyze_images", VisionResult), self.images(work)))
 
+    def presentation_plans(self) -> tuple[NarrationPlan, VisualPlan]:
+        """Merge the independent summary immediately before the separate closing renderer."""
+        editorial = self.load("write_narration", NarrationPlan)
+        summary = self.load("generate_summary", SummaryPlan)
+        combined, _, summary_visuals = summary_narration_plan(editorial, summary)
+        main_visuals = self.load("plan_visuals", VisualPlan)
+        return combined, VisualPlan(
+            style=main_visuals.style,
+            scenes=[*main_visuals.scenes, *summary_visuals],
+        )
+
     def create_audio(self) -> None:
-        plan = self.load("write_narration", NarrationPlan)
+        editorial = self.load("write_narration", NarrationPlan)
+        summary = self.load("generate_summary", SummaryPlan)
+        plan, _, _ = summary_narration_plan(editorial, summary)
         speech = CachingTTS(self.speech, self.store)  # each sentence is persisted as soon as it returns
         with self.workdir() as work:
             narration = NarrationBuilder(speech, self.settings).build(plan, self.spec, work)
@@ -229,6 +333,16 @@ class VideoPipeline:
             self.ffmpeg.validate_audio(mp3, narration.duration)
             self.store.put_file(self.key("audio/narration_full.wav"), narration.path)
             self.store.put_file(self.key("audio/narration_full.mp3"), mp3)
+        if self.spec.summary_enabled:
+            first_summary_id = len(self.load("write_narration", NarrationPlan).segments) + 1
+            maximum = 22.0 if self.spec.distribution_type == "long_form" else 8.0
+            for segment in narration.segments:
+                if segment.segment_id >= first_summary_id and segment.duration > maximum:
+                    raise RuntimeError(
+                        f"{self.spec.distribution_type} summary runtime conflict: scene "
+                        f"{segment.segment_id - first_summary_id + 1} rendered for "
+                        f"{segment.duration:.1f}s, exceeding the {maximum:g}s readability limit"
+                    )
         self.store.put_json(self.key(self.ARTIFACTS["create_audio"]), {
             "duration": narration.duration,
             "segments": [{"segment_id": s.segment_id, "start": s.start, "duration": s.duration,
@@ -246,7 +360,7 @@ class VideoPipeline:
 
     def render_scenes(self) -> None:
         s = self.settings
-        plan = self.load("plan_visuals", VisualPlan)
+        _, plan = self.presentation_plans()
         narration = self.narration(Path("unused.wav"))
         scenes = {x.segment_id: x for x in plan.scenes}
         composer = FrameComposer(s, FontProvider(self.spec.language, s.card_font_path))
@@ -255,7 +369,7 @@ class VideoPipeline:
         with self.workdir() as work:
             images = self.images(work)
             vision = self.load("analyze_images", VisionResult)
-            classifications = {
+            classifications: dict[int, ImageContentType] = {
                 fact.i: fact.content_type
                 for fact in vision.image_facts
             }
@@ -340,9 +454,20 @@ class VideoPipeline:
             self.store.put_file(self.key("subtitles.ass"), subtitles)
         usage = [u for k in self.store.list(self.key("usage/")) for u in self.store.get_json(k)]
         self.store.put_json(self.key("usage.json"), usage)
+        editorial = self.load("write_narration", NarrationPlan)
+        summary = self.load("generate_summary", SummaryPlan)
+        editorial_segments = len(editorial.segments)
+        summary_segments = len(summary.scenes)
         self.store.put_json(self.key(self.ARTIFACTS["assemble"]), {
             "video": self.key("video.mp4"), "voiceover": self.key("audio/narration_full.mp3"),
-            "segments": len(narration.segments), "duration": narration.duration,
+            "segments": len(narration.segments),
+            "editorial_segments": editorial_segments,
+            "editorial_content_segments": max(0, editorial_segments - 1),
+            "summary_segments": summary_segments,
+            "opening_scenes": 1,
+            "closing_scenes": 1,
+            "rendered_scenes": editorial_segments + summary_segments + 1,
+            "duration": narration.duration,
             "av_delta_seconds": actual - narration.duration})
 
     def _node(self, name: str):

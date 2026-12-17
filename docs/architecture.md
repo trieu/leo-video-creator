@@ -113,19 +113,23 @@ flowchart LR
     Vision["1. analyze_images<br/>vision.json"]
     Content["2. enrich_content<br/>content.json"]
     Narration["3. write_narration<br/>narration_plan.json"]
-    Visuals["4. plan_visuals<br/>visual_plan.json"]
-    Audio["5. create_audio<br/>WAV + MP3 + timing"]
-    Render["6. render_scenes<br/>scene clips + manifest"]
-    Assemble["7. assemble<br/>MP4 + ASS + result.json"]
+    Takeaways["4. extract_takeaways<br/>takeaways.json"]
+    Summary["5. generate_summary<br/>summary_plan.json"]
+    Visuals["6. plan_visuals<br/>visual_plan.json"]
+    Audio["7. create_audio<br/>WAV + MP3 + timing"]
+    Render["8. render_scenes<br/>scene clips + manifest"]
+    Assemble["9. assemble<br/>MP4 + ASS + result.json"]
 
-    Vision --> Content --> Narration --> Visuals --> Audio --> Render --> Assemble
+    Vision --> Content --> Narration --> Takeaways --> Summary --> Visuals --> Audio --> Render --> Assemble
 ```
 
 | Stage | Main call path | Persisted result and responsibility |
 |---|---|---|
-| `analyze_images` | `VisionPrompt` -> `PromptRunner` -> `LLMProvider` | `vision.json`: observable image facts, readable text, and visual context. |
+| `analyze_images` | One `VisionPrompt`/`PromptRunner` call per source image -> `LLMProvider` | `vision.json`: independently validated image facts merged by original manifest index, plus visual context. |
 | `enrich_content` | `ContentPrompt` -> `PromptRunner` -> `LLMProvider` | `content.json`: fact-grounded brief, verified claims, interpretations, and evidence gaps. |
 | `write_narration` | `NarrationPrompt` -> `PromptRunner` -> `LLMProvider` | `narration_plan.json`: ordered spoken segments and emphasis terms. |
+| `extract_takeaways` | `KeyTakeawayExtractor` -> `PromptRunner` -> `LLMProvider` | `takeaways.json`: up to three ranked, evidence-linked ideas and explicit gaps. |
+| `generate_summary` | `SummarySceneGenerator` -> `PromptRunner` -> `LLMProvider` | `summary_plan.json`: exactly four mobile-first scenes, localized narration, and requested duration. |
 | `plan_visuals` | `VisualPlanPrompt` -> `PromptRunner` -> `LLMProvider` | `visual_plan.json`: image or text-card treatment for each segment. |
 | `create_audio` | `NarrationBuilder` -> `CachingTTS` -> `TTSProvider` | `audio/narration_full.wav`, MP3, and exact segment/sentence timing. |
 | `render_scenes` | `ImageLibrary` -> `FrameComposer` -> `SceneRenderer` -> `FFmpeg` | Numbered scene clips, closing card, and `render/complete.json`. |
@@ -138,6 +142,31 @@ remain in the artifact store rather than growing LangGraph state.
 attempt. Provider adapters separately retry only errors classified as transient. LLM usage is
 written after every billed call, including a rejected structured response, and TTS requests use a
 content-addressed cache so a failed later stage does not resynthesize completed sentences.
+
+### Summary architecture and root cause
+
+The original pipeline represented opening and editorial details as one narration plan and one
+visual plan, then appended the final card only during rendering. Adding summary scenes directly to
+that flat editorial plan would have coupled the accepted editorial segment limits to presentation
+scenes and would have made every summary text card compete with the source-image one-to-one
+validation.
+
+The summary therefore has an independent `KeyTakeawayResult` and `SummaryPlan`. The extractor sees
+the complete content brief, all image evidence, source notes, and editorial narration. The generator
+creates four text-card records with content-type-specific ranking, distribution limits, mobile
+visual direction, localized narration, and requested timing. At audio and render time only, the
+pipeline merges those four records after the final editorial segment. The existing closing renderer
+still owns the final title, CTA, timestamp, and contact separation.
+
+This keeps four counters explicit:
+
+- `editorial_segments`: opening plus detail narration;
+- `editorial_content_segments`: detail narration only;
+- `summary_segments`: zero or four;
+- `rendered_scenes`: editorial plus summary plus the closing card.
+
+The `summary_enabled` request field defaults to true and can be disabled for backward-compatible
+pipelines that need the prior editorial-plus-closing sequence.
 
 ## Media flow
 
