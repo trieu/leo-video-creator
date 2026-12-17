@@ -11,21 +11,24 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, field_validator
 
 from .config import (
-    CONTENT_TYPES,
-    DISTRIBUTION_TYPES,
     LANGUAGES,
     PROFILES,
+    AIProviderName,
+    ContentType,
+    DistributionType,
     Profile,
     Settings,
+    TTSProviderName,
     normalize_language,
 )
 
-PIPELINE_VERSION = "10"  # bump when a code change should produce new videos for old inputs
+PIPELINE_VERSION = "15"  # bump when a code change should produce new videos for old inputs
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SOURCE_METADATA = PROJECT_ROOT / "sample/input/source-metadata.json"
 
 # Settings that affect operations or hold secrets, not the produced video.
-_OPERATIONAL = {"openrouter_api_key", "openrouter_base_url", "project_id", "gemini_api_key",
+_OPERATIONAL = {"openrouter_api_key", "openrouter_base_url", "openai_api_key", "openai_base_url",
+                "anthropic_api_key", "anthropic_base_url", "project_id", "gemini_api_key",
                 "gemini_location", "tts_region", "http_timeout", "max_retries", "tts_concurrency",
                 "render_workers", "render_cpu_threads"}
 
@@ -130,14 +133,14 @@ class PipelineRequest(SourceMetadata):
     keywords: tuple[StrictStr, ...] = ()
     source_notes: StrictStr = ""
     output: Path = Path("output/video.mp4")
-    content_type: Literal[*CONTENT_TYPES] = Field(
+    content_type: ContentType = Field(
         default="learning",
     )
-    distribution_type: Literal[*DISTRIBUTION_TYPES] = "long_form"
+    distribution_type: DistributionType = "long_form"
     language: StrictStr = "vi"
     voice: StrictStr | None = None
-    provider: Literal["google", "openrouter"] | None = None
-    tts_provider: Literal["google", "openrouter"] | None = None
+    provider: AIProviderName | None = None
+    tts_provider: TTSProviderName | None = None
     revision: StrictStr = ""
     overwrite: StrictBool = False
     job_id: StrictStr | None = None
@@ -222,8 +225,8 @@ class JobSpec(BaseModel):
 
     topic: str
     keywords: tuple[str, ...] = ()
-    content_type: Literal[*CONTENT_TYPES] = "learning"
-    distribution_type: Literal[*DISTRIBUTION_TYPES] = "long_form"
+    content_type: ContentType = "learning"
+    distribution_type: DistributionType = "long_form"
     language: str = "vi"
     voice: str = "Kore"
     source_notes: str = ""

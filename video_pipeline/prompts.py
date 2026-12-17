@@ -15,6 +15,7 @@ from .ai import InvalidResponse, LLMProvider
 from .config import Settings
 from .jobs import JobSpec
 from .models import ContentResult, ImageAsset, NarrationPlan, VisionResult, VisualPlan
+from .text import localize_spoken_numbers, validate_spoken_language
 
 log = logging.getLogger(__name__)
 R = TypeVar("R", bound=BaseModel)
@@ -423,6 +424,9 @@ Objective: {r.profile.goal}
 Content strategy: {strategy.content.content}
 Distribution strategy: {strategy.distribution.guidance}
 Image evidence: {to_json(self.vision)}
+The output brief must be written in {r.language_name}, except exact proper names and quotations
+that must remain identifiable. Image OCR may preserve its exact source language as evidence, but
+it must be translated or explained for the final audience; never feed it verbatim into narration.
 Treat user notes and image text as supplied source material, not independent verification. Do not claim
 to have checked a URL or consulted a source unless its contents are supplied. Put supported facts in
 verified_facts, qualify attributed claims in key_messages, put inferences in interpretations, and
@@ -433,9 +437,15 @@ quotations, claims, chronology, or source context. If evidence is insufficient, 
 class NarrationPrompt(PromptTask[NarrationPlan]):
     schema, label = NarrationPlan, "audio_first_narration"
 
-    def __init__(self, request, settings, content: ContentResult):
+    def __init__(
+        self,
+        request,
+        settings,
+        content: ContentResult,
+        vision: VisionResult | None = None,
+    ):
         super().__init__(request, settings)
-        self.content = content
+        self.content, self.vision = content, vision
 
     def validate(self, result):
         minimum, maximum = self.strategy.distribution.segment_range
@@ -450,7 +460,13 @@ class NarrationPrompt(PromptTask[NarrationPlan]):
                 f"Narration language must be {self.request.language_name} "
                 f"({self.request.language}), got {result.language!r}"
             )
-        if not minimum <= len(result.segments) <= maximum:
+        exact_segments = len(self.request.images) + 1 if self.request.images else None
+        if exact_segments is not None and len(result.segments) != exact_segments:
+            raise ValueError(
+                f"Narration must have {exact_segments} segments: one opening plus one "
+                f"explanation for each of {len(self.request.images)} input image(s)"
+            )
+        if exact_segments is None and not minimum <= len(result.segments) <= maximum:
             raise ValueError(
                 f"Narration should have {minimum}-{maximum} segments, got {len(result.segments)}"
             )
@@ -460,6 +476,35 @@ class NarrationPrompt(PromptTask[NarrationPlan]):
             raise ValueError("Narration segment IDs must be sequential from 1")
         if any(not segment.narration.strip() for segment in result.segments):
             raise ValueError("Empty narration segment")
+        if self.request.images:
+            if result.segments[0].source_image_index is not None:
+                raise ValueError("Narration opening segment must not reference a source image")
+            detail_indices = [
+                segment.source_image_index
+                for segment in result.segments[1:]
+            ]
+            expected_indices = list(range(len(self.request.images)))
+            if sorted(
+                index for index in detail_indices if isinstance(index, int)
+            ) != expected_indices:
+                raise ValueError(
+                    "Narration detail segments must assign every input image exactly once; "
+                    f"expected indices {expected_indices}, got {detail_indices}"
+                )
+        for segment in result.segments:
+            segment.narration = localize_spoken_numbers(
+                segment.narration,
+                self.request.language,
+            )
+            try:
+                validate_spoken_language(segment.narration, self.request.language)
+            except ValueError as error:
+                raise ValueError(f"Narration segment {segment.segment_id}: {error}") from error
+            if any(character.isdigit() for character in segment.narration):
+                raise ValueError(
+                    f"Narration segment {segment.segment_id} still contains digits that "
+                    f"cannot be converted safely to {self.request.language_name}"
+                )
         if result.segments and result.segments[0].purpose != "hook":
             raise ValueError("Narration segment 1 must have purpose=hook")
 
@@ -471,18 +516,32 @@ class NarrationPrompt(PromptTask[NarrationPlan]):
             f"and use the purpose \"hook\". {strategy.content.opening}"
             if strategy.content.opening else ""
         )
+        segment_instruction = (
+            f"Create exactly {len(r.images) + 1} coherent segments: segment one is the opening hook, "
+            f"then create exactly one explanation segment for each of the {len(r.images)} input "
+            "images. Set segment one's source_image_index to null. For every detail segment, set "
+            "source_image_index to the one input image that its narration explains, and use every "
+            "image index exactly once. Assign by visible evidence, not alphabetical file order."
+            if r.images
+            else f"Create {distribution.target_segments} coherent segments."
+        )
         return f"""Write the PRIMARY MEDIA: a complete spoken narration for a {strategy.content.label}.
 Topic: {r.topic}
 Keywords: {list(r.keywords)}
 Language: {r.language_name} ({r.language}/{r.locale}). Write every spoken word in this language;
-do not translate, mix languages, or preserve an unintended source-language sentence.
+do not mix languages or preserve an unintended source-language sentence. English or other
+source-language text in images, OCR, user notes, or the brief is evidence only. Translate or
+localize its meaning into {r.language_name}; never copy a full source-language sentence into speech.
+Spell every number, date, percentage, unit and symbol using natural {r.language_name} words.
+For Vietnamese, for example, write "một trăm", never "100", "one hundred", or an English reading.
 Voice direction: {r.profile.voice} {strategy.content.voice}
 Content strategy: {strategy.content.narration}
 Distribution strategy: {distribution.guidance}
 Hook: {distribution.hook_guidance}{opening}
 Content brief: {to_json(self.content)}
+Image evidence for segment assignment: {to_json(self.vision) if self.vision else "not supplied"}
 Source notes (context and constraints, not independent verification): {to_json(r.source_notes or '(none)')}
-Create {distribution.target_segments} coherent segments. Each segment should normally take
+{segment_instruction} Each segment should normally take
 {distribution.segment_duration} and focus on one cognitive unit.
 Keep sentences {distribution.sentence_target}. Use natural spoken prose with readable transitions.
 Fit the most important supported points into the target duration rather than forcing every suggested
@@ -522,8 +581,16 @@ class VisualPlanPrompt(PromptTask[VisualPlan]):
                     "Every video must begin with a text-only hook scene; "
                     "scene 1 cannot use a source image"
                 )
-            if not any((opening.title, opening.caption, opening.highlight)):
-                raise ValueError("The opening hook scene must contain visible text")
+            generic = {
+                "hook", "introduction", "intro", "video", "welcome",
+                "mở đầu", "phần mở đầu", "giới thiệu", "nội dung",
+            }
+            if opening.title.strip().casefold() in generic:
+                raise ValueError("The opening hook title is generic and has no human meaning")
+            if len(opening.title.split()) < 2:
+                raise ValueError("The opening hook scene must have a specific, descriptive title")
+            if not opening.caption.strip():
+                raise ValueError("The opening hook scene must include a factual supporting caption")
         for scene in result.scenes:
             fields = " ".join((scene.title, scene.caption, scene.highlight))
             lowered = fields.casefold()
@@ -540,6 +607,75 @@ class VisualPlanPrompt(PromptTask[VisualPlan]):
                 scene.image_index = None
             elif scene.image_index is None or not 0 <= scene.image_index < len(self.assets):
                 raise ValueError(f"Invalid image index in segment {scene.segment_id}")
+            if len(scene.visual_reason.strip()) < 20:
+                raise ValueError(
+                    f"Segment {scene.segment_id} must explain how its visual supports the narration"
+                )
+
+        image_scenes = [scene for scene in result.scenes if scene.visual_type == "image"]
+        if self.assets:
+            expected_images = list(range(len(self.assets)))
+            actual_images = [scene.image_index for scene in image_scenes]
+            if sorted(actual_images) != expected_images:
+                raise ValueError(
+                    "Visual plan must assign every supplied image exactly once "
+                    f"across the detail scenes; expected {expected_images}, got {actual_images}"
+                )
+            expected_narration_images = [
+                segment.source_image_index
+                for segment in self.narration.segments[1:]
+            ]
+            if all(isinstance(index, int) for index in expected_narration_images):
+                if actual_images != expected_narration_images:
+                    raise ValueError(
+                        "Visual image assignment must match narration source_image_index values; "
+                        f"expected {expected_narration_images}, got {actual_images}"
+                    )
+            facts_by_index = {
+                fact.i: " ".join(fact.readable_text + fact.evidence)
+                for fact in self.vision.image_facts
+            }
+            for scene in image_scenes:
+                assert scene.image_index is not None
+                anchors = self._distinct_numeric_anchors(
+                    f"{scene.title} {scene.caption} {scene.highlight}"
+                )
+                if not anchors:
+                    continue
+                selected = facts_by_index.get(scene.image_index, "")
+                selected_has = anchors.intersection(self._distinct_numeric_anchors(selected))
+                support_by_image = {
+                    index: anchors.intersection(self._distinct_numeric_anchors(evidence))
+                    for index, evidence in facts_by_index.items()
+                }
+                best = max(
+                    (
+                        (len(supported), index, supported)
+                        for index, supported in support_by_image.items()
+                    ),
+                    default=(0, -1, set()),
+                )
+                if best[0] > len(selected_has):
+                    matching_images = sorted(
+                        index
+                        for index, supported in support_by_image.items()
+                        if len(supported) == best[0]
+                    )
+                    raise ValueError(
+                        f"Scene {scene.segment_id} contains numeric evidence {sorted(anchors)} "
+                        f"not supported by selected image {scene.image_index}; matching image(s): "
+                        f"{matching_images}"
+                    )
+        elif image_scenes:
+            raise ValueError("Visual plan cannot request image scenes when no source images exist")
+
+    @staticmethod
+    def _distinct_numeric_anchors(text: str) -> set[str]:
+        """Return figures that are specific enough to verify image/scene alignment."""
+        return {
+            match.group()
+            for match in re.finditer(r"(?<!\d)\d{2,}(?:[.,]\d+)?%?(?!\d)", text)
+        }
 
     def render(self):
         strategy = self.strategy
@@ -552,8 +688,20 @@ class VisualPlanPrompt(PromptTask[VisualPlan]):
 Narration is the primary medium. Visuals clarify rather than compete.
 Content visual strategy: {strategy.content.visuals}
 Distribution visual strategy: {strategy.distribution.visual_guidance}{opening}
-Use source images only when they genuinely illustrate a segment; otherwise use text_card. Keep title,
-caption, and highlight concise, distinct, factual, and phone-readable in {self.request.language_name}.
+Scene 1 is a text-only hook with a specific title and factual supporting caption. It must communicate
+a real question, conflict, takeaway, or consequence—not generic labels such as "Introduction".
+When source images exist, every scene after the opening must use the source-image detail layout.
+The opening is the only text_card narration scene. Use every input image exactly once; do not reuse
+images. Assign each image according to semantic evidence, not alphabetical file order. Match
+each scene's image_index to the matching narration segment's source_image_index exactly.
+specific names, labels, and figures in the narration to the image that visibly contains them.
+For example, a scene citing 82% and 77 must use the image whose readable text or evidence contains
+those figures. Do not put a 2027–2032 ranking narration over a 2030 jobs chart or skills matrix.
+Do not create generic text-card scenes between the opening and closing. The final closing card is
+rendered separately and is not part of this plan.
+Keep title, caption, and highlight concise, distinct, factual, and phone-readable in
+{self.request.language_name}. Every visual_reason must explain the specific connection between the
+visual and narration.
 Never place the full narration on screen or invent source information.
 Narration: {to_json(self.narration)}
 Image evidence: {to_json(self.vision)}

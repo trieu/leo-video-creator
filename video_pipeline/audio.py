@@ -12,7 +12,7 @@ from .ai import TTSProvider
 from .config import Settings
 from .jobs import JobSpec
 from .models import NarrationPlan, SegmentAudio, SentenceClip
-from .text import split_sentences
+from .text import localize_spoken_numbers, split_sentences, validate_spoken_language
 
 
 @dataclass(frozen=True)
@@ -87,10 +87,27 @@ class NarrationBuilder:
     def build(self, plan: NarrationPlan, request: JobSpec, audio_dir: Path) -> Narration:
         self._require_plan_language(plan, request)
         audio_dir.mkdir(parents=True, exist_ok=True)
-        texts = [split_sentences(s.narration) for s in plan.segments]
+        texts = []
+        for segment in plan.segments:
+            spoken = localize_spoken_numbers(segment.narration, request.language)
+            try:
+                validate_spoken_language(spoken, request.language)
+            except ValueError as error:
+                raise ValueError(f"Narration segment {segment.segment_id}: {error}") from error
+            texts.append(split_sentences(spoken))
 
         def speak(text: str) -> Pcm:
-            return Pcm.from_wav(self.engine.synthesize(text, request.locale, request.voice, request.profile.voice))
+            clip = Pcm.from_wav(
+                self.engine.synthesize(text, request.locale, request.voice, request.profile.voice)
+            )
+            word_count = len(text.split())
+            maximum = max(12.0, word_count * 2.5 + 5.0)
+            if clip.duration > maximum:
+                raise ValueError(
+                    f"TTS clip is implausibly long ({clip.duration:.1f}s for {word_count} words); "
+                    f"expected at most {maximum:.1f}s. Text: {text!r}"
+                )
+            return clip
 
         sentences = [text for group in texts for text in group]
         unique_sentences = list(dict.fromkeys(sentences))

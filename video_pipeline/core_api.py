@@ -1,33 +1,45 @@
 """Stable, transport-independent API for embedding LEO Video Creator."""
 from __future__ import annotations
 
-import uuid
-from collections.abc import Iterator, Mapping
+import os
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypeAlias, cast
 
-from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBytes, StrictStr, field_validator, model_validator
 
 from .config import (
     LANGUAGES,
     SUPPORTED_EXTENSIONS,
+    AIProviderName,
+    ContentType,
+    DistributionType,
     Settings,
+    TTSProviderName,
     normalize_language,
 )
-from .jobs import PipelineRequest, SourceMetadata
-from .runtime import open_service
+from .delivery import DeliveryPaths, atomic_deliver
+from .jobs import SourceMetadata
+from .runtime import StorageBackend, open_service
 from .service import VideoService
+
+JobStatus: TypeAlias = Literal["queued", "running", "succeeded", "failed"]
 
 
 class VideoInput(BaseModel):
     """One in-memory upload accepted by the Python API."""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
-    name: StrictStr = Field(description="Original file name; must not contain path separators.")
-    content: bytes = Field(description="Raw file bytes. Files are stored and hashed without temporary disk copies.")
+    name: StrictStr = Field(
+        min_length=1,
+        description="Original file name; must not contain path separators.",
+    )
+    content: StrictBytes = Field(
+        description="Raw file bytes. Files are stored and hashed without temporary disk copies.",
+    )
 
     @model_validator(mode="after")
     def valid_name(self) -> VideoInput:
@@ -59,19 +71,11 @@ class VideoJobRequest(BaseModel):
         default=(),
         description="Optional search terms or concepts that guide content selection.",
     )
-    content_type: Literal[
-        "learning",
-        "creative_ad",
-        "business_report",
-        "book_summary",
-        "promotional",
-        "documentary",
-        "news_analysis",
-    ] = Field(
+    content_type: ContentType = Field(
         default="learning",
         description="Content objective and narrative strategy.",
     )
-    distribution_type: Literal["long_form", "short_form"] = Field(
+    distribution_type: DistributionType = Field(
         default="long_form",
         description="Distribution format that composes with the selected content strategy.",
     )
@@ -101,27 +105,26 @@ class VideoJobRequest(BaseModel):
         default="",
         description="Optional revision tag that changes job identity for otherwise identical inputs.",
     )
-    provider: Literal["google", "openrouter"] | None = Field(
+    provider: AIProviderName | None = Field(
         default=None,
         description="Language and vision provider override for this request.",
     )
-    tts_provider: Literal["google", "openrouter"] | None = Field(
+    tts_provider: TTSProviderName | None = Field(
         default=None,
         description="Speech provider override. It may differ from the language and vision provider.",
     )
 
     @field_validator("images", mode="before")
     @classmethod
-    def accept_image_tuples(cls, value) -> object:
-        return tuple(VideoInput(name=item[0], content=item[1])
-                     if isinstance(item, (tuple, list)) else item for item in value)
+    def accept_image_tuples(cls, value: object) -> object:
+        if not isinstance(value, (list, tuple)):
+            return value
+        return tuple(cls._coerce_video_input(item) for item in value)
 
     @field_validator("music", mode="before")
     @classmethod
-    def accept_music_tuple(cls, value) -> object:
-        if isinstance(value, (tuple, list)):
-            return VideoInput(name=value[0], content=value[1])
-        return value
+    def accept_music_tuple(cls, value: object) -> object:
+        return cls._coerce_video_input(value)
 
     @field_validator("topic")
     @classmethod
@@ -181,32 +184,6 @@ class VideoJobRequest(BaseModel):
             **fields,
         )
 
-    @classmethod
-    def from_pipeline_request(cls, request: PipelineRequest) -> VideoJobRequest:
-        """Build a request from merged CLI/JSON defaults."""
-        if request.input_dir is None:
-            raise ValueError("input_dir is required when creating a video")
-        if not request.topic:
-            raise ValueError("topic is required when creating a video")
-        revision = request.revision
-        if request.overwrite:
-            revision = f"overwrite-{uuid.uuid4().hex}"
-        return cls.from_directory(
-            request.input_dir,
-            topic=request.topic,
-            keywords=request.keywords,
-            source_notes=request.source_notes,
-            content_type=request.content_type,
-            distribution_type=request.distribution_type,
-            language=request.language,
-            voice=request.voice,
-            source_metadata=request.source_metadata,
-            music_path=request.background_music or None,
-            revision=revision,
-            provider=request.provider,
-            tts_provider=request.tts_provider,
-        )
-
     @staticmethod
     def _read_optional_input(path: str | Path | None) -> VideoInput | None:
         if path is None:
@@ -216,14 +193,13 @@ class VideoJobRequest(BaseModel):
             raise FileNotFoundError(f"Background music not found: {source}")
         return VideoInput(name=source.name, content=source.read_bytes())
 
-    def submission_fields(self) -> dict:
-        """Translate the public model to the internal application-service contract."""
+    def submission_fields(self) -> dict[str, object]:
+        """Translate this request to the internal application-service contract."""
         fields = self.model_dump(exclude={"images", "music"}, exclude_none=True)
         fields["source_metadata"] = self.source_metadata
-        if fields.get("provider"):
-            fields["ai_provider"] = fields.pop("provider")
-        if fields.get("tts_provider"):
-            fields["tts_provider"] = fields["tts_provider"]
+        provider = fields.pop("provider", None)
+        if provider is not None:
+            fields["ai_provider"] = provider
         fields["images"] = [(item.name, item.content) for item in self.images]
         fields["music"] = (
             (self.music.name, self.music.content)
@@ -232,28 +208,47 @@ class VideoJobRequest(BaseModel):
         )
         return fields
 
+    @staticmethod
+    def _coerce_video_input(value: object) -> object:
+        if isinstance(value, (tuple, list)):
+            if len(value) != 2:
+                raise ValueError("File input tuples must contain exactly (name, content)")
+            return {"name": value[0], "content": value[1]}
+        return value
+
+
+RequestLike: TypeAlias = VideoJobRequest | Mapping[str, object]
+__all__ = [
+    "VideoCreator",
+    "VideoInput",
+    "VideoJobRequest",
+    "VideoJobResult",
+    "VideoJobSubmission",
+    "open_creator",
+]
+
 
 class VideoJobSubmission(BaseModel):
     """Result of registering a job."""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
-    job_id: str
-    created: bool
-    status: str
+    job_id: StrictStr = Field(min_length=1, description="Stable persisted job identifier.")
+    created: bool = Field(description="Whether this submission created a new job.")
+    status: JobStatus = Field(description="Job state immediately after registration.")
 
 
 class VideoJobResult(BaseModel):
-    """Completed job information containing artifact-store keys."""
+    """Completed job information containing artifact locations."""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
-    job_id: str
-    video: str
-    voiceover: str
-    segments: int
-    duration: float
-    av_delta_seconds: float
+    job_id: StrictStr = Field(min_length=1, description="Stable persisted job identifier.")
+    video: StrictStr = Field(min_length=1, description="Video artifact-store key or delivered path.")
+    voiceover: StrictStr = Field(min_length=1, description="Audio artifact-store key or delivered path.")
+    segments: int = Field(ge=0, description="Number of narrated segments.")
+    duration: float = Field(ge=0, description="Video duration in seconds.")
+    av_delta_seconds: float = Field(description="Audio/video duration difference in seconds.")
 
 
 class VideoCreator:
@@ -267,27 +262,30 @@ class VideoCreator:
         """Expose the configured service for advanced integrations."""
         return self._service
 
-    def submit(self, request: VideoJobRequest | Mapping) -> VideoJobSubmission:
-        validated = (
-            request
-            if isinstance(request, VideoJobRequest)
-            else VideoJobRequest.model_validate(request)
-        )
-        record, created = self._service.submit(**validated.submission_fields())
-        return VideoJobSubmission(job_id=record.job_id, created=created, status=record.status)
+    def submit(self, request: RequestLike) -> VideoJobSubmission:
+        validated = self._validate_request(request)
+        fields = validated.submission_fields()
+        images = cast(list[tuple[str, bytes]], fields.pop("images"))
+        music = cast(tuple[str, bytes] | None, fields.pop("music"))
+        record, created = self._service.submit(images=images, music=music, **fields)
+        return VideoJobSubmission.model_validate({
+            "job_id": record.job_id,
+            "created": created,
+            "status": record.status,
+        })
 
     def execute(self, job_id: str) -> VideoJobResult:
+        if not isinstance(job_id, str) or not job_id.strip():
+            raise ValueError("job_id must not be empty")
         result = self._service.execute(job_id)
         return VideoJobResult(job_id=job_id, **result)
 
-    def run(self, request: VideoJobRequest | Mapping) -> VideoJobResult:
+    def run(self, request: RequestLike) -> VideoJobResult:
         submission = self.submit(request)
         return self.execute(submission.job_id)
 
     def deliver(self, job_id: str, output: str | Path) -> VideoJobResult:
         """Execute a job and atomically copy its final files to a requested path."""
-        from .cli import DeliveryPaths, atomic_deliver
-
         result = self.execute(job_id)
         paths = DeliveryPaths.from_output(Path(output))
         atomic_deliver(self._service.store, result.video, paths.video)
@@ -297,25 +295,32 @@ class VideoCreator:
             "voiceover": str(paths.voiceover),
         })
 
+    @staticmethod
+    def _validate_request(request: RequestLike) -> VideoJobRequest:
+        if isinstance(request, VideoJobRequest):
+            return request
+        if not isinstance(request, Mapping):
+            raise TypeError("request must be a VideoJobRequest or mapping")
+        return VideoJobRequest.model_validate(request)
+
 
 @contextmanager
 def open_creator(
     *,
     settings: Settings | None = None,
     setting_overrides: Mapping[str, object] | None = None,
-    storage_backend: str | None = None,
-    sqlite_path: str | Path | None = None,
+    storage_backend: StorageBackend | None = None,
+    sqlite_path: str | os.PathLike[str] | None = None,
     database_url: str | None = None,
-    artifact_dir: str | Path | None = None,
-) -> Iterator[VideoCreator]:
+    artifact_dir: str | os.PathLike[str] | None = None,
+) -> Generator[VideoCreator, None, None]:
     """Open an embeddable creator with correctly scoped database resources."""
+    configured = replace(settings or Settings.from_env(), **dict(setting_overrides or {}))
     with open_service(
-        settings=settings,
+        settings=configured,
         storage_backend=storage_backend,
         sqlite_path=sqlite_path,
         database_url=database_url,
         artifact_dir=artifact_dir,
     ) as service:
-        if setting_overrides:
-            service.settings = replace(service.settings, **dict(setting_overrides))
         yield VideoCreator(service)

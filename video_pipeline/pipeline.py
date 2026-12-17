@@ -207,7 +207,8 @@ class VideoPipeline:
 
     def write_narration(self) -> None:
         content = self.load("enrich_content", ContentResult)
-        self.ask("write_narration", NarrationPrompt(self.spec, self.settings, content))
+        vision = self.load("analyze_images", VisionResult)
+        self.ask("write_narration", NarrationPrompt(self.spec, self.settings, content, vision))
 
     def plan_visuals(self) -> None:
         with self.workdir() as work:

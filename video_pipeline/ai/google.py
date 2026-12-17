@@ -1,19 +1,11 @@
 """Vertex AI Gemini and Google Cloud Text-to-Speech. SDKs are imported lazily."""
 from __future__ import annotations
 
-import mimetypes
-from pathlib import Path
+from .base import LLMProvider, LLMResponse, TTSProvider, image_content, speech_direction
 
-from .base import LLMProvider, LLMResponse, TTSProvider, speech_direction
-
-
-def image_mime(path: Path) -> str:
-    mime, _ = mimetypes.guess_type(path)
-    if path.suffix.lower() == ".avif":
-        mime = "image/avif"
-    if not mime or not mime.startswith("image/"):
-        raise ValueError(f"Unsupported image: {path}")
-    return mime
+_SUPPORTED_IMAGES = frozenset({
+    "image/avif", "image/bmp", "image/jpeg", "image/png", "image/tiff", "image/webp",
+})
 
 
 def _require_project(settings) -> str:
@@ -73,7 +65,8 @@ class GoogleLLM(LLMProvider):
             level = getattr(types.PartMediaResolutionLevel, f"MEDIA_RESOLUTION_{request.media}")
             contents: list = [request.prompt]
             for path in request.images:
-                blob = types.Blob(mime_type=image_mime(path), data=Path(path).read_bytes())
+                mime, data = image_content(path, _SUPPORTED_IMAGES)
+                blob = types.Blob(mime_type=mime, data=data)
                 contents.append(types.Part(inline_data=blob,
                                            media_resolution=types.PartMediaResolution(level=level)))
             config = types.GenerateContentConfig(

@@ -1,8 +1,22 @@
-"""Public API for the LEO Video Creator pipeline."""
+"""Implementation package for LEO Video Creator."""
 from .cli import main
 from .config import Settings
-from .jobs import JobSpec
+from .core_api import VideoCreator, VideoInput, VideoJobRequest, VideoJobResult, VideoJobSubmission, open_creator
+from .jobs import JobSpec, SourceMetadata
 from .runtime import open_service
 from .service import VideoService
 
-__all__ = ["JobSpec", "Settings", "VideoService", "main", "open_service"]
+__all__ = [
+    "JobSpec",
+    "Settings",
+    "SourceMetadata",
+    "VideoCreator",
+    "VideoInput",
+    "VideoJobRequest",
+    "VideoJobResult",
+    "VideoJobSubmission",
+    "VideoService",
+    "main",
+    "open_creator",
+    "open_service",
+]

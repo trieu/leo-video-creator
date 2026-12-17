@@ -11,8 +11,98 @@ _NO_LINE_START = set("。、，．！？：；）」』】〉》ゝゞーぁぃ�
 _NO_LINE_END = set("（「『【〈《([{เแโใไ")
 _SENTENCE_END = re.compile(r"(?<=[.!?…])\s+|(?<=[。！？])(?![」』”’）。！？])\s*|(?<=[。！？][」』”’）])\s*")
 _ABBREVIATIONS = ("e.g.", "i.e.", "vs.", "dr.", "mr.", "mrs.", "ms.", "prof.", "ts.", "ths.", "pgs.", "tp.")
+_VIETNAMESE_MARK = re.compile(
+    r"[ăâđêôơưĂÂĐÊÔƠƯáàảãạấầẩẫậắằẳẵặéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợ"
+    r"úùủũụứừửữựýỳỷỹỵ]"
+)
+_SCRIPT_MARKERS = {
+    "ja": re.compile(r"[\u3040-\u30ff\u3400-\u9fff]"),
+    "ko": re.compile(r"[\uac00-\ud7af]"),
+    "th": re.compile(r"[\u0e00-\u0e7f]"),
+    "zh": re.compile(r"[\u3400-\u9fff]"),
+}
 
 Span = tuple[int, int]
+_NUMBER_TOKEN = re.compile(r"(?<!\w)([+-]?\d+(?:[.,]\d+)?)(%?)(?!\w)")
+_VI_DIGITS = ("không", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín")
+
+
+def _vietnamese_below_thousand(value: int) -> str:
+    hundreds, remainder = divmod(value, 100)
+    tens, units = divmod(remainder, 10)
+    words: list[str] = []
+    if hundreds:
+        words.extend((_VI_DIGITS[hundreds], "trăm"))
+    if tens:
+        if tens == 1:
+            words.append("mười")
+        else:
+            words.extend((_VI_DIGITS[tens], "mươi"))
+        if units:
+            words.append("lăm" if units == 5 else ("mốt" if units == 1 and tens > 1 else _VI_DIGITS[units]))
+    elif units:
+        if hundreds:
+            words.append("lẻ")
+        words.append(_VI_DIGITS[units])
+    return " ".join(words)
+
+
+def _vietnamese_integer(value: int) -> str:
+    if value == 0:
+        return _VI_DIGITS[0]
+    if value < 0:
+        return f"âm {vietnamese_integer(-value)}"
+
+    units = ("", "nghìn", "triệu", "tỷ", "nghìn tỷ")
+    groups: list[int] = []
+    remaining = value
+    while remaining:
+        remaining, group = divmod(remaining, 1000)
+        groups.append(group)
+    if len(groups) > len(units):
+        raise ValueError("Vietnamese number is too large to localize")
+
+    words: list[str] = []
+    skipped_group = False
+    for index in range(len(groups) - 1, -1, -1):
+        group = groups[index]
+        if not group:
+            if words:
+                skipped_group = True
+            continue
+        if skipped_group or (words and group < 10):
+            words.extend(("không trăm", "lẻ"))
+        words.append(_vietnamese_below_thousand(group))
+        if units[index]:
+            words.append(units[index])
+        skipped_group = False
+    return " ".join(words)
+
+
+def vietnamese_integer(value: int) -> str:
+    """Render an integer as Vietnamese cardinal words for speech."""
+    return _vietnamese_integer(value)
+
+
+def localize_spoken_numbers(text: str, language: str) -> str:
+    """Replace locale-sensitive integer tokens before they reach TTS.
+
+    Narration prompts already require numbers to be written as words. This conversion is a
+    defensive boundary for restored jobs, public callers, and older persisted narration plans.
+    """
+    if language.casefold() != "vi":
+        return text
+
+    def replace(match: re.Match[str]) -> str:
+        raw = match.group(1).replace(",", ".")
+        whole, separator, fraction = raw.partition(".")
+        spoken = vietnamese_integer(int(whole))
+        if separator:
+            decimal_words = " ".join(_VI_DIGITS[int(digit)] for digit in fraction)
+            spoken = f"{spoken} phẩy {decimal_words}"
+        return f"{spoken} phần trăm" if match.group(2) else spoken
+
+    return _NUMBER_TOKEN.sub(replace, text)
 
 
 def normalize(text: str) -> str:
@@ -44,6 +134,21 @@ def split_sentences(text: str, max_bytes: int = 3800) -> list[str]:
             spans = wrap_spans(sentence, max_bytes, lambda s: len(s.encode()))
             bounded.extend(sentence[a:b] for a, b in spans)
     return bounded
+
+
+def validate_spoken_language(text: str, language: str) -> None:
+    """Reject narration that clearly remains in a detectable source-language script."""
+    marker = _SCRIPT_MARKERS.get(language)
+    if marker is not None and text.strip() and not marker.search(text):
+        raise ValueError(f"Narration must contain {language} script")
+    if language != "vi":
+        return
+    for sentence in split_sentences(text):
+        latin_words = re.findall(r"\b[A-Za-zÀ-ỹ]+\b", sentence)
+        if len(latin_words) >= 3 and not _VIETNAMESE_MARK.search(sentence):
+            raise ValueError(
+                "Vietnamese narration contains a source-language sentence instead of translated speech"
+            )
 
 
 def token_spans(text: str) -> list[Span]:

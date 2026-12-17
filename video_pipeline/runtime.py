@@ -5,6 +5,7 @@ import os
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Literal, TypeAlias, cast
 
 from langgraph.checkpoint.memory import InMemorySaver
 
@@ -13,24 +14,25 @@ from storage import InMemoryJobStore, LocalArtifactStore
 from .config import Settings
 from .service import VideoService
 
-STORAGE_BACKENDS = frozenset({"memory", "sqlite", "postgres"})
+StorageBackend: TypeAlias = Literal["memory", "sqlite", "postgres"]
+STORAGE_BACKENDS: frozenset[StorageBackend] = frozenset({"memory", "sqlite", "postgres"})
 
 
-def _storage_backend(override: str | None = None) -> str:
+def _storage_backend(override: str | None = None) -> StorageBackend:
     backend = (override or os.getenv("STORAGE_BACKEND", "")).strip().lower()
     if not backend:
         backend = "postgres" if os.getenv("DATABASE_URL") else "sqlite"
     if backend not in STORAGE_BACKENDS:
         choices = ", ".join(sorted(STORAGE_BACKENDS))
         raise ValueError(f"Unknown STORAGE_BACKEND={backend!r}; choose one of: {choices}")
-    return backend
+    return cast(StorageBackend, backend)
 
 
 @contextmanager
 def open_service(
     settings: Settings | None = None,
     *,
-    storage_backend: str | None = None,
+    storage_backend: StorageBackend | None = None,
     sqlite_path: str | os.PathLike[str] | None = None,
     database_url: str | None = None,
     artifact_dir: str | os.PathLike[str] | None = None,
@@ -49,7 +51,7 @@ def open_service(
         from storage.sqlite import SqliteJobStore, sqlite_checkpointer
 
         jobs = SqliteJobStore(
-            sqlite_path or os.getenv("SQLITE_PATH", ".video_store/state.sqlite3")
+            Path(sqlite_path or os.getenv("SQLITE_PATH", ".video_store/state.sqlite3"))
         )
         jobs.setup()
         with sqlite_checkpointer(jobs.checkpoint_path) as checkpointer:

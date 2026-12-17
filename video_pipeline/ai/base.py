@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import logging
+import mimetypes
 import re
 import threading
 import time
@@ -22,8 +24,30 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 T = TypeVar("T")
 M = TypeVar("M", bound=BaseModel)
-RETRYABLE_CODES = {408, 429, 500, 502, 503, 504}
+RETRYABLE_CODES = {408, 429, 500, 502, 503, 504, 529}
 _FENCE = re.compile(r"^\s*```(?:json)?\s*|\s*```\s*$")
+
+
+def image_content(path: Path, supported_mimes: frozenset[str]) -> tuple[str, bytes]:
+    """Return SDK-supported image bytes, converting uncommon supported inputs to JPEG."""
+    mime, _ = mimetypes.guess_type(path)
+    if path.suffix.lower() == ".avif":
+        mime = "image/avif"
+    if not mime or not mime.startswith("image/"):
+        raise ValueError(f"Unsupported image: {path}")
+    data = path.read_bytes()
+    if mime in supported_mimes:
+        return mime, data
+
+    try:
+        from PIL import Image
+
+        buffer = io.BytesIO()
+        with Image.open(path) as image:
+            image.convert("RGB").save(buffer, format="JPEG", quality=95)
+        return "image/jpeg", buffer.getvalue()
+    except OSError as error:
+        raise ValueError(f"Unsupported image: {path}") from error
 
 
 def speech_direction(style: str, locale: str) -> str:
@@ -34,19 +58,43 @@ def speech_direction(style: str, locale: str) -> str:
         locale,
     )
     direction = (
-        f"Speak only in {language} ({locale}); do not translate the text. "
-        "Keep the same speaker and pronunciation throughout the video."
+        f"Speak only in {language} ({locale}). The input is the final narration script, not OCR "
+        "or source material; do not translate the script into any other language. Do not switch "
+        "language based on English, image text, names, numbers, "
+        "units, abbreviations, or other source-language fragments. Pronounce all numbers and "
+        f"symbols using natural {language} words. Keep the same speaker and pronunciation "
+        "throughout the video."
     )
     return f"{direction} {style.strip()}".strip()
 
 
 def is_transient(error: Exception) -> bool:
-    # google.api_core, google.genai and our HTTP errors all expose a status as `.code`.
-    return (getattr(error, "code", None) in RETRYABLE_CODES
-            or isinstance(error, (ConnectionError, TimeoutError, httpx.TransportError)))
+    seen: set[int] = set()
+    current: Exception | None = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        status = getattr(current, "status_code", None)
+        if status is None:
+            response = getattr(current, "response", None)
+            status = getattr(response, "status_code", None)
+        if (status in RETRYABLE_CODES
+                or getattr(current, "code", None) in RETRYABLE_CODES
+                or isinstance(current, (ConnectionError, TimeoutError, httpx.TransportError))):
+            return True
+
+        error_type = type(current)
+        if (error_type.__module__.split(".", 1)[0] in {"anthropic", "openai"}
+                and error_type.__name__ in {"APIConnectionError", "APITimeoutError"}):
+            return True
+
+        nested = current.__cause__ or current.__context__
+        current = nested if isinstance(nested, Exception) else None
+    return False
 
 
 def with_retry(fn: Callable[[], T], attempts: int, sleep: Callable[[float], None] = time.sleep) -> T:
+    if attempts < 1:
+        raise ValueError("attempts must be >= 1")
     for attempt in range(1, attempts + 1):
         try:
             return fn()
@@ -55,7 +103,7 @@ def with_retry(fn: Callable[[], T], attempts: int, sleep: Callable[[float], None
                 raise
             log.warning("Transient error (attempt %d/%d): %s", attempt, attempts, error)
             sleep(2 ** attempt)
-    raise ValueError("attempts must be >= 1")
+    raise AssertionError("retry loop did not run")
 
 
 @dataclass(frozen=True)
@@ -94,6 +142,10 @@ class LLMProvider(ABC):
     name: str
 
     def __init__(self, model: str, max_retries: int = 3):
+        if not model:
+            raise ValueError("model must not be empty")
+        if max_retries < 1:
+            raise ValueError("max_retries must be >= 1")
         self.model, self.max_retries = model, max_retries
 
     @classmethod
@@ -133,6 +185,10 @@ class TTSProvider(ABC):
     name: str
 
     def __init__(self, model: str, max_retries: int = 3):
+        if not model:
+            raise ValueError("model must not be empty")
+        if max_retries < 1:
+            raise ValueError("max_retries must be >= 1")
         self.model, self.max_retries = model, max_retries
 
     @property

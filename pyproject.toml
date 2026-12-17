@@ -14,6 +14,8 @@ authors = [
 dependencies = [
     "langgraph>=1.0.0",
     "google-genai>=2.33.0",
+    "openai>=3.72.0",
+    "anthropic>=2.22.0",
     "google-cloud-texttospeech>=2.29.0",
     "google-api-core>=2.25.0",
     "pydantic>=2.10.0",
@@ -43,7 +45,8 @@ where = ["."]
 include = ["video_pipeline*", "storage*", "leo_video_creator*"]
 
 [tool.setuptools.package-data]
-leo_video_creator = ["resources/*.json"]
+leo_video_creator = ["resources/*.json", "py.typed"]
+video_pipeline = ["py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

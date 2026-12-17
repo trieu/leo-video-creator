@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
+from typing import Literal, get_args
 
 SUPPORTED_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff", ".avif"})
 THINKING_LEVELS = ("LOW", "MEDIUM", "HIGH")
@@ -65,8 +66,25 @@ PROFILES = {
         "Calm, precise analyst. Distinguish verified reporting from interpretation and avoid speculation."),
 }
 
-CONTENT_TYPES = tuple(PROFILES)
-DISTRIBUTION_TYPES = ("long_form", "short_form")
+ContentType = Literal[
+    "learning",
+    "creative_ad",
+    "business_report",
+    "book_summary",
+    "promotional",
+    "documentary",
+    "news_analysis",
+]
+DistributionType = Literal["long_form", "short_form"]
+CONTENT_TYPES = get_args(ContentType)
+DISTRIBUTION_TYPES = get_args(DistributionType)
+AIProviderName = Literal["anthropic", "google", "openai", "openrouter"]
+TTSProviderName = Literal["google", "openai", "openrouter"]
+AI_PROVIDER_NAMES = get_args(AIProviderName)
+TTS_PROVIDER_NAMES = get_args(TTSProviderName)
+
+if set(CONTENT_TYPES) != set(PROFILES):
+    raise RuntimeError("Content type contract and profile registry are out of sync")
 
 # Field name -> environment variable, where it differs from the upper-cased field name.
 _ENV_NAMES = {
@@ -82,7 +100,7 @@ _ENV_NAMES = {
 @dataclass(frozen=True)
 class Settings:
     """Validated runtime and generation settings loaded from environment values."""
-    ai_provider: str = "google"             # google | openrouter
+    ai_provider: str = "google"             # anthropic | google | openai | openrouter
     tts_provider: str = ""                  # empty = same as ai_provider
     openrouter_api_key: str = field(default="", repr=False)
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
@@ -90,6 +108,17 @@ class Settings:
     openrouter_tts_model: str = "qwen/qwen-audio-3.1-tts-next"
     openrouter_pcm_rate: int = 24000
     openrouter_reasoning: bool = True
+    openai_api_key: str = field(default="", repr=False)
+    openai_base_url: str = ""
+    openai_model: str = "gpt-5-mini"
+    openai_reasoning: bool = True
+    openai_tts_model: str = "gpt-4o-mini-tts"
+    openai_tts_voice: str = "coral"
+    anthropic_api_key: str = field(default="", repr=False)
+    anthropic_base_url: str = ""
+    anthropic_model: str = "claude-sonnet-4-5"
+    anthropic_max_tokens: int = 16384
+    anthropic_thinking: bool = True
     http_timeout: float = 180.0
     project_id: str = ""
     gemini_api_key: str = field(default="", repr=False)
@@ -133,10 +162,12 @@ class Settings:
         if self.width < 64 or self.height < 64 or self.width % 2 or self.height % 2:
             raise ValueError("VIDEO_WIDTH and VIDEO_HEIGHT must be even numbers >= 64")
         if (self.fps < 1 or self.supersample < 1 or self.tts_concurrency < 1
-                or self.max_retries < 1 or self.final_scene_seconds <= 0
+                or self.max_retries < 1 or self.anthropic_max_tokens < 1
+                or self.final_scene_seconds <= 0
                 or self.render_workers < 0 or self.render_cpu_threads < 0):
             raise ValueError(
-                "fps, supersample, tts_concurrency and max_retries must be >= 1; "
+                "fps, supersample, tts_concurrency, max_retries and anthropic_max_tokens "
+                "must be >= 1; "
                 "final_scene_seconds must be > 0; render concurrency limits must be >= 0"
             )
         for level in (self.gemini_thinking_level, self.narration_thinking_level):
@@ -157,8 +188,12 @@ class Settings:
             kind = type(f.default)
             value = raw.strip().lower() in ("1", "true", "yes", "on") if kind is bool else kind(raw)
             if f.name.endswith("_provider"):
+                if not isinstance(value, str):
+                    raise TypeError(f"{f.name} must have a string default")
                 value = value.lower()
             if f.name.endswith(("thinking_level", "media_resolution")):
+                if not isinstance(value, str):
+                    raise TypeError(f"{f.name} must have a string default")
                 value = value.upper()
             values[f.name] = value
         return cls(**values)

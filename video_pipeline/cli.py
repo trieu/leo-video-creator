@@ -5,8 +5,8 @@ import argparse
 import json
 import logging
 import os
-import tempfile
-from dataclasses import dataclass, replace
+import uuid
+from dataclasses import replace
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -14,6 +14,7 @@ from dotenv import load_dotenv
 from .ai import LLM_PROVIDERS, TTS_PROVIDERS
 from .config import CONTENT_TYPES, DISTRIBUTION_TYPES, LANGUAGE_ALIASES, LANGUAGES, Settings, normalize_language
 from .core_api import VideoCreator, VideoJobRequest, VideoJobResult
+from .delivery import DeliveryPaths, atomic_deliver
 from .jobs import DEFAULT_SOURCE_METADATA, PipelineRequest
 from .runtime import open_service
 
@@ -127,26 +128,38 @@ def resolve_request(args: argparse.Namespace) -> argparse.Namespace:
     return resolved
 
 
+def request_from_pipeline(request: PipelineRequest) -> VideoJobRequest:
+    """Adapt merged CLI/JSON settings to the transport-independent request model."""
+    if request.input_dir is None:
+        raise ValueError("input_dir is required when creating a video")
+    if not request.topic:
+        raise ValueError("topic is required when creating a video")
+    revision = request.revision
+    if request.overwrite:
+        revision = f"overwrite-{uuid.uuid4().hex}"
+    return VideoJobRequest.from_directory(
+        request.input_dir,
+        topic=request.topic,
+        keywords=request.keywords,
+        source_notes=request.source_notes,
+        content_type=request.content_type,
+        distribution_type=request.distribution_type,
+        language=request.language,
+        voice=request.voice,
+        source_metadata=request.source_metadata,
+        music_path=request.background_music or None,
+        revision=revision,
+        provider=request.provider,
+        tts_provider=request.tts_provider,
+    )
+
+
 def read_inputs(args: argparse.Namespace) -> dict:
     """Arguments for VideoService.submit."""
     args = resolve_request(args)
-    fields = VideoJobRequest.from_pipeline_request(args.request_config).submission_fields()
+    fields = request_from_pipeline(args.request_config).submission_fields()
     fields["request_config"] = args.request_config
     return fields
-
-
-@dataclass(frozen=True)
-class DeliveryPaths:
-    video: Path
-    voiceover: Path
-
-    @classmethod
-    def from_output(cls, output: str | Path) -> DeliveryPaths:
-        video = Path(output).resolve()
-        voiceover = video.with_name("narration_full.mp3")
-        if video == voiceover:
-            raise ValueError("--output cannot be named narration_full.mp3: it would overwrite the video")
-        return cls(video, voiceover)
 
 
 def validate_delivery_paths(args: argparse.Namespace) -> tuple[Path, Path]:
@@ -183,23 +196,6 @@ def validate_delivery_paths(args: argparse.Namespace) -> tuple[Path, Path]:
     output.parent.mkdir(parents=True, exist_ok=True)
     voiceover.parent.mkdir(parents=True, exist_ok=True)
     return output, voiceover
-
-
-def atomic_deliver(store, key: str, target: Path) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary_name = tempfile.mkstemp(
-        prefix=f".{target.name}.",
-        suffix=".tmp",
-        dir=target.parent,
-    )
-    os.close(descriptor)
-    temporary = Path(temporary_name)
-    try:
-        store.get_file(key, temporary)
-        os.replace(temporary, target)
-    except Exception:
-        temporary.unlink(missing_ok=True)
-        raise
 
 
 class CliApplication:
@@ -239,7 +235,7 @@ class CliApplication:
     def _execute(creator: VideoCreator, args: argparse.Namespace) -> tuple[str, VideoJobResult]:
         if args.job_id:
             return args.job_id, creator.execute(args.job_id)
-        request = VideoJobRequest.from_pipeline_request(args.request_config)
+        request = request_from_pipeline(args.request_config)
         submission = creator.submit(request)
         if args.overwrite:
             logging.info("Overwrite requested: created a fresh job revision")

@@ -6,7 +6,7 @@ import pytest
 from conftest import responses
 from PIL import Image
 
-from video_pipeline.ai.base import is_transient
+from video_pipeline.ai.base import is_transient, speech_direction
 from video_pipeline.ai.openrouter import OpenRouterError, OpenRouterLLM, OpenRouterTTS
 from video_pipeline.audio import Pcm
 from video_pipeline.models import VisionResult
@@ -106,9 +106,9 @@ def test_qwen_resolves_voice_and_places_language_direction_in_input():
     tts.synthesize("xin chao", "vi-VN", "Kore", "Gemini director prompt")
 
     assert seen["voice"] == "qwen-audio-3.1-tts-flash-may_vi"
-    assert "Speak only in Vietnamese (vi-VN)" in seen["input"]
-    assert "Gemini director prompt" in seen["input"]
-    assert seen["input"].endswith("Read this text naturally: xin chao")
+    assert seen["input"] == "xin chao"
+    assert "Speak only in Vietnamese" not in seen["input"]
+    assert "Gemini director prompt" not in seen["input"]
     assert "instructions" not in seen
 
 
@@ -137,7 +137,7 @@ def test_qwen_keeps_supported_multilingual_voice():
     tts.synthesize("hello", "en-US", "longanhuan_v3.1", "unused")
 
     assert seen["voice"] == "longanhuan_v3.1"
-    assert "Speak only in English (en-US)" in seen["input"]
+    assert seen["input"] == "hello"
     assert "instructions" not in seen
 
 
@@ -155,8 +155,7 @@ def test_qwen_next_uses_speaker_prompt_without_voice_field():
         "model": "qwen/qwen-audio-3.1-tts-next",
         "input": (
             "Use a female adult voice. Warm educator\n"
-            "Speak only in Vietnamese (vi-VN); do not translate the text. "
-            "Keep the same speaker and pronunciation throughout the video.\n\n"
+            f"{speech_direction('', 'vi-VN')}\n\n"
             "Read this text naturally: "
             "Kỹ năng nào sẽ định hình công việc?"
         ),
@@ -187,6 +186,12 @@ def test_qwen_next_resolve_voice_does_not_pollute_cache_identity():
 
     assert tts.resolve_voice("vi-VN", "Kore") == ""
     assert tts.resolve_voice("en-US", "Puck") == ""
+
+
+def test_qwen_cache_identity_changes_for_text_only_flash_payload():
+    tts = OpenRouterTTS(client(lambda _: httpx.Response(500)), "qwen/qwen-audio-3.1-tts-flash")
+
+    assert tts.cache_id.endswith(":qwen-input-v2")
 
 
 def test_non_qwen_openrouter_keeps_voice_and_instructions():

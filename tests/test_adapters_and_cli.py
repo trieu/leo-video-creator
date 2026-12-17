@@ -369,3 +369,12 @@ def test_factory_can_mix_providers_and_hides_the_key():
     assert "sk-secret" not in repr(settings)
     with pytest.raises(ValueError, match="Unknown AI provider"):
         create_llm(Settings(ai_provider="nope"))
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+def test_cli_accepts_direct_ai_providers(tmp_path, provider):
+    args = build_parser().parse_args([
+        "--input-dir", str(tmp_path), "--topic", "T", "--provider", provider
+    ])
+
+    assert apply_overrides(Settings(), args).ai_provider == provider

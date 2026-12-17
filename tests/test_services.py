@@ -10,7 +10,7 @@ from video_pipeline.ai import CachingTTS
 from video_pipeline.ai.base import with_retry
 from video_pipeline.config import Settings
 from video_pipeline.core_api import VideoCreator, VideoInput, VideoJobRequest
-from video_pipeline.jobs import JobSpec, SourceMetadata, generation_settings
+from video_pipeline.jobs import InputFile, JobSpec, SourceMetadata, generation_settings
 from video_pipeline.models import ContentResult, NarrationPlan, VisionResult, VisualPlan
 from video_pipeline.prompts import (
     ContentPrompt,
@@ -135,10 +135,16 @@ def test_succeeded_job_without_integrity_receipts_is_rebuilt(env):
 
 def test_planner_retries_with_feedback_then_succeeds(request_factory):
     table = responses()
-    bad = VisualPlan(style="s", scenes=[scene(1, "image", 9), scene(2), scene(3)])
+    bad = VisualPlan(
+        style="s",
+        scenes=[scene(1, "image", 9), scene(2, "image", 0), scene(3, "image", 1)],
+    )
     table[VisualPlan] = [bad, table[VisualPlan]]
     llm, usage = FakeLLM(table), []
-    task = VisualPlanPrompt(request_factory(), Settings(), table[NarrationPlan], table[VisionResult], [_Asset()])
+    task = VisualPlanPrompt(
+        request_factory(), Settings(), table[NarrationPlan], table[VisionResult],
+        [_Asset(), _Asset()],
+    )
     result = PromptRunner(llm, usage).run(task)
     assert result.scenes[0].visual_type == "text_card"
     assert result.scenes[0].image_index is None
@@ -200,6 +206,41 @@ def test_short_form_composes_with_content_strategy(request_factory):
     assert request.distribution_type == "short_form"
 
 
+def test_three_images_require_one_opening_and_three_explanation_segments(request_factory):
+    request = request_factory(
+        images=(
+            InputFile(name="one.png", sha256="1"),
+            InputFile(name="two.png", sha256="2"),
+            InputFile(name="three.png", sha256="3"),
+        )
+    )
+    prompt = NarrationPrompt(request, Settings(), responses()[ContentResult]).render()
+    plan = responses()[NarrationPlan].model_copy(deep=True)
+    plan.segments.append(plan.segments[-1].model_copy(update={
+        "segment_id": 4,
+        "source_image_index": 2,
+    }))
+
+    NarrationPrompt(request, Settings(), responses()[ContentResult]).validate(plan)
+
+    assert "Create exactly 4 coherent segments" in prompt
+    assert "one explanation segment for each of the 3 input images" in prompt
+
+
+def test_three_images_reject_missing_explanation_segment(request_factory):
+    request = request_factory(
+        images=tuple(
+            InputFile(name=f"{index}.png", sha256=str(index))
+            for index in range(3)
+        )
+    )
+
+    with pytest.raises(ValueError, match="one opening plus one explanation for each of 3"):
+        NarrationPrompt(
+            request, Settings(), responses()[ContentResult]
+        ).validate(responses()[NarrationPlan])
+
+
 @pytest.mark.parametrize("content_type", [
     "learning", "creative_ad", "business_report", "book_summary",
     "promotional", "documentary", "news_analysis",
@@ -221,6 +262,163 @@ def test_every_content_type_requires_text_only_attention_opening(request_factory
         task.validate(bad)
 
 
+def test_visual_plan_rejects_all_text_cards_when_images_exist(request_factory):
+    table = responses()
+    task = VisualPlanPrompt(
+        request_factory(), Settings(), table[NarrationPlan], table[VisionResult],
+        [_Asset(), _Asset()],
+    )
+    plan = table[VisualPlan].model_copy(deep=True)
+    plan.scenes[0].title = "Customer data in one view"
+    plan.scenes[0].caption = "See why unified context changes the outcome."
+    for item in plan.scenes[1:]:
+        item.visual_type = "text_card"
+        item.image_index = None
+
+    with pytest.raises(ValueError, match="assign every supplied image exactly once"):
+        task.validate(plan)
+
+
+def test_visual_plan_accepts_relevant_source_image_after_opening(request_factory):
+    table = responses()
+    task = VisualPlanPrompt(
+        request_factory(), Settings(), table[NarrationPlan], table[VisionResult],
+        [_Asset(), _Asset()],
+    )
+    plan = table[VisualPlan].model_copy(deep=True)
+    plan.scenes[0].title = "Customer data in one view"
+    plan.scenes[0].caption = "See why unified context changes the outcome."
+    for item in plan.scenes[1:]:
+        item.visual_type = "image"
+    plan.scenes[1].image_index = 0
+    plan.scenes[2].image_index = 1
+
+    assert task.validate(plan) is None
+
+
+def test_visual_plan_rejects_reused_input_image(request_factory):
+    table = responses()
+    task = VisualPlanPrompt(
+        request_factory(), Settings(), table[NarrationPlan], table[VisionResult],
+        [_Asset(), _Asset()],
+    )
+    plan = table[VisualPlan].model_copy(deep=True)
+    plan.scenes[0].title = "Customer data in one view"
+    plan.scenes[0].caption = "See why unified context changes the outcome."
+    for item in plan.scenes[1:]:
+        item.visual_type = "image"
+        item.image_index = 0
+
+    with pytest.raises(ValueError, match="expected \\[0, 1\\], got \\[0, 0\\]"):
+        task.validate(plan)
+
+
+def test_visual_plan_rejects_wrong_image_for_numeric_evidence(request_factory):
+    table = responses()
+    vision = table[VisionResult].model_copy(deep=True)
+    vision.image_facts = [
+        vision.image_facts[0].model_copy(update={"i": 0, "readable_text": ["2030 jobs chart"]}),
+        vision.image_facts[0].model_copy(update={"i": 1, "readable_text": ["skills matrix"]}),
+        vision.image_facts[0].model_copy(
+            update={"i": 2, "readable_text": ["82% employers", "77 net percentage points"]}
+        ),
+    ]
+    task = VisualPlanPrompt(
+        request_factory(), Settings(), table[NarrationPlan], vision,
+        [_Asset(), _Asset(), _Asset()],
+    )
+    plan = table[VisualPlan].model_copy(deep=True)
+    plan.scenes[0].title = "Customer data in one view"
+    plan.scenes[0].caption = "See why unified context changes the outcome."
+    plan.scenes[1].title = "82% and 77 points"
+    plan.scenes[1].caption = "AI literacy demand."
+    plan.scenes[1].visual_type = "image"
+    plan.scenes[1].image_index = 0
+    plan.scenes[2].visual_type = "image"
+    plan.scenes[2].image_index = 1
+    plan.scenes.append(plan.scenes[2].model_copy(update={
+        "segment_id": 4,
+        "image_index": 2,
+    }))
+
+    narration = table[NarrationPlan].model_copy(deep=True)
+    narration.segments.append(narration.segments[-1].model_copy(update={"segment_id": 4}))
+    narration.segments[1].source_image_index = 0
+    narration.segments[2].source_image_index = 1
+    narration.segments[3].source_image_index = 2
+    task.narration = narration
+
+    with pytest.raises(ValueError, match="matching image\\(s\\): \\[2\\]"):
+        task.validate(plan)
+
+
+def test_visual_plan_accepts_semantically_matched_numeric_evidence(request_factory):
+    table = responses()
+    vision = table[VisionResult].model_copy(deep=True)
+    vision.image_facts = [
+        vision.image_facts[0].model_copy(update={"i": 0, "readable_text": ["2030 jobs chart"]}),
+        vision.image_facts[0].model_copy(update={"i": 1, "readable_text": ["skills matrix"]}),
+        vision.image_facts[0].model_copy(
+            update={"i": 2, "readable_text": ["82% employers", "77 net percentage points"]}
+        ),
+    ]
+    task = VisualPlanPrompt(
+        request_factory(), Settings(), table[NarrationPlan], vision,
+        [_Asset(), _Asset(), _Asset()],
+    )
+    plan = table[VisualPlan].model_copy(deep=True)
+    plan.scenes[0].title = "Customer data in one view"
+    plan.scenes[0].caption = "See why unified context changes the outcome."
+    plan.scenes[1].title = "82% and 77 points"
+    plan.scenes[1].caption = "AI literacy demand."
+    plan.scenes[1].visual_type = "image"
+    plan.scenes[1].image_index = 2
+    plan.scenes[2].visual_type = "image"
+    plan.scenes[2].image_index = 1
+    plan.scenes.append(plan.scenes[2].model_copy(update={
+        "segment_id": 4,
+        "image_index": 0,
+    }))
+
+    narration = table[NarrationPlan].model_copy(deep=True)
+    narration.segments.append(narration.segments[-1].model_copy(update={"segment_id": 4}))
+    narration.segments[1].source_image_index = 2
+    narration.segments[2].source_image_index = 1
+    narration.segments[3].source_image_index = 0
+    task.narration = narration
+
+    assert task.validate(plan) is None
+
+
+def test_visual_plan_rejects_image_assignment_different_from_narration(request_factory):
+    table = responses()
+    task = VisualPlanPrompt(
+        request_factory(), Settings(), table[NarrationPlan], table[VisionResult],
+        [_Asset(), _Asset()],
+    )
+    plan = table[VisualPlan].model_copy(deep=True)
+    plan.scenes[0].title = "Customer data in one view"
+    plan.scenes[0].caption = "See why unified context changes the outcome."
+    plan.scenes[1].image_index = 1
+    plan.scenes[2].image_index = 0
+
+    with pytest.raises(ValueError, match="must match narration source_image_index"):
+        task.validate(plan)
+
+
+def test_visual_plan_rejects_generic_opening_hook(request_factory):
+    table = responses()
+    task = VisualPlanPrompt(
+        request_factory(), Settings(), table[NarrationPlan], table[VisionResult], []
+    )
+    plan = table[VisualPlan].model_copy(deep=True)
+    plan.scenes[0].title = "Introduction"
+    plan.scenes[0].caption = "This is the introduction."
+
+    with pytest.raises(ValueError, match="generic"):
+        task.validate(plan)
+
+
 def test_narration_rejects_non_hook_opening(request_factory):
     request = request_factory(content_type="business_report")
     plan = responses()[NarrationPlan].model_copy(deep=True)
@@ -237,6 +435,68 @@ def test_narration_rejects_mismatched_language(request_factory):
 
     with pytest.raises(ValueError, match="Narration language must be Vietnamese"):
         NarrationPrompt(request, Settings(), responses()[ContentResult]).validate(plan)
+
+
+def test_narration_normalizes_digits_for_language_safe_speech(request_factory):
+    request = request_factory(language="vi")
+    plan = responses()[NarrationPlan].model_copy(deep=True)
+    plan.language = "vi"
+    for segment in plan.segments:
+        segment.narration = "Nội dung được viết hoàn toàn bằng tiếng Việt."
+    plan.segments[0].narration = "Số lượng tăng 100 phần trăm."
+
+    NarrationPrompt(request, Settings(), responses()[ContentResult]).validate(plan)
+
+    assert plan.segments[0].narration == "Số lượng tăng một trăm phần trăm."
+
+
+def test_narration_rejects_untranslated_english_for_vietnamese(request_factory):
+    request = request_factory(language="vi")
+    plan = responses()[NarrationPlan].model_copy(deep=True, update={"language": "vi"})
+    for segment in plan.segments:
+        segment.narration = "Nội dung này được viết bằng tiếng Việt."
+    plan.segments[1].narration = "The source image shows strong customer growth."
+
+    with pytest.raises(ValueError, match="source-language sentence"):
+        NarrationPrompt(request, Settings(), responses()[ContentResult]).validate(plan)
+
+
+def test_narration_prompt_treats_english_ocr_as_evidence_only(request_factory):
+    request = request_factory(language="vi")
+    prompt = " ".join(
+        NarrationPrompt(request, Settings(), responses()[ContentResult]).render().split()
+    )
+
+    assert "English or other source-language text in images, OCR" in prompt
+    assert "never copy a full source-language sentence into speech" in prompt
+    assert '"một trăm", never "100", "one hundred"' in prompt
+
+
+def test_narration_accepts_digit_based_output_after_normalization(request_factory):
+    request = request_factory(language="vi")
+    plan = responses()[NarrationPlan].model_copy(deep=True, update={"language": "vi"})
+    for segment in plan.segments:
+        segment.narration = "Nội dung được viết hoàn toàn bằng tiếng Việt."
+    plan.segments[0].narration = "Mức tăng là 100 phần trăm."
+    llm, usage = FakeLLM({NarrationPlan: plan}), []
+    task = NarrationPrompt(request, Settings(), responses()[ContentResult])
+
+    result = PromptRunner(llm, usage).run(task)
+
+    assert result.segments[0].narration == "Mức tăng là một trăm phần trăm."
+    assert len(llm.prompts) == 1
+    assert len(usage) == 1
+
+
+def test_content_prompt_localizes_ocr_evidence_for_target_language(request_factory):
+    prompt = ContentPrompt(
+        request_factory(language="vi"),
+        Settings(),
+        responses()[VisionResult],
+    ).render()
+
+    assert "output brief must be written in Vietnamese" in prompt
+    assert "Image OCR may preserve its exact source language as evidence" in prompt
 
 
 def test_source_claims_keep_attribution_through_narration(request_factory):
@@ -331,6 +591,16 @@ def test_source_metadata_is_persisted_in_job_spec(request_factory):
     )
 
 
+def test_legacy_narration_plan_loads_without_image_binding():
+    plan = responses()[NarrationPlan].model_dump(mode="json")
+    for segment in plan["segments"]:
+        segment.pop("source_image_index")
+
+    loaded = NarrationPlan.model_validate(plan)
+
+    assert all(segment.source_image_index is None for segment in loaded.segments)
+
+
 def test_service_persists_default_background_music(env):
     record, _ = env.submit()
     spec = JobSpec.model_validate(record.spec)
@@ -371,7 +641,10 @@ def test_malformed_json_is_retried_and_still_counted(request_factory):
     table = responses()
     table[VisualPlan] = ["not json", "```json\n" + table[VisualPlan].model_dump_json() + "\n```"]
     llm, usage = FakeLLM(table), []
-    task = VisualPlanPrompt(request_factory(), Settings(), table[NarrationPlan], table[VisionResult], [_Asset()])
+    task = VisualPlanPrompt(
+        request_factory(), Settings(), table[NarrationPlan], table[VisionResult],
+        [_Asset(), _Asset()],
+    )
     assert len(PromptRunner(llm, usage).run(task).scenes) == 3
     assert len(usage) == 2
 

@@ -49,6 +49,9 @@ class NarrationSegment(Schema):
     key_idea: str = Field(description="One central idea the listener should retain")
     narration: str = Field(description="Complete spoken narration. No stage directions or visual directions.")
     emphasis_words: list[str] = Field(description="One to three important terms, if applicable")
+    source_image_index: int | None = Field(
+        description="Input image explained by this segment; null only for an opening or image-free request.",
+    )
 
 
 class NarrationPlan(Schema):
@@ -58,6 +61,22 @@ class NarrationPlan(Schema):
     language: str
     segments: list[NarrationSegment]
     final_recap: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def migrate_legacy_segments(cls, value: object) -> object:
+        """Load older plans without weakening the strict provider response schema."""
+        if not isinstance(value, dict):
+            return value
+        segments = value.get("segments")
+        if not isinstance(segments, list):
+            return value
+        migrated = []
+        for segment in segments:
+            if isinstance(segment, dict) and "source_image_index" not in segment:
+                segment = {**segment, "source_image_index": None}
+            migrated.append(segment)
+        return {**value, "segments": migrated}
 
 
 class VisualScene(Schema):

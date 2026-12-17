@@ -5,12 +5,10 @@ import base64
 import io
 import re
 import wave
-from pathlib import Path
 
 import httpx
 
-from .base import LLMProvider, LLMResponse, TTSProvider, speech_direction
-from .google import image_mime
+from .base import LLMProvider, LLMResponse, TTSProvider, image_content, speech_direction
 
 _DETAIL = {"LOW": "low", "MEDIUM": "auto", "HIGH": "high"}
 _QWEN_VOICES = frozenset({
@@ -72,9 +70,10 @@ class OpenRouterLLM(LLMProvider):
     def payload(self, request) -> dict:
         content: list = [{"type": "text", "text": request.prompt}]
         for path in request.images:
-            data = base64.b64encode(Path(path).read_bytes()).decode()
+            mime, raw = image_content(path, frozenset({"image/gif", "image/jpeg", "image/png", "image/webp"}))
+            data = base64.b64encode(raw).decode()
             content.append({"type": "image_url", "image_url": {
-                "url": f"data:{image_mime(path)};base64,{data}", "detail": _DETAIL[request.media]}})
+                "url": f"data:{mime};base64,{data}", "detail": _DETAIL[request.media]}})
         body = {
             "model": self.model,
             "messages": [{"role": "user", "content": content}],
@@ -117,7 +116,9 @@ class OpenRouterTTS(TTSProvider):
 
     @property
     def cache_id(self) -> str:
-        return f"{self.name}:{self.model}:{self.sample_rate}"
+        return f"{self.name}:{self.model}:{self.sample_rate}:qwen-input-v2" if self.is_qwen else (
+            f"{self.name}:{self.model}:{self.sample_rate}"
+        )
 
     @property
     def is_qwen(self) -> bool:
@@ -151,7 +152,7 @@ class OpenRouterTTS(TTSProvider):
             "input": text,
             "response_format": "pcm",
         }
-        if self.is_qwen:
+        if self.is_qwen and not self.has_voice_catalog:
             speaker = style.strip() or "Use a clear, natural, consistent delivery."
             payload["input"] = (
                 f"Use a female adult voice. {speaker}\n"

@@ -40,7 +40,10 @@ def test_duplicate_sentences_are_synthesized_once(tmp_path, request_factory):
     unique = {
         sentence
         for segment in responses()[NarrationPlan].segments
-        for sentence in ("Customer 360 unifies data.", f"This is part {segment.segment_id}.")
+        for sentence in (
+            "Customer three sixty unifies data.",
+            f"This is part {('one', 'two', 'three')[segment.segment_id - 1]}.",
+        )
     }
     assert set(tts.calls) == unique and len(tts.calls) == len(unique)
 
@@ -71,3 +74,41 @@ def test_narration_language_must_match_job_language(tmp_path, request_factory):
     plan = responses()[NarrationPlan].model_copy(update={"language": "vi"})
     with pytest.raises(ValueError, match="does not match job language"):
         NarrationBuilder(FakeTTS(0.5), Settings()).build(plan, request_factory(language="en"), tmp_path / "a")
+
+
+def test_vietnamese_audio_localizes_numbers_before_tts(tmp_path, request_factory):
+    tts = FakeTTS(0.01)
+    plan = responses()[NarrationPlan].model_copy(deep=True, update={"language": "vi"})
+    for segment in plan.segments:
+        segment.narration = "Nội dung được viết hoàn toàn bằng tiếng Việt."
+    plan.segments[0].narration = "Con số 100 thể hiện mức tăng 25%."
+
+    NarrationBuilder(tts, Settings()).build(
+        plan, request_factory(language="vi"), tmp_path / "audio"
+    )
+
+    assert tts.calls[0] == "Con số một trăm thể hiện mức tăng hai mươi lăm phần trăm."
+    assert all("100" not in text and "25%" not in text for text in tts.calls)
+
+
+def test_vietnamese_audio_rejects_untranslated_english(tmp_path, request_factory):
+    plan = responses()[NarrationPlan].model_copy(deep=True, update={"language": "vi"})
+    for segment in plan.segments:
+        segment.narration = "Nội dung này được viết bằng tiếng Việt."
+    plan.segments[0].narration = "The image shows a customer data platform."
+
+    with pytest.raises(ValueError, match="source-language sentence"):
+        NarrationBuilder(FakeTTS(0.01), Settings()).build(
+            plan, request_factory(language="vi"), tmp_path / "audio"
+        )
+
+
+def test_audio_rejects_provider_returning_prompt_as_speech(tmp_path, request_factory):
+    plan = responses()[NarrationPlan].model_copy(deep=True)
+    plan.segments = plan.segments[:1]
+    plan.segments[0].narration = "This is a short sentence."
+
+    with pytest.raises(ValueError, match="implausibly long"):
+        NarrationBuilder(FakeTTS(45), Settings()).build(
+            plan, request_factory(), tmp_path / "audio"
+        )

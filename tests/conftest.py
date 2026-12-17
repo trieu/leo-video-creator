@@ -63,27 +63,35 @@ class FakeTTS(TTSProvider):
 
 
 def segment(i: int) -> NarrationSegment:
+    ordinal = ("one", "two", "three")[i - 1]
     return NarrationSegment(segment_id=i, section="s", purpose="hook" if i == 1 else "explain", key_idea="k",
-                            narration=f"Customer 360 unifies data. This is part {i}.",
-                            emphasis_words=["Customer 360"])
+                            narration=f"Customer three sixty unifies data. This is part {ordinal}.",
+                            emphasis_words=["Customer three sixty"],
+                            source_image_index=None if i == 1 else i - 2)
 
 
 def scene(i: int, kind: str = "text_card", index=None, motion: str = "static") -> VisualScene:
     return VisualScene(segment_id=i, visual_type=kind, image_index=index, title="Unified profile",
                        caption="One view of every customer", highlight="Customer 360",
-                       motion=motion, visual_reason="r")
+                       motion=motion, visual_reason="This visual clarifies the narration's central point.")
 
 
 def responses() -> dict:
     return {
-        VisionResult: VisionResult(overall_visual_context="c", image_facts=[ImageFact(
-            i=0, description="d", readable_text=[], evidence=[], concepts=[], quality="good")]),
+        VisionResult: VisionResult(overall_visual_context="c", image_facts=[
+            ImageFact(
+                i=0, description="d", readable_text=[], evidence=[], concepts=[], quality="good"
+            ),
+            ImageFact(
+                i=1, description="d2", readable_text=[], evidence=[], concepts=[], quality="good"
+            ),
+        ]),
         ContentResult: ContentResult(central_topic="t", learning_objective="o", key_messages=[], verified_facts=[],
                                      interpretations=[], missing_evidence=[], narrative_arc=[], closing_takeaway="c"),
         NarrationPlan: NarrationPlan(title="t", thesis="t", language="en", final_recap="r",
                                      segments=[segment(1), segment(2), segment(3)]),
-        VisualPlan: VisualPlan(style="s", scenes=[scene(1), scene(2),
-                                                  scene(3, "image", 0, "pan_left")]),
+        VisualPlan: VisualPlan(style="s", scenes=[scene(1), scene(2, "image", 0),
+                                                  scene(3, "image", 1, "pan_left")]),
     }
 
 
@@ -143,7 +151,12 @@ class Env:
         return VideoService(self.settings, self.jobs, self.store, self.saver, lambda _: (self.llm, self.tts))
 
     def submit(self, **fields):
-        fields = {"images": [("1.png", png_bytes())], "topic": f"CDP {self.tag}", "language": "en", **fields}
+        fields = {
+            "images": [("1.png", png_bytes()), ("2.png", png_bytes("indianred"))],
+            "topic": f"CDP {self.tag}",
+            "language": "en",
+            **fields,
+        }
         return self.service().submit(**fields)
 
     tag: str = ""

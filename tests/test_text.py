@@ -1,6 +1,6 @@
 import pytest
 
-from video_pipeline.text import display_width, split_sentences, wrap
+from video_pipeline.text import display_width, localize_spoken_numbers, split_sentences, vietnamese_integer, wrap
 
 
 @pytest.mark.parametrize("text,count", [
@@ -18,6 +18,33 @@ def test_split_sentences(text, count):
 def test_oversized_sentence_is_split_under_the_tts_byte_limit():
     parts = split_sentences("từ " * 3000)
     assert len(parts) > 1 and all(len(p.encode()) <= 3800 for p in parts)
+
+
+@pytest.mark.parametrize("value,spoken", [
+    (0, "không"),
+    (15, "mười lăm"),
+    (21, "hai mươi mốt"),
+    (100, "một trăm"),
+    (1001, "một nghìn không trăm lẻ một"),
+    (1_000_001, "một triệu không trăm lẻ một"),
+])
+def test_vietnamese_integer_uses_natural_speech(value, spoken):
+    assert vietnamese_integer(value) == spoken
+
+
+def test_localize_spoken_numbers_only_changes_supported_locale():
+    text = "100 người đạt 25%."
+    assert localize_spoken_numbers(text, "vi") == "một trăm người đạt hai mươi lăm phần trăm."
+    assert localize_spoken_numbers(text, "en") == text
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("Tăng 7.7 điểm", "Tăng bảy phẩy bảy điểm"),
+    ("Khoảng 3,5 lần", "Khoảng ba phẩy năm lần"),
+    ("Giai đoạn 2027-2032", "Giai đoạn hai nghìn hai mươi bảy-hai nghìn ba mươi hai"),
+])
+def test_localize_vietnamese_numbers_in_common_metric_forms(text, expected):
+    assert localize_spoken_numbers(text, "vi") == expected
 
 
 @pytest.mark.parametrize("text", [

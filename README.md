@@ -39,6 +39,23 @@ OPENROUTER_API_KEY=your-openrouter-api-key
 TTS_PROVIDER=openrouter
 ```
 
+Direct OpenAI configuration supports both generation and speech:
+
+```dotenv
+AI_PROVIDER=openai
+OPENAI_API_KEY=your-openai-api-key
+TTS_PROVIDER=openai
+```
+
+Anthropic supports language and vision generation only; configure a separate speech provider:
+
+```dotenv
+AI_PROVIDER=anthropic
+ANTHROPIC_API_KEY=your-anthropic-api-key
+TTS_PROVIDER=openai
+OPENAI_API_KEY=your-openai-api-key
+```
+
 Run the included real WEF 2027 sample:
 
 ```bash
@@ -52,21 +69,14 @@ WEF 2027–2032 topic, verified source notes, closing card, and output settings.
 The CLI, Python API, and JSON metadata route submit the same `VideoJobRequest`.
 
 ```python
-from pathlib import Path
+from leo_video_creator import VideoJobRequest, open_creator
 
-from leo_video_creator import VideoInput, VideoJobRequest, open_creator
-
-request = VideoJobRequest(
+request = VideoJobRequest.from_directory(
+    "sample/input",
     topic="Top 10 skills on the rise between 2027 and 2032",
     content_type="business_report",
     distribution_type="short_form",
     language="en",
-    images=tuple(
-        VideoInput(name=path.name, content=path.read_bytes())
-        for path in Path("sample/input").iterdir()
-        if path.is_file()
-        and path.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff", ".avif"}
-    ),
 )
 
 with open_creator() as creator:
