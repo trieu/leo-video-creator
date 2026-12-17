@@ -8,10 +8,22 @@ language, assigns one explanation segment to each image, generates speech, rende
 visual scenes, burns in synchronized subtitles, and assembles a complete MP4.
 
 <center>
-<img src="https://raw.githubusercontent.com/trieu/leo-video-creator/main/video-demo-screenshot.png" alt="Generated LEO video preview" height="450" />
+<img src="https://raw.githubusercontent.com/trieu/leo-video-creator/main/leo-video-creator-core-flow.png" alt="leo-video-creator-core-flow" height="500" />
 </center>
 
+## Example code in Google Colab
+
+Run the complete package walkthrough in Google Colab. The notebook demonstrates how to configure
+the environment and create a video without setting up the project locally.
+
+<a href="https://colab.research.google.com/drive/1YrKnP6j0oL-VOQ7Lm4jc0Lq5yr6JQ4q3?usp=sharing"
+   target="_blank" rel="noopener noreferrer"><strong>Open the Google Colab example</strong></a>
+
 ## Video demo
+
+<center>
+<img src="https://raw.githubusercontent.com/trieu/leo-video-creator/main/sample/video-demo-screenshot.png" alt="Generated LEO video preview" height="450" />
+</center>
 
 <a href="https://youtube.com/shorts/fC2osFKZexU?feature=share" target="_blank" > THE HUMAN WEALTH EQUATION | TÌNH YÊU TẠO NÊN THỊNH VƯỢNG </a>
 
