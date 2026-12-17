@@ -155,7 +155,7 @@ def test_exif_rotation_and_natural_order(tmp_path):
 
 def test_avif_sample_asset_is_loaded(tmp_path):
     root = Path(__file__).resolve().parents[1]
-    avif = root / "sample/input/growing_and_declining_jobs.avif"
+    avif = root / "sample/input1/growing_and_declining_jobs.avif"
     assert avif.is_file()
 
     assets = ImageLibrary(Settings()).load(avif.parent, tmp_path)

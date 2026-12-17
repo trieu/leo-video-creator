@@ -1,5 +1,5 @@
 import pytest
-from conftest import FakeTTS, responses
+from conftest import FakeLLM, FakeTTS, responses
 
 from video_pipeline.audio import NarrationBuilder
 from video_pipeline.config import CONTENT_TYPES, DISTRIBUTION_TYPES, Settings
@@ -15,6 +15,7 @@ from video_pipeline.models import (
 )
 from video_pipeline.prompts import (
     KeyTakeawayExtractor,
+    PromptRunner,
     SummarySceneGenerator,
 )
 
@@ -25,6 +26,14 @@ def summary_for(distribution_type):
         for scene in plan.scenes:
             scene.duration = 3.0
     return plan
+
+
+def test_summary_model_rejects_non_positive_duration():
+    scene = responses()[SummaryPlan].scenes[0].model_dump()
+    scene["duration"] = 0
+
+    with pytest.raises(ValueError, match="greater than zero"):
+        type(responses()[SummaryPlan].scenes[0]).model_validate(scene)
 
 
 @pytest.mark.parametrize("content_type", CONTENT_TYPES)
@@ -99,6 +108,30 @@ def test_short_form_summary_rejects_verbose_copy(request_factory, field, words):
 
     with pytest.raises(ValueError, match=f"{field} exceeds"):
         task.validate(plan)
+
+
+def test_short_form_summary_repairs_verbose_copy_after_retry(request_factory):
+    request = request_factory(distribution_type="short_form")
+    table = responses()
+    plan = summary_for("short_form")
+    plan.scenes[1].title = "A title that is still too long"
+    plan.scenes[1].caption = "A caption that contains far more than nine concise words"
+    table[SummaryPlan] = [plan.model_copy(deep=True), plan.model_copy(deep=True)]
+    llm, usage = FakeLLM(table), []
+    task = SummarySceneGenerator(
+        request,
+        Settings(),
+        table[KeyTakeawayResult],
+        table[ContentResult],
+        table[NarrationPlan],
+    )
+
+    result = PromptRunner(llm, usage).run(task)
+
+    assert result.scenes[1].title == "A title that is"
+    assert result.scenes[1].caption == "A caption that contains far more than nine concise"
+    assert len(llm.prompts) == 2
+    assert len(usage) == 2
 
 
 def test_summary_records_evidence_gap_instead_of_fabricating_third_idea(request_factory):

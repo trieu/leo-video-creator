@@ -55,6 +55,31 @@ def test_every_schema_meets_strict_mode_rules(schema):
         assert set(node["required"]) == set(node["properties"])
 
 
+@pytest.mark.parametrize("schema", [*responses()])
+def test_provider_schemas_avoid_google_unsupported_exclusive_bounds(schema):
+    payload = schema.model_json_schema()
+
+    def keys(node):
+        if isinstance(node, dict):
+            yield from node
+            for value in node.values():
+                yield from keys(value)
+        elif isinstance(node, list):
+            for value in node:
+                yield from keys(value)
+
+    assert "exclusiveMinimum" not in keys(payload)
+    assert "exclusiveMaximum" not in keys(payload)
+
+
+@pytest.mark.parametrize("schema", [*responses()])
+def test_provider_schemas_transform_for_google_sdk(schema):
+    from google.genai import Client, _transformers
+
+    client = Client(api_key="schema-test")
+    assert _transformers.t_schema(client._api_client, schema) is not None
+
+
 @pytest.mark.parametrize("status,body,transient", [
     (429, {"error": {"message": "slow down"}}, True),
     (401, {"error": {"message": "bad key"}}, False),

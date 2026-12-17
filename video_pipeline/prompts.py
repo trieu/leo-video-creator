@@ -315,7 +315,7 @@ class ShortFormStrategy(DistributionStrategy):
     visual_guidance = (
         "Use rapid but readable scene changes, one dominant idea per card, short captions, and visually "
         "engaging motion without sacrificing comprehension. Keep titles under 5 words and captions under "
-        "10 words."
+        "10 words (at most 4 and 9 words, respectively)."
     )
 
 
@@ -355,16 +355,8 @@ class SummaryVisualPlanner:
     @staticmethod
     def guidance(request: JobSpec, strategy: PromptStrategy) -> str:
         distribution = strategy.distribution
-        title_limit = (
-            f"fewer than {distribution.title_limit + 1}"
-            if distribution.name == "short_form"
-            else f"at most {distribution.title_limit}"
-        )
-        caption_limit = (
-            f"fewer than {distribution.caption_limit + 1}"
-            if distribution.name == "short_form"
-            else f"at most {distribution.caption_limit}"
-        )
+        title_limit = f"at most {distribution.title_limit}"
+        caption_limit = f"at most {distribution.caption_limit}"
         return (
             f"Design for a 9:16 mobile frame with one dominant headline, strong contrast, consistent "
             f"typography and spacing, and clear safe-zone placement. Use {title_limit} words in titles "
@@ -424,6 +416,11 @@ class PromptTask(ABC, Generic[R]):
     def shortcut(self) -> R | None:
         return None
 
+    def repair(self, result: R, error: ValueError) -> R | None:
+        """Return a safe final-attempt repair for an otherwise rejected result."""
+        del result, error
+        return None
+
     @property
     def thinking(self) -> str:
         return self.settings.narration_thinking_level
@@ -448,6 +445,7 @@ class PromptRunner:
             return ready
         base = prompt = task.render()
         for attempt in (1, 2):
+            result: R | None = None
             try:
                 result, usage = self.llm.generate(
                     prompt, task.schema, images=task.images, media=task.media,
@@ -460,6 +458,10 @@ class PromptRunner:
                 if isinstance(error, InvalidResponse):
                     self.usage.append(error.usage)
                 if attempt == 2:
+                    repaired = task.repair(result, error) if result is not None else None
+                    if repaired is not None:
+                        task.validate(repaired)
+                        return repaired
                     raise
                 log.warning("Rejected %s: %s. Retrying.", task.schema.__name__, error)
                 prompt = f"{base}\n\nYour previous answer was rejected: {error}. Fix this."
@@ -637,6 +639,31 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
             return None
         return SummaryPlan(enabled=False, language=self.request.language, scenes=[])
 
+    def repair(self, result: SummaryPlan, error: ValueError) -> SummaryPlan | None:
+        del error
+        distribution = self.strategy.distribution
+        repaired = False
+        for scene in result.scenes:
+            for field, limit in (
+                ("title", distribution.title_limit),
+                ("caption", distribution.caption_limit),
+            ):
+                text = getattr(scene, field)
+                words = text.split()
+                if len(words) <= limit:
+                    continue
+                trimmed = " ".join(words[:limit]).rstrip(" ,.;:!?-")
+                log.warning(
+                    "Summary scene %s %s repaired from %s to %s words after retries",
+                    scene.scene_number,
+                    field,
+                    len(words),
+                    len(trimmed.split()),
+                )
+                setattr(scene, field, trimmed)
+                repaired = True
+        return result if repaired else None
+
     def validate(self, result):
         accepted_languages = {
             self.request.language.casefold(),
@@ -660,21 +687,21 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
         for scene in result.scenes:
             title_limit = distribution.title_limit
             caption_limit = distribution.caption_limit
-            if distribution.name == "short_form":
-                valid_title = len(scene.title.split()) < 5
-                valid_caption = len(scene.caption.split()) < 10
-            else:
-                valid_title = len(scene.title.split()) <= title_limit
-                valid_caption = len(scene.caption.split()) <= caption_limit
+            title_words = len(scene.title.split())
+            caption_words = len(scene.caption.split())
+            valid_title = title_words <= title_limit
+            valid_caption = caption_words <= caption_limit
             if not valid_title:
                 raise ValueError(
                     f"Summary scene {scene.scene_number} title exceeds the "
-                    f"{self.request.distribution_type} word limit"
+                    f"{self.request.distribution_type} word limit: "
+                    f"{title_words} words (maximum {title_limit})"
                 )
             if not valid_caption:
                 raise ValueError(
                     f"Summary scene {scene.scene_number} caption exceeds the "
-                    f"{self.request.distribution_type} word limit"
+                    f"{self.request.distribution_type} word limit: "
+                    f"{caption_words} words (maximum {caption_limit})"
                 )
             if not minimum <= scene.duration <= maximum:
                 raise ValueError(

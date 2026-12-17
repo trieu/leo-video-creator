@@ -22,9 +22,9 @@ from .config import (
     normalize_language,
 )
 
-PIPELINE_VERSION = "19"  # bump when a code change should produce new videos for old inputs
+PIPELINE_VERSION = "20"  # bump when a code change should produce new videos for old inputs
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_SOURCE_METADATA = PROJECT_ROOT / "sample/input/source-metadata.json"
+DEFAULT_SOURCE_METADATA = PROJECT_ROOT / "sample/input1/source-metadata.json"
 
 # Settings that affect operations or hold secrets, not the produced video.
 _OPERATIONAL = {"openrouter_api_key", "openrouter_base_url", "openai_api_key", "openai_base_url",

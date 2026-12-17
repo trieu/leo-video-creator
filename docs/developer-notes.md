@@ -84,14 +84,16 @@ process environment.
 
 ```bash
 ./create-video.sh \
-  --source-metadata sample/input/source-metadata.json
+  --source-metadata sample/input1/source-metadata.json
 ```
 
-The included real sample is stored under `sample/input/`. `source-metadata.json` contains the
+The included real sample is stored under `sample/input1/`. `source-metadata.json` contains the
 topic, source notes, content and distribution settings, closing card, and output path. The PNG and
 AVIF files are the source images.
 
-Command-line options take precedence over metadata values. Relative metadata paths resolve from
+Command-line options take precedence over metadata values. A null or omitted `provider` or
+`tts_provider` keeps the environment-derived `AI_PROVIDER` and `TTS_PROVIDER`; an explicit request
+override wins and is frozen in the job's generation settings. Relative metadata paths resolve from
 the metadata file's directory.
 
 Common CLI options include:
@@ -134,7 +136,7 @@ from leo_video_creator import VideoJobRequest, open_creator
 load_dotenv()
 
 request = VideoJobRequest.from_directory(
-    "sample/input",
+    "sample/input1",
     topic="What is a customer data platform?",
     content_type="learning",
     distribution_type="short_form",

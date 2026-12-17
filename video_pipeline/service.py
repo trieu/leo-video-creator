@@ -45,8 +45,10 @@ class VideoService:
         music = self._default_music(metadata, music)
         generation = generation_settings(self.settings)
         for name in ("ai_provider", "tts_provider"):
-            if name in fields:
+            if fields.get(name) is not None:
                 generation[name] = fields.pop(name)
+            else:
+                fields.pop(name, None)
         spec = self._build_spec(images, music, fields, generation)
         self._persist_inputs(spec, images, music)
         record, created = self.jobs.create(spec.job_id, spec.model_dump(mode="json"))

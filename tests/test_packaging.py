@@ -45,7 +45,7 @@ def test_packaged_source_metadata_resource_is_valid():
 
 def test_real_quick_start_sample_is_complete():
     root = Path(__file__).resolve().parents[1]
-    sample_dir = root / "sample/input"
+    sample_dir = root / "sample/input1"
     metadata = sample_dir / "source-metadata.json"
 
     assert metadata.is_file()

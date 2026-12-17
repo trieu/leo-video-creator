@@ -119,6 +119,32 @@ def test_public_creator_maps_provider_overrides(env):
     assert spec.generation["tts_provider"] == "google"
 
 
+def test_public_creator_null_providers_keep_environment_defaults(env):
+    env.settings = replace(env.settings, ai_provider="google", tts_provider="openrouter")
+    creator = VideoCreator(env.service())
+
+    submission = creator.submit(VideoJobRequest(
+        topic="Default providers",
+        provider=None,
+        tts_provider=None,
+        images=(VideoInput(name="api.png", content=b"png"),),
+    ))
+    spec = JobSpec.model_validate(env.jobs.get(submission.job_id).spec)
+
+    assert spec.generation["ai_provider"] == "google"
+    assert spec.generation["tts_provider"] == "openrouter"
+
+
+def test_service_null_provider_arguments_keep_environment_defaults(env):
+    env.settings = replace(env.settings, ai_provider="google", tts_provider="openrouter")
+
+    record, _ = env.submit(ai_provider=None, tts_provider=None)
+    spec = JobSpec.model_validate(env.jobs.get(record.job_id).spec)
+
+    assert spec.generation["ai_provider"] == "google"
+    assert spec.generation["tts_provider"] == "openrouter"
+
+
 def test_succeeded_job_without_integrity_receipts_is_rebuilt(env):
     record, _ = env.submit()
     result = {"video": f"jobs/{record.job_id}/video.mp4",

@@ -20,6 +20,14 @@ def test_timeline_is_contiguous_and_sample_accurate(tmp_path, request_factory):
     assert Pcm.from_wav(narration.path.read_bytes()).duration == pytest.approx(narration.duration)
 
 
+def test_narration_model_rejects_non_positive_duration():
+    segment = responses()[NarrationPlan].segments[0].model_dump()
+    segment["duration"] = 0
+
+    with pytest.raises(ValueError, match="greater than zero"):
+        type(responses()[NarrationPlan].segments[0]).model_validate(segment)
+
+
 @pytest.mark.parametrize("content_type", [
     "learning", "creative_ad", "business_report", "book_summary",
     "promotional", "documentary", "news_analysis",

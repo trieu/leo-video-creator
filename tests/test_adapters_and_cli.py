@@ -15,6 +15,7 @@ from video_pipeline.cli import (
     atomic_deliver,
     build_parser,
     read_inputs,
+    request_from_pipeline,
     resolve_request,
     validate_delivery_paths,
 )
@@ -306,6 +307,57 @@ def test_project_source_metadata_defaults_to_sqlite():
     assert metadata.author == "Trieu"
     assert request.storage_backend == "sqlite"
     assert request.sqlite_path == str((Path(__file__).resolve().parents[1] / ".video_store/state.sqlite3").resolve())
+
+
+@pytest.mark.parametrize(
+    "metadata_name,input_dir,output_name",
+    [
+        ("input1", "input1", "video_future_of_work_2027.mp4"),
+        ("input2", "input2", "video_human_wealth_equation.mp4"),
+    ],
+)
+def test_nested_sample_source_metadata_resolves_relative_paths(
+    metadata_name,
+    input_dir,
+    output_name,
+):
+    project_root = Path(__file__).resolve().parents[1]
+    metadata = project_root / "sample" / metadata_name / "source-metadata.json"
+
+    request = PipelineRequest.resolve(metadata)
+
+    assert str(request.input_dir) == str((project_root / "sample" / input_dir).resolve())
+    assert str(request.output) == str((project_root / "sample" / f"output{metadata_name[-1]}" / output_name).resolve())
+    assert str(request.background_music) == str((project_root / "sounds/pufino-thoughtful.mp3").resolve())
+    assert request.provider is None
+    assert request.tts_provider is None
+
+
+@pytest.mark.parametrize("metadata_name", ["input1", "input2"])
+def test_sample_null_provider_uses_environment_default(metadata_name):
+    metadata = Path(__file__).resolve().parents[1] / "sample" / metadata_name / "source-metadata.json"
+    args = resolve_request(build_parser().parse_args(["--source-metadata", str(metadata)]))
+    settings = apply_overrides(Settings(ai_provider="google"), args)
+
+    assert args.provider is None
+    assert settings.ai_provider == "google"
+
+
+@pytest.mark.parametrize("metadata_name", ["input1", "input2"])
+def test_cli_provider_overrides_sample_default(metadata_name):
+    metadata = Path(__file__).resolve().parents[1] / "sample" / metadata_name / "source-metadata.json"
+    args = resolve_request(build_parser().parse_args([
+        "--source-metadata", str(metadata),
+        "--provider", "openai",
+        "--tts-provider", "openrouter",
+    ]))
+
+    assert args.provider == "openai"
+    assert args.tts_provider == "openrouter"
+    request = request_from_pipeline(args.request_config)
+    fields = request.submission_fields()
+    assert fields["ai_provider"] == "openai"
+    assert fields["tts_provider"] == "openrouter"
 
 
 def test_cli_storage_flags_override_source_metadata(tmp_path):

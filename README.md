@@ -127,6 +127,15 @@ Speech generation:
 Generation and speech providers can be mixed. Anthropic is generation-only, so configure
 `TTS_PROVIDER` explicitly.
 
+Provider precedence is explicit:
+
+- CLI: `--provider` / `--tts-provider` → explicit source-metadata values → environment defaults.
+- Python/API: request `provider` / `tts_provider` → environment defaults.
+
+When a CLI option or API field is `null`/omitted, the environment-derived `AI_PROVIDER` and
+`TTS_PROVIDER` are retained. The included sample metadata files use `null`, so omitting CLI
+overrides follows `.env`; `--provider` and `--tts-provider` still override it per job.
+
 - Direct provider adapters send strict structured schemas, multimodal evidence, reasoning controls,
   and normalized usage metadata.
 - Provider secrets are excluded from deterministic job identity and persisted job records.
@@ -300,14 +309,14 @@ Run the included example:
 
 ```bash
 ./create-video.sh \
-  --source-metadata sample/input/source-metadata.json
+  --source-metadata sample/input1/source-metadata.json
 ```
 
 Force a new deterministic revision after changing code, prompts, settings, or source inputs:
 
 ```bash
 ./create-video.sh \
-  --source-metadata sample/input/source-metadata.json \
+  --source-metadata sample/input1/source-metadata.json \
   --overwrite
 ```
 
@@ -325,7 +334,7 @@ Create from a local directory:
 from leo_video_creator import VideoJobRequest, open_creator
 
 request = VideoJobRequest.from_directory(
-    "sample/input",
+    "sample/input1",
     topic="Top skills for the future of work",
     content_type="business_report",
     distribution_type="short_form",

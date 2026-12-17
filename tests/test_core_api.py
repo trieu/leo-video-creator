@@ -107,6 +107,16 @@ def test_submission_fields_are_clean_service_arguments():
     assert fields["source_metadata"] == request.source_metadata
 
 
+def test_submission_fields_omit_null_provider_overrides():
+    request = VideoJobRequest(topic="test", provider=None, tts_provider=None)
+
+    fields = request.submission_fields()
+
+    assert "provider" not in fields
+    assert "ai_provider" not in fields
+    assert "tts_provider" not in fields
+
+
 def test_creator_rejects_non_mapping_request(env):
     creator = VideoCreator(env.service())
 

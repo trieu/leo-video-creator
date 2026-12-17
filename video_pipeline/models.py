@@ -70,7 +70,7 @@ class ContentResult(Schema):
 
 class KeyTakeaway(Schema):
     """One ranked idea supported by the complete supplied evidence."""
-    rank: Literal[1, 2, 3]
+    rank: int = Field(description="Importance rank from 1 through 3")
     title: str
     explanation: str
     highlight: str
@@ -78,6 +78,12 @@ class KeyTakeaway(Schema):
         description="Concrete facts or supplied statements that support the idea",
     )
     claim_type: Literal["fact", "attributed_claim", "interpretation"]
+
+    @model_validator(mode="after")
+    def valid_rank(self):
+        if self.rank not in (1, 2, 3):
+            raise ValueError("Key takeaway rank must be 1, 2, or 3")
+        return self
 
 
 class KeyTakeawayResult(Schema):
@@ -97,15 +103,27 @@ class KeyTakeawayResult(Schema):
 
 class SummaryScene(Schema):
     """One of four mobile-first summary scenes."""
-    scene_number: Literal[1, 2, 3, 4]
+    scene_number: int = Field(description="Summary scene number from 1 through 4")
     title: str
     caption: str
     highlight: str
     visual_prompt: str
     narration: str
-    duration: float = Field(gt=0)
-    takeaway_rank: Literal[1, 2, 3] | None
+    duration: float
+    takeaway_rank: int | None = Field(
+        description="Ranked takeaway explained by this scene, null for the overview",
+    )
     evidence_gap: bool
+
+    @model_validator(mode="after")
+    def positive_duration(self):
+        if self.scene_number not in (1, 2, 3, 4):
+            raise ValueError("Summary scene number must be 1, 2, 3, or 4")
+        if self.takeaway_rank is not None and self.takeaway_rank not in (1, 2, 3):
+            raise ValueError("Summary takeaway rank must be 1, 2, or 3")
+        if self.duration <= 0:
+            raise ValueError("Summary scene duration must be greater than zero")
+        return self
 
 
 class SummaryPlan(Schema):
@@ -132,12 +150,17 @@ class NarrationSegment(Schema):
     narration: str = Field(description="Complete spoken narration. No stage directions or visual directions.")
     emphasis_words: list[str] = Field(description="One to three important terms, if applicable")
     duration: float | None = Field(
-        gt=0,
         description="Requested minimum scene duration, when a presentation scene requires one",
     )
     source_image_index: int | None = Field(
         description="Input image explained by this segment; null only for an opening or image-free request.",
     )
+
+    @model_validator(mode="after")
+    def positive_duration(self):
+        if self.duration is not None and self.duration <= 0:
+            raise ValueError("Narration segment duration must be greater than zero")
+        return self
 
 
 class NarrationPlan(Schema):
