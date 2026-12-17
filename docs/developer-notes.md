@@ -17,6 +17,14 @@ data flow, see [Architecture](architecture.md).
 Input images can be JPG, JPEG, PNG, WebP, BMP, TIFF, TIF, or AVIF. The default maximum is 40 images per
 job. Set `MAX_IMAGES` in `.env.example` or the environment to change it.
 
+## Example code in Google Colab
+
+Run the complete package walkthrough in Google Colab. The notebook demonstrates how to configure
+the environment and create a video without setting up the project locally.
+
+<a href="https://colab.research.google.com/drive/1YrKnP6j0oL-VOQ7Lm4jc0Lq5yr6JQ4q3?usp=sharing"
+   target="_blank" rel="noopener noreferrer"><strong>Open the Google Colab example</strong></a>
+
 ## Setup
 
 ```bash
