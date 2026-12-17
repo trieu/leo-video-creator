@@ -8,12 +8,13 @@ def test_distribution_name_and_console_entry_points():
     text = pyproject.read_text(encoding="utf-8")
 
     assert 'name = "leo-video-creator"' in text
+    assert 'version = "0.2.0"' in text
     assert 'leo-video-creator = "video_pipeline.cli:main"' in text
     assert 'leo-create-video = "video_pipeline.cli:main"' in text
 
 
 def test_alias_package_exposes_public_api():
-    assert leo_video_creator.__version__ == "3.1.0"
+    assert leo_video_creator.__version__ == "0.2.0"
     assert leo_video_creator.Settings is not None
     assert leo_video_creator.JobSpec is not None
     assert leo_video_creator.SourceMetadata is not None
