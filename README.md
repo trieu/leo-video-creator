@@ -13,12 +13,7 @@ visual scenes, burns in synchronized subtitles, and assembles a complete MP4.
 
 ## Video demo
 
-<video src="sample/output2/video_human_wealth_equation.mp4" controls
-  poster="cdp-demo-screenshot.png">
-  Your browser cannot play this video.
-</video>
-
-[Download or play the Human Wealth Equation demo](sample/output2/video_human_wealth_equation.mp4)
+<a href="https://youtube.com/shorts/fC2osFKZexU?feature=share" target="_blank" > THE HUMAN WEALTH EQUATION | TÌNH YÊU TẠO NÊN THỊNH VƯỢNG </a>
 
 ## Why LEO?
 

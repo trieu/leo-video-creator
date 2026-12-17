@@ -6,6 +6,84 @@ LEO Video Creator is an audio-first, durable video-generation pipeline. A reques
 immutable job specification, narration is produced and validated before visuals, and each stage
 persists integrity-checked artifacts before the workflow advances.
 
+## Core ideas
+
+Think of the system as a controlled video production line. Each request becomes an immutable job.
+Each stage consumes an artifact from the previous stage, validates its data contract, and writes a
+new artifact to storage. If a stage fails, it can be retried without redoing work that already
+completed successfully.
+
+### 1. Audio is the source of truth
+
+The pipeline does not start by “making attractive slides.” It analyzes the evidence, builds the
+content brief, and plans the narration first. Visuals are then created to support exactly what is
+being said:
+
+```text
+evidence -> content brief -> narration -> visual plan -> TTS -> video scenes
+```
+
+This keeps the title, background, highlight, subtitles, and audio aligned around the same message
+instead of generating them independently and assembling mismatched pieces.
+
+### 2. Every segment has an explicit data contract
+
+A narration segment contains an ID, purpose, key idea, narration, and source-image reference. A
+visual scene maps one-to-one to that segment. When source images exist, exactly one scene explains
+each image so images are neither reused nor assigned the wrong evidence.
+
+This is a critical boundary: AI proposes the content, but Pydantic schemas and validators decide
+whether that result is allowed to continue through the pipeline.
+
+### 3. Artifacts are the pipeline's technical checkpoints
+
+Each stage writes a concrete JSON or media artifact, such as `content.json`,
+`narration_plan.json`, `takeaways.json`, audio, or scene clips. LangGraph only tracks the job and the
+completed stages; large data remains in the artifact store.
+
+Each job also records SHA-256 fingerprints for inputs, dependencies, and outputs. On resume, the
+system checks whether those artifacts are still valid:
+
+- Matching dependency: skip the stage.
+- Missing or changed dependency: rerun the stage.
+- Corrupt output: rebuild only the affected stage and its downstream work.
+
+### 4. A job ID acts like a build identity
+
+Two identical requests receive the same job ID. Identity is based on input hashes, requested
+content, provider overrides, and generation settings. It excludes API keys and other sensitive or
+operational configuration.
+
+From a software engineering perspective, `JobSpec` is the build manifest and `PIPELINE_VERSION` is
+the cache version. When code or prompts change enough to produce different output, incrementing the
+version prevents stale jobs from reusing old artifacts.
+
+### 5. The summary is a separate content branch
+
+After the main narration is complete, the pipeline analyzes all evidence again and extracts up to
+three important ideas. It then generates exactly four summary scenes: one overview and one scene for
+each idea. A separate summary model keeps this work from interfering with editorial segment limits
+or the “one source image, one scene” contract.
+
+The timelines are merged only when audio and video are created:
+
+```text
+opening + editorial details + 4 summary scenes + renderer-owned closing card
+```
+
+If the evidence supports fewer than three ideas, the system records an evidence gap instead of
+inventing another takeaway.
+
+### 6. AI providers and renderers are replaceable adapters
+
+Prompt schemas, Pydantic models, and the pipeline do not depend directly on one AI vendor. Google,
+OpenAI, Anthropic, and OpenRouter are adapters behind the same interface. When a request omits the
+provider, the system uses `.env`; when the CLI or API specifies one, that override is frozen into the
+job.
+
+Likewise, Pillow controls frame composition, FFmpeg builds the media, and `ffprobe` verifies the
+final result. Providers can change, but job contracts and output validation remain stable.
+
 ## System boundary
 
 The CLI, JSON metadata, Python applications, FastAPI services, and external orchestrators do not
