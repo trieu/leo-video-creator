@@ -1,7 +1,9 @@
 import re
+from dataclasses import fields
 from pathlib import Path
 
 import leo_video_creator
+from video_pipeline.config import Settings, _ENV_NAMES
 
 
 def test_distribution_name_and_console_entry_points():
@@ -78,3 +80,34 @@ def test_environment_example_is_parseable_and_has_no_duplicate_keys():
     assert values["ARTIFACT_DIR"] == ".video_store"
     assert values["DATABASE_URL"].startswith("postgresql://")
     assert values["SUBTITLE_FONT"] == "DejaVu Sans"
+
+
+def test_environment_example_covers_settings_without_runtime_config_drift():
+    from dotenv import dotenv_values
+
+    root = Path(__file__).resolve().parents[1]
+    values = dotenv_values(root / ".env.example")
+    settings = Settings.from_env(values)
+    setting_env_names = {
+        _ENV_NAMES.get(field.name, field.name.upper()): field.name
+        for field in fields(Settings)
+    }
+    runtime_keys = {
+        "STORAGE_BACKEND",
+        "SQLITE_PATH",
+        "ARTIFACT_DIR",
+        "DATABASE_URL",
+        "POSTGIS_VERSION",
+        "POSTGRES_HOST_BIND",
+        "POSTGRES_HOST_PORT",
+        "POSTGRES_USER",
+        "POSTGRES_PASSWORD",
+        "POSTGRES_DB",
+        "LOG_LEVEL",
+    }
+
+    assert set(values) - set(setting_env_names) == runtime_keys
+    assert set(setting_env_names) - set(values) == {"GEMINI_MODEL"}
+    assert settings.tts_concurrency == 1
+    assert settings.render_workers == 8
+    assert settings.render_cpu_threads == 6

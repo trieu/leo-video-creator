@@ -25,9 +25,10 @@ _QWEN_MODELS_WITHOUT_VOICE_CATALOG = frozenset({
 
 class OpenRouterError(RuntimeError):
     """Normalized OpenRouter HTTP or upstream provider failure."""
-    def __init__(self, code: int | None, message: str):
+    def __init__(self, code: int | None, message: str, retryable: bool = False):
         super().__init__(f"OpenRouter error {code}: {message}")
         self.code = code
+        self.retryable = retryable
 
 
 def build_client(settings) -> httpx.Client:
@@ -51,7 +52,9 @@ def check(response: httpx.Response) -> httpx.Response:
     if response.status_code >= 400 or error:
         error = error if isinstance(error, dict) else {}
         code = response.status_code if response.status_code >= 400 else error.get("code")
-        raise OpenRouterError(code, error.get("message") or response.text[:500])
+        message = error.get("message") or response.text[:500]
+        retryable = code == 402 and "in-flight" in message.casefold()
+        raise OpenRouterError(code, message, retryable)
     return response
 
 

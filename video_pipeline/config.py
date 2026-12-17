@@ -92,6 +92,7 @@ _ENV_NAMES = {
     "width": "VIDEO_WIDTH", "height": "VIDEO_HEIGHT", "fps": "VIDEO_FPS",
     "scene_tail": "SCENE_TAIL_SECONDS", "min_scene": "MIN_SCENE_SECONDS",
     "sentence_pause": "SENTENCE_PAUSE_SECONDS",
+    "tts_concurrency": "TTS_CONCURRENCY",
     "gemini_api_key": "GEMINI_API_KEY",
     "gemini_text_model_id": "GEMINI_TEXT_MODEL_ID",
 }
@@ -130,7 +131,7 @@ class Settings:
     tts_model: str = "gemini-3.1-flash-tts-preview"
     tts_region: str = "global"
     tts_voice: str = "Kore"
-    tts_concurrency: int = 4
+    tts_concurrency: int = 1
     width: int = 1080
     height: int = 1920
     fps: int = 30

@@ -79,6 +79,7 @@ def is_transient(error: Exception) -> bool:
             status = getattr(response, "status_code", None)
         if (status in RETRYABLE_CODES
                 or getattr(current, "code", None) in RETRYABLE_CODES
+                or getattr(current, "retryable", False)
                 or isinstance(current, (ConnectionError, TimeoutError, httpx.TransportError))):
             return True
 

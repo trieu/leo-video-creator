@@ -728,10 +728,10 @@ class _Asset:
 def test_settings_from_env():
     s = Settings.from_env({"VIDEO_WIDTH": "720", "GOOGLE_CLOUD_PROJECT": "p", "GEMINI_API_KEY": "gemini-key",
                            "GEMINI_TEXT_MODEL_ID": "gemini-3.5-flash-lite", "SCENE_TAIL_SECONDS": "0.5",
-                           "GEMINI_THINKING_LEVEL": "high"})
+                           "GEMINI_THINKING_LEVEL": "high", "TTS_CONCURRENCY": "1"})
     assert (s.width, s.project_id, s.gemini_api_key, s.gemini_text_model_id,
-            s.scene_tail, s.gemini_thinking_level) == (
-                720, "p", "gemini-key", "gemini-3.5-flash-lite", 0.5, "HIGH")
+            s.scene_tail, s.gemini_thinking_level, s.tts_concurrency) == (
+                720, "p", "gemini-key", "gemini-3.5-flash-lite", 0.5, "HIGH", 1)
 
 
 def test_card_font_affects_generation_identity():

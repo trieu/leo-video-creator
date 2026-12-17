@@ -6,7 +6,7 @@ import pytest
 from conftest import responses
 from PIL import Image
 
-from video_pipeline.ai.base import is_transient, speech_direction
+from video_pipeline.ai.base import is_transient, speech_direction, with_retry
 from video_pipeline.ai.openrouter import OpenRouterError, OpenRouterLLM, OpenRouterTTS
 from video_pipeline.audio import Pcm
 from video_pipeline.models import VisionResult
@@ -82,6 +82,8 @@ def test_provider_schemas_transform_for_google_sdk(schema):
 
 @pytest.mark.parametrize("status,body,transient", [
     (429, {"error": {"message": "slow down"}}, True),
+    (402, {"error": {"message": "Retry after in-flight requests settle, or add credits."}}, True),
+    (402, {"error": {"message": "Insufficient credits. Add credits to continue."}}, False),
     (401, {"error": {"message": "bad key"}}, False),
     (200, {"error": {"code": 502, "message": "upstream"}}, True),
 ])
@@ -90,6 +92,26 @@ def test_errors_are_classified(status, body, transient):
     with pytest.raises(OpenRouterError) as caught:
         llm.generate("p", VisionResult)
     assert is_transient(caught.value) is transient
+
+
+def test_in_flight_credit_error_is_retried_until_request_succeeds():
+    error = OpenRouterError(
+        402,
+        "This request would exceed your available credits given your current in-flight requests.",
+        retryable=True,
+    )
+    attempts = 0
+    sleeps = []
+
+    def request():
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3:
+            raise error
+        return "ok"
+
+    assert with_retry(request, 3, sleep=sleeps.append) == "ok"
+    assert sleeps == [2, 4]
 
 
 @pytest.mark.parametrize(
