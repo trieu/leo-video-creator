@@ -49,6 +49,7 @@ from .prompts import (
     NarrationPrompt,
     PromptRunner,
     PromptTask,
+    SummaryRuntimeRepair,
     SummarySceneGenerator,
     VisionPrompt,
     VisualPlanPrompt,
@@ -321,34 +322,92 @@ class VideoPipeline:
     def create_audio(self) -> None:
         editorial = self.load("write_narration", NarrationPlan)
         summary = self.load("generate_summary", SummaryPlan)
-        plan, _, _ = summary_narration_plan(editorial, summary)
         speech = CachingTTS(self.speech, self.store)  # each sentence is persisted as soon as it returns
-        with self.workdir() as work:
-            narration = NarrationBuilder(speech, self.settings).build(plan, self.spec, work)
-            mp3 = work / "narration_full.mp3"
-            self.ffmpeg.run(
-                ["-i", str(narration.path), "-c:a", "libmp3lame", "-b:a", "192k", str(mp3)],
-                label=f"{self.spec.job_id}: encode narration MP3",
-            )
-            self.ffmpeg.validate_audio(mp3, narration.duration)
-            self.store.put_file(self.key("audio/narration_full.wav"), narration.path)
-            self.store.put_file(self.key("audio/narration_full.mp3"), mp3)
-        if self.spec.summary_enabled:
-            first_summary_id = len(self.load("write_narration", NarrationPlan).segments) + 1
-            maximum = 22.0 if self.spec.distribution_type == "long_form" else 8.0
-            for segment in narration.segments:
-                if segment.segment_id >= first_summary_id and segment.duration > maximum:
+        first_summary_id = len(editorial.segments) + 1
+        maximum = 22.0 if self.spec.distribution_type == "long_form" else 8.0
+        repaired = False
+        while True:
+            plan, _, _ = summary_narration_plan(editorial, summary)
+            with self.workdir() as work:
+                narration = NarrationBuilder(speech, self.settings).build(plan, self.spec, work)
+                conflicts = [
+                    (
+                        segment.segment_id - first_summary_id + 1,
+                        segment.duration,
+                        maximum,
+                    )
+                    for segment in narration.segments
+                    if self.spec.summary_enabled
+                    and segment.segment_id >= first_summary_id
+                    and segment.duration > maximum
+                ]
+                if conflicts and not repaired:
+                    summary = self._repair_summary_runtime(
+                        summary,
+                        editorial,
+                        conflicts,
+                    )
+                    repaired = True
+                    continue
+                if conflicts:
+                    scene_number, duration, limit = conflicts[0]
                     raise RuntimeError(
                         f"{self.spec.distribution_type} summary runtime conflict: scene "
-                        f"{segment.segment_id - first_summary_id + 1} rendered for "
-                        f"{segment.duration:.1f}s, exceeding the {maximum:g}s readability limit"
+                        f"{scene_number} rendered for {duration:.1f}s after runtime repair, "
+                        f"exceeding the {limit:g}s readability limit"
                     )
+
+                mp3 = work / "narration_full.mp3"
+                self.ffmpeg.run(
+                    ["-i", str(narration.path), "-c:a", "libmp3lame", "-b:a", "192k", str(mp3)],
+                    label=f"{self.spec.job_id}: encode narration MP3",
+                )
+                self.ffmpeg.validate_audio(mp3, narration.duration)
+                self.store.put_file(self.key("audio/narration_full.wav"), narration.path)
+                self.store.put_file(self.key("audio/narration_full.mp3"), mp3)
+                break
         self.store.put_json(self.key(self.ARTIFACTS["create_audio"]), {
             "duration": narration.duration,
             "segments": [{"segment_id": s.segment_id, "start": s.start, "duration": s.duration,
                           "emphasis_words": list(s.emphasis_words),
                           "sentences": [{"text": c.text, "start": c.start, "duration": c.duration}
                                         for c in s.sentences]} for s in narration.segments]})
+
+    def _repair_summary_runtime(
+        self,
+        summary: SummaryPlan,
+        editorial: NarrationPlan,
+        conflicts: list[tuple[int, float, float]],
+    ) -> SummaryPlan:
+        task = SummaryRuntimeRepair(
+            self.spec,
+            self.settings,
+            self.load("extract_takeaways", KeyTakeawayResult),
+            self.load("enrich_content", ContentResult),
+            editorial,
+            summary,
+            conflicts,
+        )
+        usage: list[dict] = []
+        try:
+            repaired = PromptRunner(self.llm, usage).run(task)
+        finally:
+            if usage:
+                self.store.put_json(
+                    self.key(f"usage/summary_runtime_repair-{uuid.uuid4().hex}.json"),
+                    usage,
+                )
+        self.store.put_json(
+            self.key(self.ARTIFACTS["generate_summary"]),
+            repaired.model_dump(mode="json"),
+        )
+        self.record_complete("generate_summary")
+        log.warning(
+            "%s: summary narration repaired after runtime conflicts: %s",
+            self.spec.job_id,
+            ", ".join(f"scene {scene}" for scene, _, _ in conflicts),
+        )
+        return repaired
 
     def narration(self, wav: Path) -> Narration:
         data = self.store.get_json(self.key(self.ARTIFACTS["create_audio"]))

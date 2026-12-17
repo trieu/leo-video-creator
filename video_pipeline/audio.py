@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+import logging
 import math
 import wave
 from concurrent.futures import ThreadPoolExecutor
@@ -13,6 +14,8 @@ from .config import Settings
 from .jobs import JobSpec
 from .models import NarrationPlan, SegmentAudio, SentenceClip
 from .text import localize_spoken_numbers, split_sentences, validate_spoken_language
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -62,7 +65,14 @@ class Pcm:
         return pcm
 
     def silence(self, seconds: float) -> Pcm:
-        frames = max(0, math.ceil(seconds * self.rate))
+        requested = seconds * self.rate
+        nearest = round(requested)
+        frames = (
+            nearest
+            if math.isclose(requested, nearest, rel_tol=0.0, abs_tol=1e-9)
+            else math.ceil(requested)
+        )
+        frames = max(0, frames)
         return Pcm(bytes(frames * self.frame_size), *self.format)
 
     def __add__(self, other: Pcm) -> Pcm:
@@ -129,7 +139,15 @@ class NarrationBuilder:
 
         sentences = [text for group in texts for text in group]
         unique_sentences = list(dict.fromkeys(sentences))
-        with ThreadPoolExecutor(self.settings.tts_concurrency) as pool:
+        log.info(
+            "Narration TTS: synthesizing %d unique sentences with TTS_CONCURRENCY=%d",
+            len(unique_sentences),
+            self.settings.tts_concurrency,
+        )
+        with ThreadPoolExecutor(
+            max_workers=self.settings.tts_concurrency,
+            thread_name_prefix="tts",
+        ) as pool:
             rendered = dict(zip(unique_sentences, pool.map(speak, unique_sentences), strict=True))
         clips = iter(rendered[text] for text in sentences)
 

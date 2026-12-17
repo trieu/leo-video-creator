@@ -62,6 +62,14 @@ def test_frame_rounding_does_not_accumulate():
     assert abs(frames / 30 - 301.66) <= 1 / 30
 
 
+def test_silence_padding_does_not_add_a_frame_at_exact_second_boundary():
+    track = Pcm(bytes(round(7.8 * 24000) * 2), 24000)
+
+    padded = track + track.silence(8.0 - track.duration)
+
+    assert padded.duration == 8.0
+
+
 def test_subframe_closing_scene_has_one_frame(tmp_path, request_factory):
     settings = Settings(final_scene_seconds=0.001, fps=30)
     narration = NarrationBuilder(FakeTTS(0.01), settings).build(

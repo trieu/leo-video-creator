@@ -780,6 +780,60 @@ reuse a source image. Summary scenes are text-card scenes and will render immedi
 separate closing card. Keep titles meaningful and captions concise rather than using a generic label."""
 
 
+class SummaryRuntimeRepair(SummarySceneGenerator):
+    """Shorten measured-overlong summary narration without changing the approved presentation."""
+
+    label = "summary_runtime_repair"
+
+    def __init__(
+        self,
+        request,
+        settings,
+        takeaways,
+        content,
+        narration,
+        summary: SummaryPlan,
+        conflicts: list[tuple[int, float, float]],
+    ):
+        super().__init__(request, settings, takeaways, content, narration)
+        self.summary = summary
+        self.conflicts = conflicts
+
+    def render(self):
+        conflict_text = ", ".join(
+            f"scene {scene_number}: {duration:.1f}s (maximum {maximum:g}s)"
+            for scene_number, duration, maximum in self.conflicts
+        )
+        return (
+            f"{super().render()}\n\n"
+            "Runtime repair: The previously approved plan below fits the presentation contract, but "
+            f"its measured narration exceeds the readability limit for {conflict_text}. "
+            "Return the complete plan unchanged except for shorter narration in those scenes. "
+            "Preserve every title, caption, highlight, visual prompt, duration, rank, and evidence-gap "
+            "value exactly. Target at least a 25 percent runtime reduction for each affected scene while "
+            f"preserving its supported meaning. Previous plan: {to_json(self.summary)}"
+        )
+
+    def validate(self, result):
+        super().validate(result)
+        affected = {scene_number for scene_number, _, _ in self.conflicts}
+        if len(result.scenes) != len(self.summary.scenes):
+            raise ValueError("Runtime repair changed the summary scene count")
+        for original, repaired in zip(self.summary.scenes, result.scenes):
+            if original.scene_number not in affected:
+                if repaired != original:
+                    raise ValueError(
+                        f"Runtime repair changed unaffected summary scene {original.scene_number}"
+                    )
+                continue
+            original_fields = original.model_dump(exclude={"narration"})
+            repaired_fields = repaired.model_dump(exclude={"narration"})
+            if repaired_fields != original_fields:
+                raise ValueError(
+                    f"Runtime repair changed presentation metadata for scene {original.scene_number}"
+                )
+
+
 class NarrationPrompt(PromptTask[NarrationPlan]):
     schema, label = NarrationPlan, "audio_first_narration"
 

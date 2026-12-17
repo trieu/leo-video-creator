@@ -105,8 +105,8 @@ class Settings:
     tts_provider: str = ""                  # empty = same as ai_provider
     openrouter_api_key: str = field(default="", repr=False)
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
-    openrouter_model: str = "google/gemini-3.8-flash"
-    openrouter_tts_model: str = "qwen/qwen-audio-3.1-tts-next"
+    openrouter_model: str = "~deepseek/deepseek-flash-latest"
+    openrouter_tts_model: str = "qwen/qwen-audio-3.1-tts-flash"
     openrouter_pcm_rate: int = 24000
     openrouter_reasoning: bool = True
     openai_api_key: str = field(default="", repr=False)

@@ -16,6 +16,7 @@ from video_pipeline.models import (
 from video_pipeline.prompts import (
     KeyTakeawayExtractor,
     PromptRunner,
+    SummaryRuntimeRepair,
     SummarySceneGenerator,
 )
 
@@ -90,6 +91,29 @@ def test_summary_generator_accepts_exactly_four_scenes_with_limits(
     )
 
     task.validate(summary_for(distribution_type))
+
+
+def test_summary_runtime_repair_only_changes_affected_narration(request_factory):
+    request = request_factory(distribution_type="short_form")
+    table = responses()
+    original = summary_for("short_form")
+    repaired = original.model_copy(deep=True)
+    repaired.scenes[2].narration = "Tình yêu tạo niềm tin và mở ra hợp tác bền vững."
+    task = SummaryRuntimeRepair(
+        request,
+        Settings(),
+        table[KeyTakeawayResult],
+        table[ContentResult],
+        table[NarrationPlan],
+        original,
+        [(3, 9.7, 8.0)],
+    )
+
+    task.validate(repaired)
+
+    repaired.scenes[1].title = "Changed metadata"
+    with pytest.raises(ValueError, match="unaffected summary scene 2"):
+        task.validate(repaired)
 
 
 @pytest.mark.parametrize("field,words", [("title", 5), ("caption", 10)])
