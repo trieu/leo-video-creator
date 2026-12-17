@@ -11,6 +11,15 @@ visual scenes, burns in synchronized subtitles, and assembles a complete MP4.
 <img src="cdp-demo-screenshot.png" alt="Generated LEO video preview" height="450" />
 </center>
 
+## Video demo
+
+<video src="sample/output2/video_human_wealth_equation.mp4" controls
+  poster="cdp-demo-screenshot.png">
+  Your browser cannot play this video.
+</video>
+
+[Download or play the Human Wealth Equation demo](sample/output2/video_human_wealth_equation.mp4)
+
 ## Why LEO?
 
 Generic image-to-video workflows often:
