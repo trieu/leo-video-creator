@@ -147,8 +147,8 @@ def responses() -> dict:
             ),
             SummaryScene(
                 scene_number=2,
-                title="Unify customer context",
-                caption="One trusted profile connects the supplied data.",
+                title="Unified customer context",
+                caption="A shared profile connects the supplied customer data.",
                 highlight="Unified customer context improves decisions",
                 visual_prompt="A large profile node connects small evidence cards in a clean 9:16 composition.",
                 narration="Customer three sixty creates one trusted view of the supplied customer data.",
@@ -158,8 +158,8 @@ def responses() -> dict:
             ),
             SummaryScene(
                 scene_number=3,
-                title="Improve decision consistency",
-                caption="Shared context helps teams decide consistently.",
+                title="Context improves decisions",
+                caption="The shared view supports more consistent customer decisions.",
                 highlight="Shared context supports consistent customer decisions",
                 visual_prompt="A balanced comparison shows shared context leading to aligned decisions.",
                 narration="A shared customer context supports more consistent decisions.",
@@ -169,8 +169,8 @@ def responses() -> dict:
             ),
             SummaryScene(
                 scene_number=4,
-                title="Build a trusted profile",
-                caption="Start with one reliable customer view.",
+                title="Start with one trusted view",
+                caption="A practical starting point is a trusted customer profile.",
                 highlight="A trusted profile provides a practical starting point",
                 visual_prompt="A single verified profile card anchors the mobile frame without dense detail.",
                 narration="Start with one trusted customer profile as the practical next step.",

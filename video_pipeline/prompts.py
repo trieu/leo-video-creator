@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import unicodedata
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from pathlib import Path
@@ -19,6 +20,7 @@ from .jobs import JobSpec
 from .models import (
     ContentResult,
     ImageAsset,
+    KeyTakeaway,
     KeyTakeawayResult,
     NarrationPlan,
     SummaryPlan,
@@ -42,6 +44,32 @@ SUMMARY_OVERVIEW_TITLES = {
     "vi": "Điểm chính",
     "zh": "重点摘要",
 }
+_INSIGNIFICANT_TERMS = {
+    "about",
+    "and",
+    "are",
+    "can",
+    "các",
+    "cho",
+    "của",
+    "does",
+    "for",
+    "from",
+    "giúp",
+    "has",
+    "have",
+    "into",
+    "là",
+    "more",
+    "một",
+    "những",
+    "one",
+    "that",
+    "the",
+    "this",
+    "và",
+    "with",
+}
 
 
 def to_json(value: object) -> str:
@@ -49,6 +77,21 @@ def to_json(value: object) -> str:
     if isinstance(value, BaseModel):
         value = value.model_dump(mode="json")
     return json.dumps(value, ensure_ascii=False, default=str)
+
+
+def _meaningful_terms(value: str) -> set[str]:
+    normalized = unicodedata.normalize("NFC", value).casefold()
+    return {
+        term
+        for term in re.findall(r"[^\W_]+", normalized, flags=re.UNICODE)
+        if len(term) >= 3 and term not in _INSIGNIFICANT_TERMS
+    }
+
+
+def _supports(base: str, evidence: str, *, minimum: int = 2) -> bool:
+    base_terms = _meaningful_terms(base)
+    evidence_terms = _meaningful_terms(evidence)
+    return len(base_terms & evidence_terms) >= minimum
 
 
 class ContentStrategy:
@@ -619,6 +662,19 @@ class KeyTakeawayExtractor(PromptTask[KeyTakeawayResult]):
         return KeyTakeawayResult(ideas=[], evidence_gaps=["Summary disabled by request."])
 
     def validate(self, result):
+        source_statements = [
+            *self.content.verified_facts,
+            *self.content.key_messages,
+            *self.content.interpretations,
+            self.content.closing_takeaway,
+            *self.content.narrative_arc,
+        ]
+        editorial_statements = [
+            self.narration.thesis,
+            self.narration.final_recap,
+            *[segment.key_idea for segment in self.narration.segments],
+            *[segment.narration for segment in self.narration.segments],
+        ]
         normalized = [
             re.sub(r"\W+", " ", f"{idea.title} {idea.explanation}".casefold()).strip() for idea in result.ideas
         ]
@@ -632,6 +688,18 @@ class KeyTakeawayExtractor(PromptTask[KeyTakeawayResult]):
             self._validate_visible_text(idea.title, f"takeaway {idea.rank} title")
             self._validate_visible_text(idea.highlight, f"takeaway {idea.rank} highlight")
             self._validate_visible_text(idea.explanation, f"takeaway {idea.rank} explanation")
+            supported_evidence = [
+                evidence
+                for evidence in idea.evidence
+                if any(_supports(source, evidence, minimum=1) for source in source_statements)
+            ]
+            if not supported_evidence:
+                raise ValueError(f"Key takeaway {idea.rank} evidence does not align with the verified content brief")
+            idea_text = f"{idea.title} {idea.highlight} {idea.explanation}"
+            if not any(_supports(idea_text, evidence, minimum=1) for evidence in supported_evidence):
+                raise ValueError(f"Key takeaway {idea.rank} wording is not supported by its evidence")
+            if not any(_supports(idea_text, statement, minimum=1) for statement in editorial_statements):
+                raise ValueError(f"Key takeaway {idea.rank} is not connected to the approved editorial narration")
 
     def _validate_visible_text(self, text: str, label: str) -> None:
         try:
@@ -682,22 +750,25 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
             return None
         return SummaryPlan(enabled=False, language=self.request.language, scenes=[])
 
-    def _localized_takeaway_highlights(self) -> dict[int, str]:
-        highlights = {}
+    def _localized_takeaways(self) -> dict[int, KeyTakeaway]:
+        localized = {}
         for idea in self.takeaways.ideas:
-            text = idea.highlight.strip()
             try:
-                validate_spoken_language(text, self.request.language)
+                for text in (idea.title, idea.highlight, idea.explanation):
+                    validate_spoken_language(text, self.request.language)
             except ValueError:
                 continue
             if self.request.language == "vi" and re.search(
                 r"\b(?:key takeaways?|key ideas?|AI literacy|overview|insights?|summary)\b",
-                text,
+                " ".join((idea.title, idea.highlight, idea.explanation)),
                 re.IGNORECASE,
             ):
                 continue
-            highlights[idea.rank] = text
-        return highlights
+            localized[idea.rank] = idea
+        return localized
+
+    def _localized_takeaway_highlights(self) -> dict[int, str]:
+        return {rank: idea.highlight.strip() for rank, idea in self._localized_takeaways().items()}
 
     def repair(self, result: SummaryPlan, error: ValueError) -> SummaryPlan | None:
         del error
@@ -882,6 +953,20 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
                         expected_gap,
                     )
                     scene.evidence_gap = expected_gap
+        ideas_by_rank = self._localized_takeaways()
+        for detail in result.scenes[1:]:
+            idea = ideas_by_rank.get(detail.scene_number - 1)
+            if idea is None:
+                continue
+            if not _supports(
+                detail.narration,
+                f"{idea.title} {idea.highlight} {idea.explanation}",
+                minimum=1,
+            ):
+                raise ValueError(f"Summary scene {detail.scene_number} narration drifts from takeaway rank {idea.rank}")
+            detail.title = idea.title
+            detail.caption = idea.explanation
+            detail.highlight = idea.highlight
 
     def render(self):
         r, strategy = self.request, self.strategy
@@ -934,7 +1019,6 @@ class SummaryRuntimeRepair(SummarySceneGenerator):
         )
 
     def validate(self, result):
-        super().validate(result)
         affected = {scene_number for scene_number, _, _ in self.conflicts}
         if len(result.scenes) != len(self.summary.scenes):
             raise ValueError("Runtime repair changed the summary scene count")
@@ -947,6 +1031,7 @@ class SummaryRuntimeRepair(SummarySceneGenerator):
             repaired_fields = repaired.model_dump(exclude={"narration"})
             if repaired_fields != original_fields:
                 raise ValueError(f"Runtime repair changed presentation metadata for scene {original.scene_number}")
+        super().validate(result)
 
 
 class NarrationPrompt(PromptTask[NarrationPlan]):

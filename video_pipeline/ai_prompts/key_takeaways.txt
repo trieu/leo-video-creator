@@ -1,4 +1,6 @@
 Analyze the COMPLETE supplied source evidence for a $content_label.
+Select the ideas that are central to BOTH the approved content brief and the final editorial narration.
+Ignore incidental facts, OCR labels, and image details that never affect the approved story.
 Extract exactly three distinct key ideas only when the evidence supports three. Rank them:
 1. Most Important Insight: the central concept, finding, or message.
 2. Second Key Insight: another important, non-overlapping supporting idea, relationship, or finding.
@@ -19,5 +21,11 @@ User source notes: $source_notes
 Full content brief: $content
 Complete image evidence: $vision
 Primary editorial narration: $narration
-For each idea, label attributed source claims and interpretations explicitly. Cite the concrete
-supporting content in evidence; do not cite the generated narration as a substitute for source evidence.
+For each idea:
+- title is the exact heading later shown on its expanded summary scene;
+- highlight is the exact complete sentence later shown as its overview bullet and scene emphasis;
+- explanation is the exact complete caption later shown on that expanded scene;
+- evidence contains one or more concise source statements copied from the verified content brief;
+- title, highlight, and explanation must describe the same idea without changing its scope.
+Label attributed source claims and interpretations explicitly. Do not cite the generated narration as
+a substitute for source evidence, and do not create an idea that the editorial narration does not discuss.

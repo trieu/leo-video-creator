@@ -124,8 +124,14 @@ def test_vietnamese_summary_normalizes_localized_header_and_complete_bullets(
     table = responses()
     takeaways = table[KeyTakeawayResult].model_copy(deep=True)
     takeaways.ideas[0].highlight = "Hiểu biết về AI giúp sử dụng công nghệ hiệu quả"
+    takeaways.ideas[0].title = "Hiểu biết về AI"
+    takeaways.ideas[0].explanation = "Hiểu biết về AI giúp sử dụng công nghệ đúng mục tiêu."
     takeaways.ideas[1].highlight = "Kỹ năng con người vẫn giữ vai trò trung tâm"
+    takeaways.ideas[1].title = "Giá trị của kỹ năng con người"
+    takeaways.ideas[1].explanation = "Kỹ năng con người vẫn đóng vai trò trung tâm trong công việc."
     takeaways.ideas[2].highlight = "Tư duy phản biện giúp phối hợp công nghệ tốt hơn"
+    takeaways.ideas[2].title = "Tư duy phản biện"
+    takeaways.ideas[2].explanation = "Tư duy phản biện giúp phối hợp công nghệ theo cách hiệu quả."
     plan = table[SummaryPlan].model_copy(deep=True, update={"language": "vi"})
     plan.scenes[0].title = "Key Takeaways"
     plan.scenes[0].caption = "• AI literacy đứng\n• 82% = kỹ\n• Ghép AI với"
@@ -136,6 +142,8 @@ def test_vietnamese_summary_normalizes_localized_header_and_complete_bullets(
         scene.title = "Ý chính có ý nghĩa"
         scene.caption = "Giải thích ý chính bằng câu hoàn chỉnh và dễ hiểu."
         scene.highlight = "Nội dung cần dịch đầy đủ sang tiếng Việt"
+    for scene, idea in zip(plan.scenes[1:], takeaways.ideas):
+        scene.narration = idea.explanation
     task = SummarySceneGenerator(
         request_factory(language="vi"),
         Settings(),
@@ -337,7 +345,7 @@ def test_summary_runtime_repair_only_changes_affected_narration(request_factory)
     table = responses()
     original = summary_for("short_form")
     repaired = original.model_copy(deep=True)
-    repaired.scenes[2].narration = "Tình yêu tạo niềm tin và mở ra hợp tác bền vững."
+    repaired.scenes[2].narration = "Shared context can support consistent customer decisions across the team."
     task = SummaryRuntimeRepair(
         request,
         Settings(),
@@ -373,7 +381,7 @@ def test_short_form_summary_rejects_verbose_copy(request_factory, field, words):
         task.validate(plan)
 
 
-def test_short_form_summary_preserves_meaningful_copy(request_factory):
+def test_short_form_summary_uses_canonical_meaningful_takeaway_copy(request_factory):
     request = request_factory(distribution_type="short_form")
     table = responses()
     plan = summary_for("short_form")
@@ -391,8 +399,8 @@ def test_short_form_summary_preserves_meaningful_copy(request_factory):
 
     result = PromptRunner(llm, usage).run(task)
 
-    assert result.scenes[1].title == plan.scenes[1].title
-    assert result.scenes[1].caption == plan.scenes[1].caption
+    assert result.scenes[1].title == table[KeyTakeawayResult].ideas[0].title
+    assert result.scenes[1].caption == table[KeyTakeawayResult].ideas[0].explanation
     assert len(llm.prompts) == 1
     assert len(usage) == 1
 
@@ -502,6 +510,42 @@ def test_summary_extractor_rejects_duplicate_key_ideas(request_factory):
 
     with pytest.raises(ValueError, match="distinct"):
         task.validate(takeaways)
+
+
+def test_summary_extractor_rejects_evidence_not_supported_by_content_brief(
+    request_factory,
+):
+    table = responses()
+    takeaways = table[KeyTakeawayResult].model_copy(deep=True)
+    takeaways.ideas[0].evidence = ["Ocean migration records establish a new geological timeline."]
+    task = KeyTakeawayExtractor(
+        request_factory(),
+        Settings(),
+        table[ContentResult],
+        table[VisionResult],
+        table[NarrationPlan],
+    )
+
+    with pytest.raises(ValueError, match="verified content brief"):
+        task.validate(takeaways)
+
+
+def test_summary_rejects_detail_narration_that_drifts_from_takeaway(
+    request_factory,
+):
+    table = responses()
+    plan = table[SummaryPlan].model_copy(deep=True)
+    plan.scenes[1].narration = "A completely unrelated subject enters this scene."
+    task = SummarySceneGenerator(
+        request_factory(),
+        Settings(),
+        table[KeyTakeawayResult],
+        table[ContentResult],
+        table[NarrationPlan],
+    )
+
+    with pytest.raises(ValueError, match="narration drifts"):
+        task.validate(plan)
 
 
 def test_summary_rejects_attribution_and_closing_cta_copy(request_factory):

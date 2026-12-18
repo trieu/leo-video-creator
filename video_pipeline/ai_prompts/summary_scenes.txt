@@ -3,7 +3,11 @@ Summary 1 must use the localized overview title supplied in the visual guidance 
 three separate bullet points in caption, one bullet per line. Copy the ranked idea highlights into
 those bullets as complete thoughts. Summary 2 must expand bullet 1 / Key Idea #1, Summary 3 must
 expand bullet 2 / Key Idea #2, and Summary 4 must expand bullet 3 / Key Idea #3. Keep each detail
-scene's highlight exactly equal to its corresponding overview bullet.
+scene's highlight exactly equal to its corresponding overview bullet. Use the ranked takeaway's
+title as the detail title and its explanation as the detail caption verbatim. Only narration,
+duration, and visual_prompt are generated independently for the expanded scene.
+The detail narration must explicitly develop the same idea and reuse at least one central term
+naturally; it must not pivot to an unrelated topic.
 Each scene communicates one dominant message and must contain the requested title, caption, highlight,
 visual_prompt, localized narration, and an appropriate duration.
 Use this content-type-specific ranking: $content_summary
