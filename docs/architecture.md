@@ -63,9 +63,11 @@ concurrency controls.
 
 ### 5. Summary content is a separate branch
 
-Editorial narration and the source-image one-to-one contract remain independent from the
-four-scene summary. Key takeaways are extracted from the complete evidence, converted to
-`SummaryPlan`, and merged only when audio and scenes are built.
+Editorial narration, source-image assignment, and the four-scene summary remain independent.
+Short form uses one opening plus 1-5 explanation scenes; long form uses one opening plus 6-12
+explanation scenes. Each supplied image is assigned once, while additional explanation scenes use
+the existing text-card representation. Key takeaways are extracted from the complete evidence,
+converted to `SummaryPlan`, and merged only when audio and scenes are built.
 
 ```text
 editorial opening + editorial detail segments + 0/4 summary scenes + renderer-owned closing card

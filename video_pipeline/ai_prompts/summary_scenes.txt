@@ -1,6 +1,9 @@
 Generate exactly four summary scenes for a $content_label.
-Summary 1 (Key Takeaways) must introduce all three supported important ideas in one concise visual
-overview. Summary 2 must explain Key Idea #1, Summary 3 Key Idea #2, and Summary 4 Key Idea #3.
+Summary 1 must use the localized overview title supplied in the visual guidance and put exactly
+three separate bullet points in caption, one bullet per line. Copy the ranked idea highlights into
+those bullets as complete thoughts. Summary 2 must expand bullet 1 / Key Idea #1, Summary 3 must
+expand bullet 2 / Key Idea #2, and Summary 4 must expand bullet 3 / Key Idea #3. Keep each detail
+scene's highlight exactly equal to its corresponding overview bullet.
 Each scene communicates one dominant message and must contain the requested title, caption, highlight,
 visual_prompt, localized narration, and an appropriate duration.
 Use this content-type-specific ranking: $content_summary
@@ -15,7 +18,9 @@ A non-empty Ranked evidence evidence_gaps list may describe uncertainty, missing
 around supported ideas; it does NOT mean a ranked idea is absent. If a rank is absent, say clearly
 what cannot be concluded in the affected key-idea scene.
 Never invent a third idea or fill the overview with unsupported content. Missing evidence is the
-message, not permission to speculate.
+message, not permission to speculate. All visible text must be fluent in $language_name. Translate
+terms such as “AI literacy” into natural local wording; do not mix English labels or leave fragments
+created by shortening a sentence.
 Do not duplicate author attribution, contact details, or the existing final CTA. Do not assign or
 reuse a source image. Summary scenes are text-card scenes and will render immediately before the
 separate closing card. Keep titles meaningful and captions concise rather than using a generic label.

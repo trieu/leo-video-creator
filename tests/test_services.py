@@ -26,6 +26,7 @@ from video_pipeline.prompts import (
 
 class ApiError(Exception):
     """Synthetic provider error carrying an HTTP-style status code."""
+
     def __init__(self, code):
         self.code = code
 
@@ -80,11 +81,13 @@ def test_service_applies_environment_voice_when_cli_omits_it(env):
 
 def test_public_creator_submits_validated_python_request(env):
     creator = VideoCreator(env.service())
-    submission = creator.submit(VideoJobRequest(
-        topic="API request",
-        language="en",
-        images=(VideoInput(name="api.png", content=b"png"),),
-    ))
+    submission = creator.submit(
+        VideoJobRequest(
+            topic="API request",
+            language="en",
+            images=(VideoInput(name="api.png", content=b"png"),),
+        )
+    )
 
     assert submission.job_id.startswith("vid-")
     assert submission.created and submission.status == "queued"
@@ -108,12 +111,14 @@ def test_public_request_schema_and_validation():
 
 def test_public_creator_maps_provider_overrides(env):
     creator = VideoCreator(env.service())
-    submission = creator.submit(VideoJobRequest(
-        topic="Provider request",
-        provider="openrouter",
-        tts_provider="google",
-        images=(VideoInput(name="api.png", content=b"png"),),
-    ))
+    submission = creator.submit(
+        VideoJobRequest(
+            topic="Provider request",
+            provider="openrouter",
+            tts_provider="google",
+            images=(VideoInput(name="api.png", content=b"png"),),
+        )
+    )
     spec = JobSpec.model_validate(env.jobs.get(submission.job_id).spec)
 
     assert spec.generation["ai_provider"] == "openrouter"
@@ -124,12 +129,14 @@ def test_public_creator_null_providers_keep_environment_defaults(env):
     env.settings = replace(env.settings, ai_provider="google", tts_provider="openrouter")
     creator = VideoCreator(env.service())
 
-    submission = creator.submit(VideoJobRequest(
-        topic="Default providers",
-        provider=None,
-        tts_provider=None,
-        images=(VideoInput(name="api.png", content=b"png"),),
-    ))
+    submission = creator.submit(
+        VideoJobRequest(
+            topic="Default providers",
+            provider=None,
+            tts_provider=None,
+            images=(VideoInput(name="api.png", content=b"png"),),
+        )
+    )
     spec = JobSpec.model_validate(env.jobs.get(submission.job_id).spec)
 
     assert spec.generation["ai_provider"] == "google"
@@ -148,8 +155,7 @@ def test_service_null_provider_arguments_keep_environment_defaults(env):
 
 def test_succeeded_job_without_integrity_receipts_is_rebuilt(env):
     record, _ = env.submit()
-    result = {"video": f"jobs/{record.job_id}/video.mp4",
-              "voiceover": f"jobs/{record.job_id}/audio/narration_full.mp3"}
+    result = {"video": f"jobs/{record.job_id}/video.mp4", "voiceover": f"jobs/{record.job_id}/audio/narration_full.mp3"}
     for path in result.values():
         env.store.put_bytes(path, b"data")
     env.jobs.update(record.job_id, status="succeeded", result=result)
@@ -173,7 +179,10 @@ def test_planner_retries_with_feedback_then_succeeds(request_factory):
     table[VisualPlan] = [bad, table[VisualPlan]]
     llm, usage = FakeLLM(table), []
     task = VisualPlanPrompt(
-        request_factory(), Settings(), table[NarrationPlan], table[VisionResult],
+        request_factory(),
+        Settings(),
+        table[NarrationPlan],
+        table[VisionResult],
         [_Asset(), _Asset()],
     )
     result = PromptRunner(llm, usage).run(task)
@@ -185,8 +194,7 @@ def test_planner_retries_with_feedback_then_succeeds(request_factory):
 
 def test_visual_prompt_reserves_source_metadata_for_renderer(request_factory):
     table = responses()
-    task = VisualPlanPrompt(request_factory(), Settings(), table[NarrationPlan],
-                            table[VisionResult], [_Asset()])
+    task = VisualPlanPrompt(request_factory(), Settings(), table[NarrationPlan], table[VisionResult], [_Asset()])
     prompt = task.render()
     assert "source attribution, contact details" in prompt
     assert "rendered automatically in a dedicated lower-third card" in prompt
@@ -194,31 +202,36 @@ def test_visual_prompt_reserves_source_metadata_for_renderer(request_factory):
     assert "https://leocdp.com/" not in prompt
 
 
-@pytest.mark.parametrize("duplicated", [
-    "Author: Trieu",
-    "Email: trieu@leocdp.com",
-    "Website: https://leocdp.com",
-])
+@pytest.mark.parametrize(
+    "duplicated",
+    [
+        "Author: Trieu",
+        "Email: trieu@leocdp.com",
+        "Website: https://leocdp.com",
+    ],
+)
 def test_visual_prompt_rejects_duplicate_attribution(request_factory, duplicated):
     table = responses()
     bad = table[VisualPlan].model_copy(deep=True)
     bad.scenes[0].caption = duplicated
-    task = VisualPlanPrompt(request_factory(), Settings(), table[NarrationPlan],
-                            table[VisionResult], [_Asset()])
+    task = VisualPlanPrompt(request_factory(), Settings(), table[NarrationPlan], table[VisionResult], [_Asset()])
 
     with pytest.raises(ValueError, match="duplicates author attribution"):
         task.validate(bad)
 
 
-@pytest.mark.parametrize("content_type", [
-    "learning",
-    "creative_ad",
-    "business_report",
-    "book_summary",
-    "promotional",
-    "documentary",
-    "news_analysis",
-])
+@pytest.mark.parametrize(
+    "content_type",
+    [
+        "learning",
+        "creative_ad",
+        "business_report",
+        "book_summary",
+        "promotional",
+        "documentary",
+        "news_analysis",
+    ],
+)
 def test_content_strategies_produce_dedicated_prompt_guidance(request_factory, content_type):
     request = request_factory(content_type=content_type)
     prompt = ContentPrompt(request, Settings(), responses()[VisionResult]).render()
@@ -232,7 +245,7 @@ def test_short_form_composes_with_content_strategy(request_factory):
     request = request_factory(content_type="documentary", distribution_type="short_form")
     narration = NarrationPrompt(request, Settings(), responses()[ContentResult]).render()
 
-    assert "3-6" in narration and "Documentary" in narration
+    assert "2-6" in narration and "Documentary" in narration
     assert request.content_type == "documentary"
     assert request.distribution_type == "short_form"
 
@@ -247,42 +260,45 @@ def test_three_images_require_one_opening_and_three_explanation_segments(request
     )
     prompt = NarrationPrompt(request, Settings(), responses()[ContentResult]).render()
     plan = responses()[NarrationPlan].model_copy(deep=True)
-    plan.segments.append(plan.segments[-1].model_copy(update={
-        "segment_id": 4,
-        "source_image_index": 2,
-    }))
-
-    NarrationPrompt(request, Settings(), responses()[ContentResult]).validate(plan)
-
-    assert "Create exactly 4 coherent segments" in prompt
-    assert "one explanation segment for each of the 3 input images" in prompt
-
-
-def test_three_images_reject_missing_explanation_segment(request_factory):
-    request = request_factory(
-        images=tuple(
-            InputFile(name=f"{index}.png", sha256=str(index))
-            for index in range(3)
+    plan.segments.append(
+        plan.segments[-1].model_copy(
+            update={
+                "segment_id": 4,
+                "source_image_index": 2,
+            }
         )
     )
 
-    with pytest.raises(ValueError, match="one opening plus one explanation for each of 3"):
-        NarrationPrompt(
-            request, Settings(), responses()[ContentResult]
-        ).validate(responses()[NarrationPlan])
+    NarrationPrompt(request, Settings(), responses()[ContentResult]).validate(plan)
+
+    assert "Create 2-6 coherent segments" in prompt
+    assert "Use every supplied image exactly once" in prompt
 
 
-@pytest.mark.parametrize("content_type", [
-    "learning", "creative_ad", "business_report", "book_summary",
-    "promotional", "documentary", "news_analysis",
-])
+def test_three_images_reject_missing_explanation_segment(request_factory):
+    request = request_factory(images=tuple(InputFile(name=f"{index}.png", sha256=str(index)) for index in range(3)))
+
+    with pytest.raises(ValueError, match="assign every input image exactly once"):
+        NarrationPrompt(request, Settings(), responses()[ContentResult]).validate(responses()[NarrationPlan])
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    [
+        "learning",
+        "creative_ad",
+        "business_report",
+        "book_summary",
+        "promotional",
+        "documentary",
+        "news_analysis",
+    ],
+)
 def test_every_content_type_requires_text_only_attention_opening(request_factory, content_type):
     request = request_factory(content_type=content_type)
     table = responses()
     narration_prompt = NarrationPrompt(request, Settings(), table[ContentResult]).render()
-    task = VisualPlanPrompt(
-        request, Settings(), table[NarrationPlan], table[VisionResult], [_Asset()]
-    )
+    task = VisualPlanPrompt(request, Settings(), table[NarrationPlan], table[VisionResult], [_Asset()])
 
     assert "Segment 1 must last at least five seconds" in narration_prompt
     assert 'purpose "hook"' in narration_prompt
@@ -296,7 +312,10 @@ def test_every_content_type_requires_text_only_attention_opening(request_factory
 def test_visual_plan_rejects_all_text_cards_when_images_exist(request_factory):
     table = responses()
     task = VisualPlanPrompt(
-        request_factory(), Settings(), table[NarrationPlan], table[VisionResult],
+        request_factory(),
+        Settings(),
+        table[NarrationPlan],
+        table[VisionResult],
         [_Asset(), _Asset()],
     )
     plan = table[VisualPlan].model_copy(deep=True)
@@ -321,7 +340,10 @@ def test_visual_plan_repairs_all_text_cards_from_narration_bindings(request_fact
     table[VisualPlan] = [bad, bad.model_copy(deep=True)]
     llm, usage = FakeLLM(table), []
     task = VisualPlanPrompt(
-        request_factory(), Settings(), table[NarrationPlan], table[VisionResult],
+        request_factory(),
+        Settings(),
+        table[NarrationPlan],
+        table[VisionResult],
         [_Asset(), _Asset()],
     )
 
@@ -339,7 +361,10 @@ def test_visual_plan_repairs_all_text_cards_from_narration_bindings(request_fact
 def test_visual_plan_accepts_relevant_source_image_after_opening(request_factory):
     table = responses()
     task = VisualPlanPrompt(
-        request_factory(), Settings(), table[NarrationPlan], table[VisionResult],
+        request_factory(),
+        Settings(),
+        table[NarrationPlan],
+        table[VisionResult],
         [_Asset(), _Asset()],
     )
     plan = table[VisualPlan].model_copy(deep=True)
@@ -353,10 +378,42 @@ def test_visual_plan_accepts_relevant_source_image_after_opening(request_factory
     assert task.validate(plan) is None
 
 
+def test_visual_plan_accepts_text_card_explanations_without_source_images(request_factory):
+    table = responses()
+    narration = table[NarrationPlan].model_copy(deep=True)
+    narration.segments.append(
+        narration.segments[-1].model_copy(
+            update={"segment_id": 4, "source_image_index": None}
+        )
+    )
+    plan = table[VisualPlan].model_copy(deep=True)
+    plan.scenes[0].title = "Customer data in one view"
+    plan.scenes[0].caption = "See why unified context changes the outcome."
+    plan.scenes.append(
+        scene(
+            4,
+            "text_card",
+            None,
+        )
+    )
+    task = VisualPlanPrompt(
+        request_factory(),
+        Settings(),
+        narration,
+        table[VisionResult],
+        [_Asset(), _Asset()],
+    )
+
+    assert task.validate(plan) is None
+
+
 def test_visual_plan_rejects_reused_input_image(request_factory):
     table = responses()
     task = VisualPlanPrompt(
-        request_factory(), Settings(), table[NarrationPlan], table[VisionResult],
+        request_factory(),
+        Settings(),
+        table[NarrationPlan],
+        table[VisionResult],
         [_Asset(), _Asset()],
     )
     plan = table[VisualPlan].model_copy(deep=True)
@@ -381,7 +438,10 @@ def test_visual_plan_rejects_wrong_image_for_numeric_evidence(request_factory):
         ),
     ]
     task = VisualPlanPrompt(
-        request_factory(), Settings(), table[NarrationPlan], vision,
+        request_factory(),
+        Settings(),
+        table[NarrationPlan],
+        vision,
         [_Asset(), _Asset(), _Asset()],
     )
     plan = table[VisualPlan].model_copy(deep=True)
@@ -393,10 +453,14 @@ def test_visual_plan_rejects_wrong_image_for_numeric_evidence(request_factory):
     plan.scenes[1].image_index = 0
     plan.scenes[2].visual_type = "image"
     plan.scenes[2].image_index = 1
-    plan.scenes.append(plan.scenes[2].model_copy(update={
-        "segment_id": 4,
-        "image_index": 2,
-    }))
+    plan.scenes.append(
+        plan.scenes[2].model_copy(
+            update={
+                "segment_id": 4,
+                "image_index": 2,
+            }
+        )
+    )
 
     narration = table[NarrationPlan].model_copy(deep=True)
     narration.segments.append(narration.segments[-1].model_copy(update={"segment_id": 4}))
@@ -420,7 +484,10 @@ def test_visual_plan_accepts_semantically_matched_numeric_evidence(request_facto
         ),
     ]
     task = VisualPlanPrompt(
-        request_factory(), Settings(), table[NarrationPlan], vision,
+        request_factory(),
+        Settings(),
+        table[NarrationPlan],
+        vision,
         [_Asset(), _Asset(), _Asset()],
     )
     plan = table[VisualPlan].model_copy(deep=True)
@@ -432,10 +499,14 @@ def test_visual_plan_accepts_semantically_matched_numeric_evidence(request_facto
     plan.scenes[1].image_index = 2
     plan.scenes[2].visual_type = "image"
     plan.scenes[2].image_index = 1
-    plan.scenes.append(plan.scenes[2].model_copy(update={
-        "segment_id": 4,
-        "image_index": 0,
-    }))
+    plan.scenes.append(
+        plan.scenes[2].model_copy(
+            update={
+                "segment_id": 4,
+                "image_index": 0,
+            }
+        )
+    )
 
     narration = table[NarrationPlan].model_copy(deep=True)
     narration.segments.append(narration.segments[-1].model_copy(update={"segment_id": 4}))
@@ -450,7 +521,10 @@ def test_visual_plan_accepts_semantically_matched_numeric_evidence(request_facto
 def test_visual_plan_rejects_image_assignment_different_from_narration(request_factory):
     table = responses()
     task = VisualPlanPrompt(
-        request_factory(), Settings(), table[NarrationPlan], table[VisionResult],
+        request_factory(),
+        Settings(),
+        table[NarrationPlan],
+        table[VisionResult],
         [_Asset(), _Asset()],
     )
     plan = table[VisualPlan].model_copy(deep=True)
@@ -465,9 +539,7 @@ def test_visual_plan_rejects_image_assignment_different_from_narration(request_f
 
 def test_visual_plan_rejects_generic_opening_hook(request_factory):
     table = responses()
-    task = VisualPlanPrompt(
-        request_factory(), Settings(), table[NarrationPlan], table[VisionResult], []
-    )
+    task = VisualPlanPrompt(request_factory(), Settings(), table[NarrationPlan], table[VisionResult], [])
     plan = table[VisualPlan].model_copy(deep=True)
     plan.scenes[0].title = "Introduction"
     plan.scenes[0].caption = "This is the introduction."
@@ -520,9 +592,7 @@ def test_narration_rejects_untranslated_english_for_vietnamese(request_factory):
 
 def test_narration_prompt_treats_english_ocr_as_evidence_only(request_factory):
     request = request_factory(language="vi")
-    prompt = " ".join(
-        NarrationPrompt(request, Settings(), responses()[ContentResult]).render().split()
-    )
+    prompt = " ".join(NarrationPrompt(request, Settings(), responses()[ContentResult]).render().split())
 
     assert "English or other source-language text in images, OCR" in prompt
     assert "never copy a full source-language sentence into speech" in prompt
@@ -564,9 +634,7 @@ def test_content_verification_reconciles_all_supplied_evidence(request_factory):
     content = responses()[ContentResult]
     vision = responses()[VisionResult]
 
-    prompt = " ".join(
-        ContentVerificationPrompt(request, Settings(), content, vision).render().split()
-    )
+    prompt = " ".join(ContentVerificationPrompt(request, Settings(), content, vision).render().split())
 
     assert "topic and source notes below as authoritative supplied facts" in prompt
     assert request.topic in prompt
@@ -595,9 +663,7 @@ def test_source_claims_keep_attribution_through_narration(request_factory):
 def test_content_strategy_visual_guidance_respects_renderer_credits(request_factory, content_type):
     request = request_factory(content_type=content_type, distribution_type="short_form")
     table = responses()
-    prompt = VisualPlanPrompt(
-        request, Settings(), table[NarrationPlan], table[VisionResult], [_Asset()]
-    ).render()
+    prompt = VisualPlanPrompt(request, Settings(), table[NarrationPlan], table[VisionResult], [_Asset()]).render()
 
     assert "Never include author attribution, email, website, or credit labels" in prompt
     assert "closing call to action is also rendered separately" in prompt
@@ -610,21 +676,24 @@ def test_short_form_prioritizes_supported_points(request_factory):
     prompt = NarrationPrompt(request, Settings(), responses()[ContentResult]).render()
     brief = ContentPrompt(request, Settings(), responses()[VisionResult]).render()
 
-    assert "3-6" in prompt
+    assert "2-6" in prompt
     assert "instead of forcing every content-strategy element" in prompt
     assert "period, units, denominator, and uncertainty" in brief
 
 
 @pytest.mark.parametrize("distribution_type", ["long_form", "short_form"])
-@pytest.mark.parametrize("content_type", [
-    "learning",
-    "creative_ad",
-    "business_report",
-    "book_summary",
-    "promotional",
-    "documentary",
-    "news_analysis",
-])
+@pytest.mark.parametrize(
+    "content_type",
+    [
+        "learning",
+        "creative_ad",
+        "business_report",
+        "book_summary",
+        "promotional",
+        "documentary",
+        "news_analysis",
+    ],
+)
 def test_every_content_distribution_composition(request_factory, content_type, distribution_type):
     request = request_factory(content_type=content_type, distribution_type=distribution_type)
     strategy = PromptStrategy.for_request(request, Settings())
@@ -649,6 +718,7 @@ def test_content_distribution_contracts_are_consistent():
     assert all(cls.summary for cls in CONTENT_STRATEGIES.values())
     assert set(JobSpec.model_fields["content_type"].annotation.__args__) == set(CONTENT_TYPES)
     assert set(JobSpec.model_fields["distribution_type"].annotation.__args__) == set(DISTRIBUTION_TYPES)
+
 
 @pytest.mark.parametrize("visual_type,image_index", [("image", None), ("text_card", 0)])
 def test_visual_scene_validates_image_index_contract(visual_type, image_index):
@@ -728,21 +798,15 @@ def test_verify_content_persists_corrected_brief_for_narration(env):
 
     pipeline.verify_content()
 
-    verified = ContentResult.model_validate(
-        env.store.get_json(f"jobs/{record.job_id}/verified_content.json")
-    )
+    verified = ContentResult.model_validate(env.store.get_json(f"jobs/{record.job_id}/verified_content.json"))
     env.store.put_json(
         f"jobs/{record.job_id}/verified_content.json",
         verified.model_copy(update={"central_topic": "Corrected verified topic"}).model_dump(mode="json"),
     )
     pipeline.write_narration()
-    narration_request = next(
-        request for request in reversed(env.llm.requests) if request.schema is NarrationPlan
-    )
+    narration_request = next(request for request in reversed(env.llm.requests) if request.schema is NarrationPlan)
     assert "Corrected verified topic" in narration_request.prompt
-    assert list(pipeline.ARTIFACTS).index("verify_content") + 1 == list(
-        pipeline.ARTIFACTS
-    ).index("write_narration")
+    assert list(pipeline.ARTIFACTS).index("verify_content") + 1 == list(pipeline.ARTIFACTS).index("write_narration")
 
 
 def test_checkpoint_before_new_verify_stage_is_not_resumable(env, monkeypatch):
@@ -765,24 +829,22 @@ def test_vision_analyzes_each_source_image_in_its_own_request(env):
 
     pipeline.analyze_images()
 
-    vision_requests = [
-        request
-        for request in env.llm.requests
-        if request.schema is VisionResult
-    ]
-    result = VisionResult.model_validate(
-        env.store.get_json(f"jobs/{record.job_id}/vision.json")
-    )
+    vision_requests = [request for request in env.llm.requests if request.schema is VisionResult]
+    result = VisionResult.model_validate(env.store.get_json(f"jobs/{record.job_id}/vision.json"))
     assert len(vision_requests) == 2
     assert all(len(request.images) == 1 for request in vision_requests)
     assert [fact.i for fact in result.image_facts] == [0, 1]
 
 
 def test_single_image_vision_normalizes_provider_local_index(request_factory):
-    asset = type("_VisionAsset", (), {
-        "index": 2,
-        "manifest": lambda self: {"i": 2, "name": "source.png"},
-    })()
+    asset = type(
+        "_VisionAsset",
+        (),
+        {
+            "index": 2,
+            "manifest": lambda self: {"i": 2, "name": "source.png"},
+        },
+    )()
     task = VisionPrompt(request_factory(), Settings(), [asset])
     result = responses()[VisionResult].model_copy(deep=True)
     result.image_facts = [result.image_facts[0].model_copy(update={"i": 0})]
@@ -797,7 +859,10 @@ def test_malformed_json_is_retried_and_still_counted(request_factory):
     table[VisualPlan] = ["not json", "```json\n" + table[VisualPlan].model_dump_json() + "\n```"]
     llm, usage = FakeLLM(table), []
     task = VisualPlanPrompt(
-        request_factory(), Settings(), table[NarrationPlan], table[VisionResult],
+        request_factory(),
+        Settings(),
+        table[NarrationPlan],
+        table[VisionResult],
         [_Asset(), _Asset()],
     )
     assert len(PromptRunner(llm, usage).run(task).scenes) == 3
@@ -811,18 +876,34 @@ def test_prompt_base_class_is_abstract(request_factory):
 
 class _Asset:
     """Minimal prompt-test image asset."""
+
     def manifest(self):
         return {"i": 0}
 
 
 def test_settings_from_env():
-    s = Settings.from_env({"VIDEO_WIDTH": "720", "GOOGLE_CLOUD_PROJECT": "p", "GEMINI_API_KEY": "gemini-key",
-                           "GEMINI_TEXT_MODEL_ID": "gemini-3.5-flash-lite", "SCENE_TAIL_SECONDS": "0.5",
-                           "SCENE_TRANSITION_SECONDS": "0.6", "GEMINI_THINKING_LEVEL": "high",
-                           "TTS_CONCURRENCY": "1"})
-    assert (s.width, s.project_id, s.gemini_api_key, s.gemini_text_model_id,
-            s.scene_tail, s.scene_transition_seconds, s.gemini_thinking_level, s.tts_concurrency) == (
-                720, "p", "gemini-key", "gemini-3.5-flash-lite", 0.5, 0.6, "HIGH", 1)
+    s = Settings.from_env(
+        {
+            "VIDEO_WIDTH": "720",
+            "GOOGLE_CLOUD_PROJECT": "p",
+            "GEMINI_API_KEY": "gemini-key",
+            "GEMINI_TEXT_MODEL_ID": "gemini-3.5-flash-lite",
+            "SCENE_TAIL_SECONDS": "0.5",
+            "SCENE_TRANSITION_SECONDS": "0.6",
+            "GEMINI_THINKING_LEVEL": "high",
+            "TTS_CONCURRENCY": "1",
+        }
+    )
+    assert (
+        s.width,
+        s.project_id,
+        s.gemini_api_key,
+        s.gemini_text_model_id,
+        s.scene_tail,
+        s.scene_transition_seconds,
+        s.gemini_thinking_level,
+        s.tts_concurrency,
+    ) == (720, "p", "gemini-key", "gemini-3.5-flash-lite", 0.5, 0.6, "HIGH", 1)
 
 
 def test_card_font_affects_generation_identity():
@@ -835,22 +916,28 @@ def test_gemini_cloud_tts_default():
     assert s.tts_model == "gemini-3.1-flash-tts-preview"
 
 
-@pytest.mark.parametrize("env", [
-    {"VIDEO_WIDTH": "1081"},
-    {"GEMINI_THINKING_LEVEL": "MAX"},
-    {"SCENE_TRANSITION_SECONDS": "nan"},
-])
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"VIDEO_WIDTH": "1081"},
+        {"GEMINI_THINKING_LEVEL": "MAX"},
+        {"SCENE_TRANSITION_SECONDS": "nan"},
+    ],
+)
 def test_settings_reject_bad_values(env):
     with pytest.raises(ValueError):
         Settings.from_env(env)
 
 
-@pytest.mark.parametrize("override", [
-    {"language": "xx"},
-    {"content_type": "xx"},
-    {"distribution_type": "xx"},
-    {"topic": " "},
-])
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"language": "xx"},
+        {"content_type": "xx"},
+        {"distribution_type": "xx"},
+        {"topic": " "},
+    ],
+)
 def test_request_validation(request_factory, override):
     with pytest.raises(ValueError):
         request_factory(**override)

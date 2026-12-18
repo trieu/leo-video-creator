@@ -85,8 +85,8 @@ giới hạn đó thay vì tự điền phần còn thiếu.
 
 | `distribution_type` | Phù hợp với | Số đoạn lời thoại biên tập | Số đoạn nên hướng tới | Thời lượng mỗi đoạn | Độ dài câu nên dùng | Giới hạn chữ trên hình | Thời điểm mở đầu |
 |---|---|---:|---|---|---|---|---|
-| `long_form` (dạng dài) | Giải thích đầy đủ, báo cáo, phim tài liệu, phân tích tin tức, đào tạo hoặc tóm tắt sách chi tiết | 3-16 | 6-10 | Thường 8-22 giây | Nên khoảng 8-18 từ | Tiêu đề tối đa 7 từ; chú thích tối đa 14 từ; chữ cần đủ lớn để đọc trên điện thoại | Thu hút người xem trong 3 giây đầu |
-| `short_form` (dạng ngắn) | Video mạng xã hội, bài học nhanh, điểm nổi bật từ báo cáo, quảng cáo ngắn hoặc giải thích nhanh | 3-6 | 3-6 | Thường 3-8 giây | Nên khoảng 5-12 từ | Tiêu đề tối đa 4 từ; chú thích tối đa 9 từ; mỗi thẻ tập trung vào một ý | Nêu ý thu hút nhất trong câu đầu, sau 1-2 giây và không mở đầu bằng lời chào |
+| `long_form` (dạng dài) | Giải thích đầy đủ, báo cáo, phim tài liệu, phân tích tin tức, đào tạo hoặc tóm tắt sách chi tiết | 7-13 | 1 cảnh mở đầu + 6-12 cảnh giải thích | Thường 8-22 giây | Nên khoảng 8-18 từ | Tiêu đề tối đa 7 từ; chú thích tối đa 14 từ; chữ cần đủ lớn để đọc trên điện thoại | Thu hút người xem trong 3 giây đầu |
+| `short_form` (dạng ngắn) | Video mạng xã hội, bài học nhanh, điểm nổi bật từ báo cáo, quảng cáo ngắn hoặc giải thích nhanh | 2-6 | 1 cảnh mở đầu + 1-5 cảnh giải thích | Thường 3-8 giây | Nên khoảng 5-12 từ | Tiêu đề tối đa 4 từ; chú thích tối đa 9 từ; mỗi thẻ tập trung vào một ý | Nêu ý thu hút nhất trong câu đầu, sau 1-2 giây và không mở đầu bằng lời chào |
 
 Khoảng số đoạn là giới hạn bắt buộc khi kiểm tra kết quả. Số đoạn nên hướng tới chỉ là gợi ý cho AI;
 kết quả hợp lệ không nhất thiết phải có đúng số đoạn ở giữa khoảng.
@@ -107,8 +107,9 @@ Tổng số đoạn này phải nằm trong giới hạn của định dạng đ
 | `short_form` | 2-5 ảnh |
 
 Một ảnh không đủ để đạt mức tối thiểu ba đoạn. Nếu số ảnh vượt giới hạn, hệ thống sẽ từ chối yêu cầu
-thay vì âm thầm bỏ ảnh. Nếu không có ảnh, số đoạn lời thoại phải nằm trong khoảng 3-16 với dạng dài
-hoặc 3-6 với dạng ngắn.
+thay vì âm thầm bỏ ảnh. Mỗi ảnh được gán đúng một lần; các cảnh giải thích còn lại dùng thẻ văn bản
+với `source_image_index=null`. Cảnh 1 là cảnh mở đầu, sau đó là 6-12 cảnh giải thích với dạng dài
+hoặc 1-5 cảnh giải thích với dạng ngắn.
 
 ## Kết hợp loại nội dung với định dạng video
 
@@ -224,7 +225,7 @@ Khi `summary_enabled=True`, quy trình sẽ:
 2. Chọn tối đa ba ý riêng biệt, mỗi ý phải có bằng chứng hỗ trợ.
 3. Nếu chưa đủ ba ý, ghi rõ điều gì còn thiếu thay vì tự tạo thêm ý.
 4. Tạo đúng bốn cảnh:
-   - Cảnh 1: giới thiệu ngắn gọn các ý chính.
+   - Cảnh 1: tiêu đề chính xác `Key Takeaways` và ba gạch đầu dòng riêng biệt.
    - Cảnh 2: ý được xếp hạng thứ nhất.
    - Cảnh 3: ý được xếp hạng thứ hai.
    - Cảnh 4: ý thứ ba, hoặc giải thích vì sao tài liệu chưa đủ bằng chứng.

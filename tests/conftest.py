@@ -1,4 +1,5 @@
 """Fakes for Gemini and TTS: no credentials, no network."""
+
 import io
 import math
 import os
@@ -35,8 +36,9 @@ RATE = 24000
 
 
 def wav_bytes(seconds: float, rate: int = RATE) -> bytes:
-    frames = b"".join(struct.pack("<h", int(6000 * math.sin(2 * math.pi * 220 * i / rate)))
-                      for i in range(round(seconds * rate)))
+    frames = b"".join(
+        struct.pack("<h", int(6000 * math.sin(2 * math.pi * 220 * i / rate))) for i in range(round(seconds * rate))
+    )
     buffer = io.BytesIO()
     with wave.open(buffer, "wb") as w:
         w.setnchannels(1)
@@ -48,6 +50,7 @@ def wav_bytes(seconds: float, rate: int = RATE) -> bytes:
 
 class FakeTTS(TTSProvider):
     """Deterministic speech provider used by offline tests."""
+
     name = "fake"
 
     def __init__(self, seconds: float = 0.5):
@@ -68,17 +71,29 @@ class FakeTTS(TTSProvider):
 
 def segment(i: int) -> NarrationSegment:
     ordinal = ("one", "two", "three")[i - 1]
-    return NarrationSegment(segment_id=i, section="s", purpose="hook" if i == 1 else "explain", key_idea="k",
-                            narration=f"Customer three sixty unifies data. This is part {ordinal}.",
-                            emphasis_words=["Customer three sixty"],
-                            duration=None,
-                            source_image_index=None if i == 1 else i - 2)
+    return NarrationSegment(
+        segment_id=i,
+        section="s",
+        purpose="hook" if i == 1 else "explain",
+        key_idea="k",
+        narration=f"Customer three sixty unifies data. This is part {ordinal}.",
+        emphasis_words=["Customer three sixty"],
+        duration=None,
+        source_image_index=None if i == 1 else i - 2,
+    )
 
 
 def scene(i: int, kind: str = "text_card", index=None, motion: str = "static") -> VisualScene:
-    return VisualScene(segment_id=i, visual_type=kind, image_index=index, title="Unified profile",
-                       caption="One view of every customer", highlight="Customer 360",
-                       motion=motion, visual_reason="This visual clarifies the narration's central point.")
+    return VisualScene(
+        segment_id=i,
+        visual_type=kind,
+        image_index=index,
+        title="Unified profile",
+        caption="One view of every customer",
+        highlight="Unified customer context",
+        motion=motion,
+        visual_reason="This visual clarifies the narration's central point.",
+    )
 
 
 def responses() -> dict:
@@ -88,7 +103,7 @@ def responses() -> dict:
                 rank=1,
                 title="Unified customer context",
                 explanation="A shared profile connects the supplied customer data.",
-                highlight="Customer 360",
+                highlight="Unified customer context improves decisions",
                 evidence=["The supplied brief states that customer data becomes one shared view."],
                 claim_type="fact",
             ),
@@ -96,7 +111,7 @@ def responses() -> dict:
                 rank=2,
                 title="Context improves decisions",
                 explanation="The shared view supports more consistent customer decisions.",
-                highlight="Consistent decisions",
+                highlight="Shared context supports consistent customer decisions",
                 evidence=["The supplied brief links unified context to decision consistency."],
                 claim_type="interpretation",
             ),
@@ -104,7 +119,7 @@ def responses() -> dict:
                 rank=3,
                 title="Start with one trusted view",
                 explanation="A practical starting point is a trusted customer profile.",
-                highlight="Trusted profile",
+                highlight="A trusted profile provides a practical starting point",
                 evidence=["The supplied learning objective emphasizes a unified profile."],
                 claim_type="interpretation",
             ),
@@ -117,9 +132,13 @@ def responses() -> dict:
         scenes=[
             SummaryScene(
                 scene_number=1,
-                title="Three key ideas",
-                caption="Unify context, improve decisions, then act.",
-                highlight="Customer 360",
+                title="Key Takeaways",
+                caption=(
+                    "• Unified customer context improves decisions\n"
+                    "• Shared context supports consistent customer decisions\n"
+                    "• A trusted profile provides a practical starting point"
+                ),
+                highlight="Key Takeaways",
                 visual_prompt="A centered three-part vertical hierarchy with one large headline and clear icon space.",
                 narration="Unified context supports clearer and more consistent customer decisions.",
                 duration=8.0,
@@ -130,7 +149,7 @@ def responses() -> dict:
                 scene_number=2,
                 title="Unify customer context",
                 caption="One trusted profile connects the supplied data.",
-                highlight="Customer 360",
+                highlight="Unified customer context improves decisions",
                 visual_prompt="A large profile node connects small evidence cards in a clean 9:16 composition.",
                 narration="Customer three sixty creates one trusted view of the supplied customer data.",
                 duration=8.0,
@@ -141,7 +160,7 @@ def responses() -> dict:
                 scene_number=3,
                 title="Improve decision consistency",
                 caption="Shared context helps teams decide consistently.",
-                highlight="Consistent decisions",
+                highlight="Shared context supports consistent customer decisions",
                 visual_prompt="A balanced comparison shows shared context leading to aligned decisions.",
                 narration="A shared customer context supports more consistent decisions.",
                 duration=8.0,
@@ -152,7 +171,7 @@ def responses() -> dict:
                 scene_number=4,
                 title="Build a trusted profile",
                 caption="Start with one reliable customer view.",
-                highlight="Trusted profile",
+                highlight="A trusted profile provides a practical starting point",
                 visual_prompt="A single verified profile card anchors the mobile frame without dense detail.",
                 narration="Start with one trusted customer profile as the practical next step.",
                 duration=8.0,
@@ -162,16 +181,29 @@ def responses() -> dict:
         ],
     )
     return {
-        VisionResult: VisionResult(overall_visual_context="c", image_facts=[
-            ImageFact(
-                i=0, content_type="infographic", description="d",
-                readable_text=[], evidence=[], concepts=[], quality="good",
-            ),
-            ImageFact(
-                i=1, content_type="infographic", description="d2",
-                readable_text=[], evidence=[], concepts=[], quality="good",
-            ),
-        ]),
+        VisionResult: VisionResult(
+            overall_visual_context="c",
+            image_facts=[
+                ImageFact(
+                    i=0,
+                    content_type="infographic",
+                    description="d",
+                    readable_text=[],
+                    evidence=[],
+                    concepts=[],
+                    quality="good",
+                ),
+                ImageFact(
+                    i=1,
+                    content_type="infographic",
+                    description="d2",
+                    readable_text=[],
+                    evidence=[],
+                    concepts=[],
+                    quality="good",
+                ),
+            ],
+        ),
         ContentResult: ContentResult(
             central_topic="t",
             learning_objective="o",
@@ -185,12 +217,12 @@ def responses() -> dict:
             narrative_arc=["Unify context.", "Improve decisions."],
             closing_takeaway="Build a trusted customer profile.",
         ),
-        NarrationPlan: NarrationPlan(title="t", thesis="t", language="en", final_recap="r",
-                                     segments=[segment(1), segment(2), segment(3)]),
+        NarrationPlan: NarrationPlan(
+            title="t", thesis="t", language="en", final_recap="r", segments=[segment(1), segment(2), segment(3)]
+        ),
         KeyTakeawayResult: takeaways,
         SummaryPlan: summary,
-        VisualPlan: VisualPlan(style="s", scenes=[scene(1), scene(2, "image", 0),
-                                                  scene(3, "image", 1, "pan_left")]),
+        VisualPlan: VisualPlan(style="s", scenes=[scene(1), scene(2, "image", 0), scene(3, "image", 1, "pan_left")]),
     }
 
 
@@ -216,23 +248,26 @@ class FakeLLM(LLMProvider):
         if request.schema is VisionResult and len(request.images) == 1:
             index = int(request.images[0].stem.rsplit("_", 1)[-1])
             answer = answer.model_copy(deep=True)
-            answer.image_facts = [
-                fact.model_copy(update={"i": index})
-                for fact in answer.image_facts[:1]
-            ]
+            answer.image_facts = [fact.model_copy(update={"i": index}) for fact in answer.image_facts[:1]]
         return LLMResponse(answer if isinstance(answer, str) else answer.model_dump_json(), total_tokens=1)
 
 
 @pytest.fixture
 def small_settings():
-    return Settings(width=270, height=480, fps=15, supersample=1, video_preset="ultrafast",
-                    subtitle_margin_v=120)
+    return Settings(width=270, height=480, fps=15, supersample=1, video_preset="ultrafast", subtitle_margin_v=120)
 
 
 @pytest.fixture
 def request_factory():
     def make(**overrides):
-        return JobSpec(**{"topic": "CDP", "language": "en", **overrides})
+        return JobSpec(
+            **{
+                "topic": "CDP",
+                "language": "en",
+                "distribution_type": "short_form",
+                **overrides,
+            }
+        )
 
     return make
 
@@ -262,6 +297,7 @@ class Env:
             "images": [("1.png", png_bytes()), ("2.png", png_bytes("indianred"))],
             "topic": f"CDP {self.tag}",
             "language": "en",
+            "distribution_type": "short_form",
             **fields,
         }
         return self.service().submit(**fields)
@@ -273,11 +309,11 @@ class Env:
 def env(request, tmp_path, small_settings):
     llm, tts = FakeLLM(), FakeTTS(0.6)
     if request.param == "memory":
-        yield Env(InMemoryJobStore(), LocalArtifactStore(tmp_path / "store"), InMemorySaver(),
-                  llm, tts, small_settings)
+        yield Env(InMemoryJobStore(), LocalArtifactStore(tmp_path / "store"), InMemorySaver(), llm, tts, small_settings)
         return
     if request.param == "sqlite":
         from storage.sqlite import SqliteJobStore, sqlite_checkpointer
+
         jobs = SqliteJobStore(tmp_path / "state.sqlite3")
         jobs.setup()
         with sqlite_checkpointer(jobs.checkpoint_path) as saver:
@@ -287,6 +323,7 @@ def env(request, tmp_path, small_settings):
     if not url:
         pytest.skip("set TEST_DATABASE_URL")
     from storage.postgres import PostgresJobStore, postgres_checkpointer
+
     jobs = PostgresJobStore(url)
     jobs.setup()
     tag = uuid.uuid4().hex

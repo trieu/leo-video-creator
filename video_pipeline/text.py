@@ -1,4 +1,5 @@
 """Language-aware sentence splitting and line wrapping (Latin, Vietnamese, CJK, Thai)."""
+
 from __future__ import annotations
 
 import re
@@ -25,10 +26,7 @@ _SCRIPT_MARKERS = {
 Span = tuple[int, int]
 _NUMBER_TOKEN = re.compile(r"(?<!\w)([+-]?\d+(?:[.,]\d+)?)(%?)(?!\w)")
 _VI_DIGITS = ("không", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín")
-_VI_NUMBER_WORD = (
-    "không|một|mốt|hai|ba|bốn|năm|lăm|sáu|bảy|tám|chín|mười|mươi|"
-    "trăm|nghìn|triệu|tỷ|lẻ|phẩy"
-)
+_VI_NUMBER_WORD = "không|một|mốt|hai|ba|bốn|năm|lăm|sáu|bảy|tám|chín|mười|mươi|trăm|nghìn|triệu|tỷ|lẻ|phẩy"
 _VI_HYPHENATED_NUMBER = re.compile(rf"\b(?:{_VI_NUMBER_WORD})(?:-(?:{_VI_NUMBER_WORD}))+\b")
 
 
@@ -89,6 +87,18 @@ def _vietnamese_integer(value: int) -> str:
 def vietnamese_integer(value: int) -> str:
     """Render an integer as Vietnamese cardinal words for speech."""
     return _vietnamese_integer(value)
+
+
+def bullet_lines(text: str) -> list[str]:
+    """Return non-empty bullet text while accepting common plain-text markers."""
+    lines = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line[:1] in {"•", "-", "*"}:
+            line = line[1:].strip()
+        if line:
+            lines.append(line)
+    return lines
 
 
 def localize_spoken_numbers(text: str, language: str) -> str:
@@ -160,9 +170,7 @@ def validate_spoken_language(text: str, language: str) -> None:
     for sentence in split_sentences(text):
         latin_words = re.findall(r"\b[A-Za-zÀ-ỹ]+\b", sentence)
         if len(latin_words) >= 3 and not _VIETNAMESE_MARK.search(sentence):
-            raise ValueError(
-                "Vietnamese narration contains a source-language sentence instead of translated speech"
-            )
+            raise ValueError("Vietnamese narration contains a source-language sentence instead of translated speech")
 
 
 def token_spans(text: str) -> list[Span]:
@@ -178,7 +186,8 @@ def token_spans(text: str) -> list[Span]:
                 or ch in "ะาำๅ"
                 or ch in _NO_LINE_START
                 or text[offset - 1] in _NO_LINE_END
-                or (not unspaced and not previous_unspaced))
+                or (not unspaced and not previous_unspaced)
+            )
             if attach:
                 pieces[-1] = (pieces[-1][0], offset + 1)
             else:
@@ -191,7 +200,7 @@ def token_spans(text: str) -> list[Span]:
 def wrap_spans(text: str, max_width: float, measure: Callable[[str], float] = display_width) -> list[Span]:
     lines: list[Span] = []
     for start, end in token_spans(text):
-        if lines and measure(text[lines[-1][0]:end]) <= max_width:
+        if lines and measure(text[lines[-1][0] : end]) <= max_width:
             lines[-1] = (lines[-1][0], end)
         else:
             lines.append((start, end))

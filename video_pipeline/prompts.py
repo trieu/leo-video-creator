@@ -1,4 +1,5 @@
 """Composable content/distribution prompt strategies and validated LLM tasks."""
+
 from __future__ import annotations
 
 import json
@@ -24,10 +25,23 @@ from .models import (
     VisionResult,
     VisualPlan,
 )
-from .text import localize_spoken_numbers, validate_spoken_language
+from .text import bullet_lines, localize_spoken_numbers, validate_spoken_language
 
 log = logging.getLogger(__name__)
 R = TypeVar("R", bound=BaseModel)
+
+SUMMARY_OVERVIEW_TITLES = {
+    "de": "Kernaussagen",
+    "en": "Key Takeaways",
+    "es": "Ideas clave",
+    "fr": "Points clés",
+    "id": "Poin utama",
+    "ja": "重要なポイント",
+    "ko": "핵심 요약",
+    "th": "ประเด็นสำคัญ",
+    "vi": "Điểm chính",
+    "zh": "重点摘要",
+}
 
 
 def to_json(value: object) -> str:
@@ -278,17 +292,15 @@ class NewsAnalysisStrategy(ContentStrategy):
 
 class DistributionStrategy:
     name = "long_form"
-    segment_range = (3, 16)
-    target_segments = "6-10"
+    segment_range = (7, 13)  # one opening hook plus 6-12 explanation scenes
+    target_segments = "7-13"
     segment_duration = "8-22 seconds"
     duration_range = (8.0, 22.0)
     title_limit = 7
     caption_limit = 14
     sentence_target = "ideally 8-18 words"
     hook_guidance = "Earn attention with a supported question, tension, or concrete fact within the first 3 seconds."
-    guidance = (
-        "Allow a complete explanatory arc, smooth transitions, examples, contrasts, and a recap when useful."
-    )
+    guidance = "Allow a complete explanatory arc, smooth transitions, examples, contrasts, and a recap when useful."
     visual_guidance = (
         "Vary visuals naturally and preserve enough time for phone-readable text. "
         "Use up to 7 words in a title and 14 words in a caption."
@@ -297,16 +309,15 @@ class DistributionStrategy:
 
 class ShortFormStrategy(DistributionStrategy):
     name = "short_form"
-    segment_range = (3, 6)
-    target_segments = "3-6"
+    segment_range = (2, 6)  # one opening hook plus 1-5 explanation scenes
+    target_segments = "2-6"
     segment_duration = "3-8 seconds"
     duration_range = (3.0, 8.0)
     title_limit = 4
     caption_limit = 9
     sentence_target = "ideally 5-12 words"
     hook_guidance = (
-        "Deliver the strongest supported hook in the first spoken sentence, within 1-2 seconds "
-        "and without a greeting."
+        "Deliver the strongest supported hook in the first spoken sentence, within 1-2 seconds and without a greeting."
     )
     guidance = (
         "Optimize for immediate retention: open with the strongest supported hook, focus on one central "
@@ -321,7 +332,8 @@ class ShortFormStrategy(DistributionStrategy):
 
 
 CONTENT_STRATEGIES: dict[str, type[ContentStrategy]] = {
-    cls.name: cls for cls in (
+    cls.name: cls
+    for cls in (
         LearningStrategy,
         CreativeAdStrategy,
         BusinessReportStrategy,
@@ -356,15 +368,19 @@ class SummaryVisualPlanner:
     @staticmethod
     def guidance(request: JobSpec, strategy: PromptStrategy) -> str:
         distribution = strategy.distribution
-        title_limit = f"at most {distribution.title_limit}"
-        caption_limit = f"at most {distribution.caption_limit}"
+        title_limit = f"at most {distribution.title_limit + 4}"
+        caption_limit = f"at most {distribution.caption_limit * 2}"
+        overview_title = SUMMARY_OVERVIEW_TITLES[request.language]
         return (
             f"Design for a 9:16 mobile frame with one dominant headline, strong contrast, consistent "
-            f"typography and spacing, and clear safe-zone placement. Use {title_limit} words in titles "
-            f"and {caption_limit} words in captions. Do not use dense paragraphs, excessive decoration, "
-            "or overlap text with a visual "
-            "focal point. Every visual_prompt must direct a concise, phone-readable 9:16 composition in "
-            f"{request.language_name} with subtitles left clear at the bottom."
+            f"typography and spacing, and clear safe-zone placement. Write every title, caption, "
+            f"highlight, bullet, and visual direction in {request.language_name}; translate English "
+            f"phrases instead of mixing source-language copy. Use {title_limit} words in titles and "
+            f"{caption_limit} words in captions when that length preserves the complete meaning. "
+            "Never cut a thought mid-clause just to satisfy brevity. Every visual_prompt must leave "
+            f"subtitles clear at the bottom. Scene 1 uses the exact localized header {overview_title!r} "
+            "and exactly three newline-separated bullets. Each bullet is a complete, human-readable "
+            "idea, normally 5-12 words. Scenes 2-4 expand the corresponding bullets in order."
         )
 
 
@@ -449,8 +465,7 @@ class PromptRunner:
             result: R | None = None
             try:
                 result, usage = self.llm.generate(
-                    prompt, task.schema, images=task.images, media=task.media,
-                    thinking=task.thinking, label=task.label
+                    prompt, task.schema, images=task.images, media=task.media, thinking=task.thinking, label=task.label
                 )
                 self.usage.append(usage)
                 task.validate(result)
@@ -506,9 +521,7 @@ class VisionPrompt(PromptTask[VisionResult]):
         ids = sorted(fact.i for fact in result.image_facts)
         expected = sorted(asset.index for asset in self.assets)
         if ids != expected:
-            raise ValueError(
-                f"Vision image index mismatch: expected {expected}, got {ids}"
-            )
+            raise ValueError(f"Vision image index mismatch: expected {expected}, got {ids}")
 
     def render(self):
         expected = [asset.index for asset in self.assets]
@@ -607,8 +620,7 @@ class KeyTakeawayExtractor(PromptTask[KeyTakeawayResult]):
 
     def validate(self, result):
         normalized = [
-            re.sub(r"\W+", " ", f"{idea.title} {idea.explanation}".casefold()).strip()
-            for idea in result.ideas
+            re.sub(r"\W+", " ", f"{idea.title} {idea.explanation}".casefold()).strip() for idea in result.ideas
         ]
         if len(set(normalized)) != len(normalized):
             raise ValueError("Key takeaways must be distinct and non-overlapping")
@@ -617,6 +629,21 @@ class KeyTakeawayExtractor(PromptTask[KeyTakeawayResult]):
                 raise ValueError(f"Key takeaway {idea.rank} has no supporting evidence")
             if not idea.title.strip() or not idea.explanation.strip() or not idea.highlight.strip():
                 raise ValueError(f"Key takeaway {idea.rank} is incomplete")
+            self._validate_visible_text(idea.title, f"takeaway {idea.rank} title")
+            self._validate_visible_text(idea.highlight, f"takeaway {idea.rank} highlight")
+            self._validate_visible_text(idea.explanation, f"takeaway {idea.rank} explanation")
+
+    def _validate_visible_text(self, text: str, label: str) -> None:
+        try:
+            validate_spoken_language(text, self.request.language)
+        except ValueError as error:
+            raise ValueError(f"{label} must be written in {self.request.language_name}") from error
+        if self.request.language == "vi" and re.search(
+            r"\b(?:key takeaways?|key ideas?|AI literacy|overview|insights?|summary)\b",
+            text,
+            re.IGNORECASE,
+        ):
+            raise ValueError(f"{label} contains untranslated English copy")
 
     def render(self):
         r, strategy = self.request, self.strategy
@@ -655,29 +682,60 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
             return None
         return SummaryPlan(enabled=False, language=self.request.language, scenes=[])
 
+    def _localized_takeaway_highlights(self) -> dict[int, str]:
+        highlights = {}
+        for idea in self.takeaways.ideas:
+            text = idea.highlight.strip()
+            try:
+                validate_spoken_language(text, self.request.language)
+            except ValueError:
+                continue
+            if self.request.language == "vi" and re.search(
+                r"\b(?:key takeaways?|key ideas?|AI literacy|overview|insights?|summary)\b",
+                text,
+                re.IGNORECASE,
+            ):
+                continue
+            highlights[idea.rank] = text
+        return highlights
+
     def repair(self, result: SummaryPlan, error: ValueError) -> SummaryPlan | None:
         del error
-        distribution = self.strategy.distribution
         repaired = False
-        for scene in result.scenes:
-            for field, limit in (
-                ("title", distribution.title_limit),
-                ("caption", distribution.caption_limit),
-            ):
-                text = getattr(scene, field)
-                words = text.split()
-                if len(words) <= limit:
-                    continue
-                trimmed = " ".join(words[:limit]).rstrip(" ,.;:!?-")
-                log.warning(
-                    "Summary scene %s %s repaired from %s to %s words after retries",
-                    scene.scene_number,
-                    field,
-                    len(words),
-                    len(trimmed.split()),
-                )
-                setattr(scene, field, trimmed)
+        overview_title = SUMMARY_OVERVIEW_TITLES[self.request.language]
+        if result.scenes:
+            overview = result.scenes[0]
+            if overview.title.strip() != overview_title:
+                overview.title = overview_title
                 repaired = True
+            if overview.highlight.strip() != overview_title:
+                overview.highlight = overview_title
+                repaired = True
+            bullets = bullet_lines(overview.caption)
+            if len(bullets) == 3:
+                ranked = self._localized_takeaway_highlights()
+                normalized_bullets = [ranked.get(rank, bullets[rank - 1]) for rank in (1, 2, 3)]
+                for rank, detail in enumerate(result.scenes[1:4], 1):
+                    expected = normalized_bullets[rank - 1]
+                    if detail.highlight.strip() != expected:
+                        log.warning(
+                            "Summary scene %s highlight aligned with overview bullet %s after retries",
+                            detail.scene_number,
+                            rank,
+                        )
+                        detail.highlight = expected
+                        repaired = True
+                normalized_caption = "\n".join(f"• {bullet}" for bullet in normalized_bullets)
+                if overview.caption != normalized_caption:
+                    overview.caption = normalized_caption
+                    repaired = True
+        if result.scenes and len(result.scenes[1:]) == 3:
+            bullets = bullet_lines(result.scenes[0].caption)
+            if len(bullets) == 3:
+                for detail, bullet in zip(result.scenes[1:4], bullets):
+                    if detail.highlight.strip() != bullet:
+                        detail.highlight = bullet
+                        repaired = True
         return result if repaired else None
 
     def validate(self, result):
@@ -692,19 +750,47 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
                 f"({self.request.language}), got {result.language!r}"
             )
         if result.enabled != self.request.summary_enabled:
-            raise ValueError(
-                f"Summary enabled state must match the request ({self.request.summary_enabled})"
-            )
+            raise ValueError(f"Summary enabled state must match the request ({self.request.summary_enabled})")
         if not result.enabled:
             return
         distribution = self.strategy.distribution
         minimum, maximum = distribution.duration_range
         supported_ranks = {idea.rank for idea in self.takeaways.ideas}
+        overview = result.scenes[0]
+        bullets = bullet_lines(overview.caption)
+        overview_title = SUMMARY_OVERVIEW_TITLES[self.request.language]
+        if overview.title.strip() != overview_title:
+            log.warning(
+                "Summary overview title normalized to %s for %s",
+                overview_title,
+                self.request.language,
+            )
+            overview.title = overview_title
+        if overview.highlight.strip() != overview_title:
+            overview.highlight = overview_title
+        if len(bullets) != 3:
+            raise ValueError("Summary scene 1 caption must contain exactly three bullet points")
+        ranked = self._localized_takeaway_highlights()
+        bullets = [ranked.get(rank, bullets[rank - 1]) for rank in (1, 2, 3)]
+        canonical_caption = "\n".join(f"• {bullet}" for bullet in bullets)
+        if overview.caption != canonical_caption:
+            log.warning("Summary overview bullets normalized from ranked takeaways")
+            overview.caption = canonical_caption
+        for detail in result.scenes[1:]:
+            expected_bullet = bullets[detail.scene_number - 2]
+            if detail.highlight.strip().casefold() != expected_bullet.casefold():
+                log.warning(
+                    "Summary scene %s highlight normalized from overview bullet %s",
+                    detail.scene_number,
+                    detail.scene_number - 1,
+                )
+                detail.highlight = expected_bullet
         for scene in result.scenes:
-            title_limit = distribution.title_limit
-            caption_limit = distribution.caption_limit
+            title_limit = distribution.title_limit + 4
+            caption_limit = distribution.caption_limit * 2
             title_words = len(scene.title.split())
-            caption_words = len(scene.caption.split())
+            visible_bullets = bullets if scene.scene_number == 1 else [scene.caption]
+            caption_words = max((len(item.split()) for item in visible_bullets), default=0)
             valid_title = title_words <= title_limit
             valid_caption = caption_words <= caption_limit
             if not valid_title:
@@ -719,6 +805,12 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
                     f"{self.request.distribution_type} word limit: "
                     f"{caption_words} words (maximum {caption_limit})"
                 )
+            if scene.scene_number == 1:
+                for bullet_index, bullet in enumerate(bullets, 1):
+                    if self.request.language in {"de", "en", "es", "fr", "id", "vi"} and len(bullet.split()) < 4:
+                        raise ValueError(
+                            f"Summary overview bullet {bullet_index} is a fragment; write a complete thought"
+                        )
             if not minimum <= scene.duration <= maximum:
                 raise ValueError(
                     f"Summary scene {scene.scene_number} duration {scene.duration:.1f}s is outside "
@@ -726,6 +818,29 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
                 )
             if not scene.visual_prompt.strip():
                 raise ValueError(f"Summary scene {scene.scene_number} has no visual direction")
+            for field_name, value in (
+                ("title", scene.title),
+                ("caption", scene.caption),
+                ("highlight", scene.highlight),
+                ("visual_prompt", scene.visual_prompt),
+            ):
+                values = bullet_lines(value) if field_name == "caption" else (value,)
+                try:
+                    for line in values:
+                        validate_spoken_language(line, self.request.language)
+                except ValueError as error:
+                    raise ValueError(
+                        f"Summary scene {scene.scene_number} {field_name} must be written in "
+                        f"{self.request.language_name}"
+                    ) from error
+                if self.request.language == "vi" and re.search(
+                    r"\b(?:key takeaways?|key ideas?|AI literacy|overview|insights?|summary)\b",
+                    value,
+                    re.IGNORECASE,
+                ):
+                    raise ValueError(
+                        f"Summary scene {scene.scene_number} {field_name} contains untranslated English copy"
+                    )
             fields = " ".join((scene.title, scene.caption, scene.highlight, scene.visual_prompt))
             protected_closing = {
                 self.request.source_metadata.final_title.strip().casefold(),
@@ -737,9 +852,7 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
                 or any(marker in fields.casefold() for marker in ("author:", "email:", "website:"))
                 or any(value and value in fields.casefold() for value in protected_closing)
             ):
-                raise ValueError(
-                    f"Summary scene {scene.scene_number} duplicates attribution or closing CTA content"
-                )
+                raise ValueError(f"Summary scene {scene.scene_number} duplicates attribution or closing CTA content")
             scene.narration = SummaryNarrationGenerator.normalize(
                 self.request,
                 scene.scene_number,
@@ -782,6 +895,7 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
             maximum_duration=f"{maximum:g}",
             visual_guidance=SummaryVisualPlanner.guidance(r, strategy),
             narration_guidance=SummaryNarrationGenerator.guidance(r, strategy),
+            language_name=r.language_name,
             takeaways=to_json(self.takeaways),
             content=to_json(self.content),
             narration=to_json(self.narration),
@@ -827,16 +941,12 @@ class SummaryRuntimeRepair(SummarySceneGenerator):
         for original, repaired in zip(self.summary.scenes, result.scenes):
             if original.scene_number not in affected:
                 if repaired != original:
-                    raise ValueError(
-                        f"Runtime repair changed unaffected summary scene {original.scene_number}"
-                    )
+                    raise ValueError(f"Runtime repair changed unaffected summary scene {original.scene_number}")
                 continue
             original_fields = original.model_dump(exclude={"narration"})
             repaired_fields = repaired.model_dump(exclude={"narration"})
             if repaired_fields != original_fields:
-                raise ValueError(
-                    f"Runtime repair changed presentation metadata for scene {original.scene_number}"
-                )
+                raise ValueError(f"Runtime repair changed presentation metadata for scene {original.scene_number}")
 
 
 class NarrationPrompt(PromptTask[NarrationPlan]):
@@ -850,6 +960,12 @@ class NarrationPrompt(PromptTask[NarrationPlan]):
         vision: VisionResult | None = None,
     ):
         super().__init__(request, settings)
+        maximum_explanations = self.strategy.distribution.segment_range[1] - 1
+        if len(request.images) > maximum_explanations:
+            raise ValueError(
+                f"{request.distribution_type} supports at most {maximum_explanations} "
+                f"input images, got {len(request.images)}"
+            )
         self.content, self.vision = content, vision
 
     def validate(self, result):
@@ -865,38 +981,18 @@ class NarrationPrompt(PromptTask[NarrationPlan]):
                 f"Narration language must be {self.request.language_name} "
                 f"({self.request.language}), got {result.language!r}"
             )
-        exact_segments = len(self.request.images) + 1 if self.request.images else None
-        if exact_segments is not None and len(result.segments) != exact_segments:
-            raise ValueError(
-                f"Narration must have {exact_segments} segments: one opening plus one "
-                f"explanation for each of {len(self.request.images)} input image(s)"
-            )
-        if exact_segments is None and not minimum <= len(result.segments) <= maximum:
-            raise ValueError(
-                f"Narration should have {minimum}-{maximum} segments, got {len(result.segments)}"
-            )
-        if exact_segments is not None and not minimum <= len(result.segments) <= maximum:
-            raise ValueError(
-                f"The requested image count requires {exact_segments} editorial segments, "
-                f"outside the {minimum}-{maximum} accepted range for {self.request.distribution_type}"
-            )
-        if [segment.segment_id for segment in result.segments] != list(
-            range(1, len(result.segments) + 1)
-        ):
+        if not minimum <= len(result.segments) <= maximum:
+            raise ValueError(f"Narration should have {minimum}-{maximum} segments, got {len(result.segments)}")
+        if [segment.segment_id for segment in result.segments] != list(range(1, len(result.segments) + 1)):
             raise ValueError("Narration segment IDs must be sequential from 1")
         if any(not segment.narration.strip() for segment in result.segments):
             raise ValueError("Empty narration segment")
         if self.request.images:
             if result.segments[0].source_image_index is not None:
                 raise ValueError("Narration opening segment must not reference a source image")
-            detail_indices = [
-                segment.source_image_index
-                for segment in result.segments[1:]
-            ]
+            detail_indices = [segment.source_image_index for segment in result.segments[1:]]
             expected_indices = list(range(len(self.request.images)))
-            if sorted(
-                index for index in detail_indices if isinstance(index, int)
-            ) != expected_indices:
+            if sorted(index for index in detail_indices if isinstance(index, int)) != expected_indices:
                 raise ValueError(
                     "Narration detail segments must assign every input image exactly once; "
                     f"expected indices {expected_indices}, got {detail_indices}"
@@ -917,21 +1013,27 @@ class NarrationPrompt(PromptTask[NarrationPlan]):
                 )
         if result.segments and result.segments[0].purpose != "hook":
             raise ValueError("Narration segment 1 must have purpose=hook")
+        if any(segment.purpose == "hook" for segment in result.segments[1:]):
+            raise ValueError("Only narration segment 1 can have purpose=hook")
 
     def render(self):
         r, strategy = self.request, self.strategy
         distribution = strategy.distribution
+        minimum_explanations = distribution.segment_range[0] - 1
+        maximum_explanations = distribution.segment_range[1] - 1
         opening = (
             "\nOpening contract: Segment 1 must last at least five seconds, earn attention immediately, "
-            f"and use the purpose \"hook\". {strategy.content.opening}"
-            if strategy.content.opening else ""
+            f'and use the purpose "hook". {strategy.content.opening}'
+            if strategy.content.opening
+            else ""
         )
         segment_instruction = (
-            f"Create exactly {len(r.images) + 1} coherent segments: segment one is the opening hook, "
-            f"then create exactly one explanation segment for each of the {len(r.images)} input "
-            "images. Set segment one's source_image_index to null. For every detail segment, set "
-            "source_image_index to the one input image that its narration explains, and use every "
-            "image index exactly once. Assign by visible evidence, not alphabetical file order."
+            f"Create {distribution.target_segments} coherent segments: exactly one opening hook and "
+            f"{minimum_explanations}-{maximum_explanations} explanation scenes. Set segment one's "
+            "source_image_index to null. Use every supplied image exactly once across explanation "
+            "scenes by assigning its index to the narration segment that explains it. For additional "
+            "explanation scenes without a source image, set source_image_index to null and present a "
+            "self-contained text-card idea. Assign images by visible evidence, not file order."
             if r.images
             else f"Create {distribution.target_segments} coherent segments."
         )
@@ -983,21 +1085,19 @@ class VisualPlanPrompt(PromptTask[VisualPlan]):
         if not self.assets or len(result.scenes) != len(self.narration.segments):
             return None
         expected_images = list(range(len(self.assets)))
-        narration_images = [
-            segment.source_image_index
-            for segment in self.narration.segments[1:]
-        ]
-        if (
-            any(not isinstance(index, int) for index in narration_images)
-            or sorted(index for index in narration_images if isinstance(index, int))
-            != expected_images
-        ):
+        narration_images = [segment.source_image_index for segment in self.narration.segments[1:]]
+        if sorted(index for index in narration_images if isinstance(index, int)) != expected_images:
             return None
 
         repaired = result.model_copy(deep=True)
         changed = False
         for scene, image_index in zip(repaired.scenes[1:], narration_images):
-            if scene.visual_type != "image" or scene.image_index != image_index:
+            if image_index is None:
+                if scene.visual_type != "text_card" or scene.image_index is not None:
+                    scene.visual_type = "text_card"
+                    scene.image_index = None
+                    changed = True
+            elif scene.visual_type != "image" or scene.image_index != image_index:
                 scene.visual_type = "image"
                 scene.image_index = image_index
                 changed = True
@@ -1010,20 +1110,24 @@ class VisualPlanPrompt(PromptTask[VisualPlan]):
         return None
 
     def validate(self, result):
-        if [scene.segment_id for scene in result.scenes] != [
-            segment.segment_id for segment in self.narration.segments
-        ]:
+        if [scene.segment_id for scene in result.scenes] != [segment.segment_id for segment in self.narration.segments]:
             raise ValueError("Visual plan must map one-to-one to narration segments")
         if result.scenes:
             opening = result.scenes[0]
             if opening.visual_type != "text_card" or opening.image_index is not None:
                 raise ValueError(
-                    "Every video must begin with a text-only hook scene; "
-                    "scene 1 cannot use a source image"
+                    "Every video must begin with a text-only hook scene; scene 1 cannot use a source image"
                 )
             generic = {
-                "hook", "introduction", "intro", "video", "welcome",
-                "mở đầu", "phần mở đầu", "giới thiệu", "nội dung",
+                "hook",
+                "introduction",
+                "intro",
+                "video",
+                "welcome",
+                "mở đầu",
+                "phần mở đầu",
+                "giới thiệu",
+                "nội dung",
             }
             if opening.title.strip().casefold() in generic:
                 raise ValueError("The opening hook title is generic and has no human meaning")
@@ -1040,17 +1144,14 @@ class VisualPlanPrompt(PromptTask[VisualPlan]):
                 or re.search(r"https?://", fields, re.IGNORECASE)
             ):
                 raise ValueError(
-                    f"Segment {scene.segment_id} duplicates author attribution; "
-                    "leave source credits for the renderer"
+                    f"Segment {scene.segment_id} duplicates author attribution; leave source credits for the renderer"
                 )
             if scene.visual_type == "text_card":
                 scene.image_index = None
             elif scene.image_index is None or not 0 <= scene.image_index < len(self.assets):
                 raise ValueError(f"Invalid image index in segment {scene.segment_id}")
             if len(scene.visual_reason.strip()) < 20:
-                raise ValueError(
-                    f"Segment {scene.segment_id} must explain how its visual supports the narration"
-                )
+                raise ValueError(f"Segment {scene.segment_id} must explain how its visual supports the narration")
 
         image_scenes = [scene for scene in result.scenes if scene.visual_type == "image"]
         if self.assets:
@@ -1065,25 +1166,25 @@ class VisualPlanPrompt(PromptTask[VisualPlan]):
                     "Visual plan must assign every supplied image exactly once "
                     f"across the detail scenes; expected {expected_images}, got {actual_images}"
                 )
-            expected_narration_images = [
-                segment.source_image_index
-                for segment in self.narration.segments[1:]
-            ]
-            if all(isinstance(index, int) for index in expected_narration_images):
-                if actual_images != expected_narration_images:
+            expected_narration_images = [segment.source_image_index for segment in self.narration.segments[1:]]
+            paired_images = []
+            for scene, image_index in zip(result.scenes[1:], expected_narration_images):
+                if image_index is None:
+                    if scene.visual_type != "text_card" or scene.image_index is not None:
+                        raise ValueError(
+                            f"Scene {scene.segment_id} must be a text card because its narration has no source image"
+                        )
+                    continue
+                paired_images.append(image_index)
+                if scene.visual_type != "image" or scene.image_index != image_index:
                     raise ValueError(
                         "Visual image assignment must match narration source_image_index values; "
-                        f"expected {expected_narration_images}, got {actual_images}"
+                        f"expected {paired_images}, got {actual_images}"
                     )
-            facts_by_index = {
-                fact.i: " ".join(fact.readable_text + fact.evidence)
-                for fact in self.vision.image_facts
-            }
+            facts_by_index = {fact.i: " ".join(fact.readable_text + fact.evidence) for fact in self.vision.image_facts}
             for scene in image_scenes:
                 assert scene.image_index is not None
-                anchors = self._distinct_numeric_anchors(
-                    f"{scene.title} {scene.caption} {scene.highlight}"
-                )
+                anchors = self._distinct_numeric_anchors(f"{scene.title} {scene.caption} {scene.highlight}")
                 if not anchors:
                     continue
                 selected = facts_by_index.get(scene.image_index, "")
@@ -1093,17 +1194,12 @@ class VisualPlanPrompt(PromptTask[VisualPlan]):
                     for index, evidence in facts_by_index.items()
                 }
                 best = max(
-                    (
-                        (len(supported), index, supported)
-                        for index, supported in support_by_image.items()
-                    ),
+                    ((len(supported), index, supported) for index, supported in support_by_image.items()),
                     default=(0, -1, set()),
                 )
                 if best[0] > len(selected_has):
                     matching_images = sorted(
-                        index
-                        for index, supported in support_by_image.items()
-                        if len(supported) == best[0]
+                        index for index, supported in support_by_image.items() if len(supported) == best[0]
                     )
                     raise ValueError(
                         f"Scene {scene.segment_id} contains numeric evidence {sorted(anchors)} "
@@ -1116,26 +1212,23 @@ class VisualPlanPrompt(PromptTask[VisualPlan]):
     @staticmethod
     def _distinct_numeric_anchors(text: str) -> set[str]:
         """Return figures that are specific enough to verify image/scene alignment."""
-        return {
-            match.group()
-            for match in re.finditer(r"(?<!\d)\d{2,}(?:[.,]\d+)?%?(?!\d)", text)
-        }
+        return {match.group() for match in re.finditer(r"(?<!\d)\d{2,}(?:[.,]\d+)?%?(?!\d)", text)}
 
     def render(self):
         strategy = self.strategy
-        narration_images = [
-            segment.source_image_index
-            for segment in self.narration.segments[1:]
-        ]
+        narration_images = [segment.source_image_index for segment in self.narration.segments[1:]]
         image_binding_instruction = (
-            "For every detail scene, visual_type MUST be \"image\" and image_index MUST use this "
-            f"segment-ordered mapping: {narration_images}. A detail scene MUST NOT be text_card."
-            if self.assets else ""
+            "For each integer in this segment-ordered mapping, visual_type MUST be image and "
+            f"image_index MUST match: {narration_images}. Each null mapping MUST be a text_card "
+            "with image_index null."
+            if self.assets
+            else ""
         )
         opening = (
             "\nOpening contract: Scene 1 must be a clear text-only card lasting at least five seconds. "
             f"{strategy.content.opening}"
-            if strategy.content.opening else ""
+            if strategy.content.opening
+            else ""
         )
         return render_prompt(
             "visual_plan.txt",

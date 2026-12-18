@@ -20,7 +20,7 @@ from video_pipeline.visuals import (
 
 def test_wide_image_is_contained_not_cropped(tmp_path):
     image = Image.new("RGB", (1600, 900), "white")
-    image.paste((255, 0, 0), (0, 0, 100, 900))   # left edge marker
+    image.paste((255, 0, 0), (0, 0, 100, 900))  # left edge marker
     image.paste((0, 0, 255), (1500, 0, 1600, 900))
     image.save(tmp_path / "wide.png")
     settings = Settings(width=540, height=960, supersample=1)
@@ -68,14 +68,8 @@ def test_long_vietnamese_detail_text_stays_in_title_zone():
         segment_id=2,
         visual_type="image",
         image_index=0,
-        title=(
-            "Bảy trong mười kỹ năng hàng đầu là phi kỹ thuật và con người "
-            "vẫn giữ vai trò trung tâm"
-        ),
-        caption=(
-            "AI literacy phải đi cùng tư duy phản biện, khả năng thích nghi "
-            "và hợp tác để tạo giá trị bền vững."
-        ),
+        title=("Bảy trong mười kỹ năng hàng đầu là phi kỹ thuật và con người vẫn giữ vai trò trung tâm"),
+        caption=("AI literacy phải đi cùng tư duy phản biện, khả năng thích nghi và hợp tác để tạo giá trị bền vững."),
         highlight="phi kỹ thuật",
         motion="static",
         visual_reason="Long translated text must fit without covering the source image.",
@@ -132,9 +126,9 @@ def test_rendered_detail_video_frame_preserves_chart_edges(tmp_path):
         SourceMetadata.load(),
     ).render(scene, [asset], 20, 2, tmp_path)
     frame_path = tmp_path / "frame.png"
-    ffmpeg.run([
-        "-ss", "1", "-i", str(video), "-frames:v", "1", "-y", str(frame_path)
-    ], label="extract detail regression frame")
+    ffmpeg.run(
+        ["-ss", "1", "-i", str(video), "-frames:v", "1", "-y", str(frame_path)], label="extract detail regression frame"
+    )
     frame = Image.open(frame_path).convert("RGB").resize((108, 192))
     pixels = list(frame.get_flattened_data())
 
@@ -194,7 +188,10 @@ def test_card_layout_preserves_full_long_title():
     draw = ImageDraw.Draw(Image.new("RGB", composer.size))
 
     blocks, _, _, scale = composer._card_layout(
-        draw, scene, int(settings.width * 0.8), int(settings.height * 0.54),
+        draw,
+        scene,
+        int(settings.width * 0.8),
+        int(settings.height * 0.54),
         min(settings.height, settings.width * 16 // 9),
     )
 
@@ -220,6 +217,43 @@ def test_mobile_summary_card_keeps_text_out_of_subtitle_zone():
     overlay = composer.card_overlay(scene)
 
     assert overlay.getbbox() is not None
+    assert overlay.getbbox()[3] <= int(settings.height * 0.64)
+
+
+def test_key_takeaways_card_renders_three_separate_bullet_rows():
+    settings = Settings(width=270, height=480, supersample=1)
+    composer = FrameComposer(settings, FontProvider("en"))
+    scene = VisualScene(
+        segment_id=4,
+        visual_type="text_card",
+        image_index=None,
+        title="Key Takeaways",
+        caption=(
+            "• Unified customer context improves decisions\n"
+            "• Shared context supports consistent customer decisions\n"
+            "• A trusted profile provides a practical starting point"
+        ),
+        highlight="Key Takeaways",
+        motion="static",
+        visual_reason="Overview of the three supported summary ideas.",
+    )
+
+    overlay = composer.card_overlay(scene)
+    row_top = int(settings.height * 0.25)
+    row_height = int(settings.height * 0.115)
+
+    assert all(
+        overlay.crop(
+            (
+                0,
+                row_top + index * row_height,
+                settings.width,
+                row_top + (index + 1) * row_height,
+            )
+        ).getbbox()
+        is not None
+        for index in range(3)
+    )
     assert overlay.getbbox()[3] <= int(settings.height * 0.64)
 
 

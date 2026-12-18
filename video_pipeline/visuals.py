@@ -1,4 +1,5 @@
 """Image preparation, text overlays, camera motion and per-scene rendering."""
+
 from __future__ import annotations
 
 import logging
@@ -17,7 +18,7 @@ from .config import SUPPORTED_EXTENSIONS, Settings
 from .jobs import SourceMetadata
 from .media import FFmpeg
 from .models import ImageAsset, ImageContentType, VisualScene
-from .text import wrap
+from .text import bullet_lines, wrap
 
 log: logging.Logger = logging.getLogger(__name__)
 CARD_TOP, CARD_BOTTOM = (18, 22, 30), (32, 42, 62)
@@ -54,10 +55,7 @@ class ImageLibrary:
     def load(self, input_dir: Path, work_dir: Path) -> list[ImageAsset]:
         files = self._source_files(input_dir)
         work_dir.mkdir(parents=True, exist_ok=True)
-        assets = [
-            self._normalize(source, index, work_dir)
-            for index, source in enumerate(files)
-        ]
+        assets = [self._normalize(source, index, work_dir) for index, source in enumerate(files)]
         if not assets:
             log.warning("No images supplied: visuals will be concept cards only")
         return assets
@@ -66,11 +64,7 @@ class ImageLibrary:
         if not input_dir.is_dir():
             raise FileNotFoundError(f"Input directory not found: {input_dir}")
         files = sorted(
-            (
-                path
-                for path in input_dir.iterdir()
-                if path.is_file() and path.suffix.lower() in SUPPORTED_EXTENSIONS
-            ),
+            (path for path in input_dir.iterdir() if path.is_file() and path.suffix.lower() in SUPPORTED_EXTENSIONS),
             key=natural_key,
         )
         if len(files) > self.settings.max_images:
@@ -173,24 +167,33 @@ class FontProvider:
         found = [(self.override, 0)] if self.override else []
         if self.language in self._CJK_INDEX:
             index = self._CJK_INDEX[self.language]
-            found += [(f"/usr/share/fonts/opentype/noto/NotoSansCJK-{weight}.ttc", index),
-                      ("/System/Library/Fonts/PingFang.ttc", 0), ("C:/Windows/Fonts/msyh.ttc", 0)]
+            found += [
+                (f"/usr/share/fonts/opentype/noto/NotoSansCJK-{weight}.ttc", index),
+                ("/System/Library/Fonts/PingFang.ttc", 0),
+                ("C:/Windows/Fonts/msyh.ttc", 0),
+            ]
         if self.language == "th":
-            found += [(f"/usr/share/fonts/truetype/noto/NotoSansThai-{weight}.ttf", 0),
-                      ("/usr/share/fonts/truetype/tlwg/Garuda-Bold.ttf", 0), ("C:/Windows/Fonts/leelawui.ttf", 0)]
+            found += [
+                (f"/usr/share/fonts/truetype/noto/NotoSansThai-{weight}.ttf", 0),
+                ("/usr/share/fonts/truetype/tlwg/Garuda-Bold.ttf", 0),
+                ("C:/Windows/Fonts/leelawui.ttf", 0),
+            ]
         dejavu = "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
-        return found + [(f"/usr/share/fonts/truetype/dejavu/{dejavu}", 0),
-                        (f"/usr/share/fonts/truetype/noto/NotoSans-{weight}.ttf", 0),
-                        ("/System/Library/Fonts/Supplemental/Arial Unicode.ttf", 0),
-                        ("C:/Windows/Fonts/arial.ttf", 0)]
+        return found + [
+            (f"/usr/share/fonts/truetype/dejavu/{dejavu}", 0),
+            (f"/usr/share/fonts/truetype/noto/NotoSans-{weight}.ttf", 0),
+            ("/System/Library/Fonts/Supplemental/Arial Unicode.ttf", 0),
+            ("C:/Windows/Fonts/arial.ttf", 0),
+        ]
 
     def system_match(self) -> list[tuple[str, int]]:
         """Ask fontconfig for any installed font covering this language."""
         if not shutil.which("fc-match"):
             return []
         lang = "zh-cn" if self.language == "zh" else self.language
-        out = subprocess.run(["fc-match", "-f", "%{file}\n%{index}", f"sans:lang={lang}:weight=bold"],
-                             capture_output=True, text=True).stdout.split("\n")
+        out = subprocess.run(
+            ["fc-match", "-f", "%{file}\n%{index}", f"sans:lang={lang}:weight=bold"], capture_output=True, text=True
+        ).stdout.split("\n")
         return [(out[0], int(out[1]))] if len(out) == 2 and out[0] else []
 
     def supports(self, font: ImageFont.FreeTypeFont) -> bool:
@@ -208,8 +211,9 @@ class FontProvider:
                     font = ImageFont.truetype(path, size, index=index)
                     if self.supports(font):
                         return font
-        raise RuntimeError(f"No installed font can draw {self.language!r} text. "
-                           "Install a Noto font for it or set CARD_FONT_PATH.")
+        raise RuntimeError(
+            f"No installed font can draw {self.language!r} text. Install a Noto font for it or set CARD_FONT_PATH."
+        )
 
 
 class Typography:
@@ -281,9 +285,7 @@ class Typography:
             if size == min_size:
                 break
             size = max(min_size, size - 2)
-        raise ValueError(
-            "Closing scene text cannot fit the safe area; shorten the final title or call to action"
-        )
+        raise ValueError("Closing scene text cannot fit the safe area; shorten the final title or call to action")
 
     def card_layout(
         self,
@@ -319,17 +321,13 @@ class Typography:
                 return blocks, gap, height, scale
             if scale <= 0.3:
                 raise ValueError(
-                    "Scene text cannot fit the title-card safe area; "
-                    "shorten the title, highlight, or caption"
+                    "Scene text cannot fit the title-card safe area; shorten the title, highlight, or caption"
                 )
             scale = max(0.3, scale - 0.05)
 
     @staticmethod
     def _blocks_height(blocks: Sequence[TextBlock], gap: int) -> int:
-        line_height = [
-            len(lines) * max(1, int(font.size * 1.2))
-            for lines, font, _ in blocks
-        ]
+        line_height = [len(lines) * max(1, int(font.size * 1.2)) for lines, font, _ in blocks]
         return sum(line_height) + max(0, len(blocks) - 1) * gap
 
 
@@ -473,8 +471,9 @@ class FrameComposer:
             text = self._lines(draw, scene.highlight, font, w - 2 * margin - 24, 1)
             if text:
                 box = draw.textbbox((margin + 12, y), text[0], font=font)
-                draw.rounded_rectangle((margin, box[1] - 10, box[2] + 12, box[3] + 10), radius=12,
-                                       fill=(255, 255, 255, 40))
+                draw.rounded_rectangle(
+                    (margin, box[1] - 10, box[2] + 12, box[3] + 10), radius=12, fill=(255, 255, 255, 40)
+                )
                 draw.text((margin + 12, y), text[0], font=font, fill=(255, 230, 130, 255))
                 y = box[3] + int(unit * 0.012)
         for text, size, bold, color, lines in (
@@ -493,23 +492,88 @@ class FrameComposer:
         return overlay
 
     def card_overlay(self, scene: VisualScene) -> Image.Image:
+        caption_lines = [line.strip() for line in scene.caption.splitlines() if line.strip()]
+        if len(caption_lines) == 3 and all(line[:1] in {"•", "-", "*"} for line in caption_lines):
+            return self.summary_overview_overlay(scene)
+
         w, h = self.size
         unit = min(h, w * 16 // 9)
         overlay = Image.new("RGBA", self.size, (0, 0, 0, 0))
         draw = ImageDraw.Draw(overlay)
         margin = int(w * 0.10)
         top, bottom = int(h * 0.10), int(h * 0.64)
-        blocks, gap, height, _ = self._card_layout(
-            draw, scene, w - 2 * margin, bottom - top, unit
-        )
+        blocks, gap, height, _ = self._card_layout(draw, scene, w - 2 * margin, bottom - top, unit)
         y = top + max(0, (bottom - top - height) // 2)
-        draw.rectangle((margin, y - max(6, gap // 2), margin + int(w * 0.12),
-                        y - max(6, gap // 2) + max(3, h // 240)),
-                       fill=(255, 210, 110, 255))
+        draw.rectangle(
+            (margin, y - max(6, gap // 2), margin + int(w * 0.12), y - max(6, gap // 2) + max(3, h // 240)),
+            fill=(255, 210, 110, 255),
+        )
         for index, (lines, font, color) in enumerate(blocks):
             y = self._block(draw, lines, font, margin, y, color, leading=1.2)
             if index < len(blocks) - 1:
                 y += gap
+        return overlay
+
+    def summary_overview_overlay(self, scene: VisualScene) -> Image.Image:
+        """Render the summary overview as one header and three distinct bullet rows."""
+        w, h = self.size
+        unit = min(h, w * 16 // 9)
+        margin = int(w * 0.10)
+        overlay = Image.new("RGBA", self.size, (0, 0, 0, 0))
+        draw = ImageDraw.Draw(overlay)
+        bullets = bullet_lines(scene.caption)
+        if len(bullets) != 3:
+            raise ValueError("Key Takeaways overview requires exactly three bullets")
+
+        header_font = self.fonts.get(max(18, int(unit * 0.050)))
+        header_y = int(h * 0.12)
+        header_width = draw.textlength(scene.title, font=header_font)
+        draw.text(
+            ((w - int(header_width)) // 2, header_y),
+            scene.title,
+            font=header_font,
+            fill="white",
+            stroke_width=2,
+            stroke_fill=(0, 0, 0, 180),
+        )
+
+        row_top = int(h * 0.25)
+        row_height = int(h * 0.115)
+        bullet_size = max(4, int(unit * 0.009))
+        text_x = margin + bullet_size * 4
+        max_width = w - margin - text_x
+        for index, text in enumerate(bullets):
+            y = row_top + index * row_height
+            lines, font = self.typography.fit_lines(
+                draw,
+                text,
+                max_width,
+                2,
+                row_height - int(unit * 0.02),
+                max(13, int(unit * 0.027)),
+                12,
+                bold=False,
+                leading=1.25,
+            )
+            center_y = y + min(row_height // 2, int(font.size * 0.7))
+            draw.ellipse(
+                (
+                    margin,
+                    center_y - bullet_size,
+                    margin + bullet_size * 2,
+                    center_y + bullet_size,
+                ),
+                fill=(255, 210, 110, 255),
+            )
+            self._block(
+                draw,
+                lines,
+                font,
+                text_x,
+                y,
+                (235, 240, 245, 255),
+                leading=1.25,
+            )
         return overlay
 
     def opening_credit(self, overlay: Image.Image, metadata: SourceMetadata) -> Image.Image:
@@ -594,8 +658,7 @@ class FrameComposer:
         rule_y = title_y + int(unit * 0.025)
         rule_width = int(w * 0.14)
         draw.rounded_rectangle(
-            ((w - rule_width) // 2, rule_y,
-             (w + rule_width) // 2, rule_y + max(3, h // 300)),
+            ((w - rule_width) // 2, rule_y, (w + rule_width) // 2, rule_y + max(3, h // 300)),
             radius=max(2, h // 600),
             fill=(255, 210, 110, 255),
         )
@@ -638,6 +701,7 @@ class FrameComposer:
 @dataclass(frozen=True)
 class Motion:
     """Applies supported camera motion to a composed frame."""
+
     """zoompan expressions; `{p}` is eased progress 0..1 spanning the whole scene."""
     zoom: str = "1"
     x: str = "iw/2-iw/zoom/2"
@@ -734,11 +798,7 @@ class SceneRenderer:
                 asset.path,
                 asset.content_type,
             )
-            motion = (
-                MOTIONS["static"]
-                if asset.content_type != "photography"
-                else MOTIONS[scene.motion]
-            )
+            motion = MOTIONS["static"] if asset.content_type != "photography" else MOTIONS[scene.motion]
             overlay = self.composer.title_overlay(scene)
         else:
             background = self.composer.card_background()
@@ -814,14 +874,8 @@ class SceneRenderer:
         if composition.motion is None:
             background = f"scale={s.width}:{s.height},setsar=1"
         else:
-            background = (
-                f"{composition.motion.filter(frames, s.width, s.height, s.fps)},setsar=1"
-            )
+            background = f"{composition.motion.filter(frames, s.width, s.height, s.fps)},setsar=1"
         fade = ""
         if fade_overlay and s.overlay_fade > 0:
             fade = f",fade=t=in:st=0:d={s.overlay_fade}:alpha=1"
-        return (
-            f"[0:v]{background}[bg];"
-            f"[1:v]format=rgba{fade}[fg];"
-            "[bg][fg]overlay=0:0:format=auto,format=yuv420p[v]"
-        )
+        return f"[0:v]{background}[bg];[1:v]format=rgba{fade}[fg];[bg][fg]overlay=0:0:format=auto,format=yuv420p[v]"

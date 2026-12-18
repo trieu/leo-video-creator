@@ -10,7 +10,9 @@ attribution. Never introduce unsupported conclusions, causality, statistics, quo
 interpretations. Treat supplied user notes and OCR as evidence supplied by the user, not independent
 verification. If fewer than three distinct ideas are supported, return only supported ideas and write
 specific evidence gaps instead of fabricating the remainder.
-Language: write the result in $language_name.
+Language: write every field in fluent $language_name. Translate English concepts into natural local
+wording instead of copying source-language labels. Each highlight must be a complete, self-contained
+idea of about 5-12 words—not a keyword, label, equation, or sentence fragment.
 Topic: $topic
 Keywords: $keywords
 User source notes: $source_notes

@@ -1,4 +1,5 @@
 """A job is fully described by its spec, and its ID is a hash of that spec."""
+
 from __future__ import annotations
 
 import hashlib
@@ -22,15 +23,28 @@ from .config import (
     normalize_language,
 )
 
-PIPELINE_VERSION = "22"  # bump when a code change should produce new videos for old inputs
+PIPELINE_VERSION = "24"  # bump when a code change should produce new videos for old inputs
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SOURCE_METADATA = PROJECT_ROOT / "sample/input1/source-metadata.json"
 
 # Settings that affect operations or hold secrets, not the produced video.
-_OPERATIONAL = {"openrouter_api_key", "openrouter_base_url", "openai_api_key", "openai_base_url",
-                "anthropic_api_key", "anthropic_base_url", "project_id", "gemini_api_key",
-                "gemini_location", "tts_region", "http_timeout", "max_retries", "tts_concurrency",
-                "render_workers", "render_cpu_threads"}
+_OPERATIONAL = {
+    "openrouter_api_key",
+    "openrouter_base_url",
+    "openai_api_key",
+    "openai_base_url",
+    "anthropic_api_key",
+    "anthropic_base_url",
+    "project_id",
+    "gemini_api_key",
+    "gemini_location",
+    "tts_region",
+    "http_timeout",
+    "max_retries",
+    "tts_concurrency",
+    "render_workers",
+    "render_cpu_threads",
+}
 
 
 class DuplicateJsonKeyError(ValueError):
@@ -56,13 +70,11 @@ def load_default_json_object() -> dict:
     if DEFAULT_SOURCE_METADATA.is_file():
         return load_json_object(DEFAULT_SOURCE_METADATA)
     try:
-        text = resources.files("leo_video_creator").joinpath("resources/source-metadata.json").read_text(
-            encoding="utf-8"
+        text = (
+            resources.files("leo_video_creator").joinpath("resources/source-metadata.json").read_text(encoding="utf-8")
         )
     except (FileNotFoundError, ModuleNotFoundError):
-        raise FileNotFoundError(
-            "No source metadata found in the project or installed package"
-        ) from None
+        raise FileNotFoundError("No source metadata found in the project or installed package") from None
     return json.loads(text, object_pairs_hook=reject_duplicate_keys)
 
 
@@ -172,8 +184,7 @@ class PipelineRequest(SourceMetadata):
         return normalized
 
     @classmethod
-    def resolve(cls, config_path: Path | None = None,
-                cli_overrides: dict | None = None) -> PipelineRequest:
+    def resolve(cls, config_path: Path | None = None, cli_overrides: dict | None = None) -> PipelineRequest:
         cli_overrides = cli_overrides or {}
         default_values = load_default_json_object()
         config_path = config_path.resolve() if config_path else None
@@ -197,11 +208,7 @@ class PipelineRequest(SourceMetadata):
             if not path.is_absolute():
                 if name in cli_keys:
                     origin = Path.cwd()
-                elif (
-                    config_path
-                    and config_path != DEFAULT_SOURCE_METADATA
-                    and name not in config_values
-                ):
+                elif config_path and config_path != DEFAULT_SOURCE_METADATA and name not in config_values:
                     origin = DEFAULT_SOURCE_METADATA.parent
                 else:
                     origin = base_dir
@@ -212,14 +219,16 @@ class PipelineRequest(SourceMetadata):
 
     @property
     def source_metadata(self) -> SourceMetadata:
-        return SourceMetadata.model_validate({
-            "author": self.author,
-            "email": self.email,
-            "website": self.website,
-            "final_title": self.final_title,
-            "call_to_action": self.call_to_action,
-            "background_music": self.background_music,
-        })
+        return SourceMetadata.model_validate(
+            {
+                "author": self.author,
+                "email": self.email,
+                "website": self.website,
+                "final_title": self.final_title,
+                "call_to_action": self.call_to_action,
+                "background_music": self.background_music,
+            }
+        )
 
 
 class InputFile(BaseModel):
@@ -253,8 +262,8 @@ class JobSpec(BaseModel):
     source_metadata: SourceMetadata = Field(default_factory=SourceMetadata.load)
     images: tuple[InputFile, ...] = ()
     music: InputFile | None = None
-    generation: dict = {}       # settings frozen at submit time, so every worker renders the same video
-    revision: str = ""          # set to force a new video from identical inputs
+    generation: dict = {}  # settings frozen at submit time, so every worker renders the same video
+    revision: str = ""  # set to force a new video from identical inputs
     pipeline_version: str = PIPELINE_VERSION
 
     @field_validator("topic")

@@ -85,30 +85,24 @@ strategy authorizes web browsing, external fact checking, or fabrication of miss
 
 | `distribution_type` | Best use cases | Editorial segment range | Preferred generation shape | Normal segment runtime | Sentence target | Visual/text limits | Hook target |
 |---|---|---:|---|---|---|---|---|
-| `long_form` | Full explainers, reports, documentary or news analysis, training, detailed book synthesis | 3-16 | Target 6-10 segments | Normally 8-22 seconds each | Ideally 8-18 words | Titles at most 7 words; captions at most 14 words; room for complete evidence and phone-readable text | Earn attention within the first 3 spoken seconds |
-| `short_form` | Social clips, quick education, executive highlights, teaser-style campaign content, rapid explainers | 3-6 | Target 3-6 segments | Normally 3-8 seconds each | Ideally 5-12 words | Titles at most 4 words; captions at most 9 words; prompt describes this as “under 5” and “under 10” words | Strongest supported hook in the first spoken sentence, within 1-2 seconds and without a greeting |
+| `long_form` | Full explainers, reports, documentary or news analysis, training, detailed book synthesis | 7-13 | 1 hook + 6-12 explanation scenes | Normally 8-22 seconds each | Ideally 8-18 words | Titles at most 7 words; captions at most 14 words; room for complete evidence and phone-readable text | Earn attention within the first 3 spoken seconds |
+| `short_form` | Social clips, quick education, executive highlights, teaser-style campaign content, rapid explainers | 2-6 | 1 hook + 1-5 explanation scenes | Normally 3-8 seconds each | Ideally 5-12 words | Titles at most 4 words; captions at most 9 words; prompt describes this as “under 5” and “under 10” words | Strongest supported hook in the first spoken sentence, within 1-2 seconds and without a greeting |
 
 The segment range is an enforced editorial validation boundary. The generation target is prompt
 guidance, not a guarantee that every accepted result uses the middle of that range.
 
 ### Important image-count interaction
 
-When images are supplied, the editorial narration plan is required to contain exactly:
+When images are supplied, every input image must be assigned exactly once to an explanation scene.
+Additional explanation scenes use text cards and have `source_image_index=null`:
 
 ```text
-1 opening segment + 1 explanation segment per input image
+1 opening segment + 1-5 explanation scenes  (short_form)
+1 opening segment + 6-12 explanation scenes (long_form)
 ```
 
-That exact count must also fit the distribution range:
-
-| Distribution | Required input-image count for an accepted exact mapping |
-|---|---:|
-| `long_form` | 2-15 images |
-| `short_form` | 2-5 images |
-
-One image is insufficient for the minimum of three editorial segments. More images than the format
-allows are rejected by narration validation rather than being silently dropped. Without images, the
-normal 3-16 or 3-6 range applies.
+Images are not silently dropped or reused. Without images, the same scene ranges apply using supported
+text-card explanations.
 
 ## Content and distribution combinations
 
@@ -228,7 +222,7 @@ When `summary_enabled=True`, the pipeline:
 2. extracts up to three distinct ranked ideas with concrete supporting evidence;
 3. records an explicit evidence gap if fewer than three ideas are supportable;
 4. generates exactly four summary scenes:
-   - scene 1: key-takeaways overview;
+   - scene 1: exact `Key Takeaways` header with three separate bullet points;
    - scene 2: ranked idea 1;
    - scene 3: ranked idea 2;
    - scene 4: ranked idea 3, or an explicit evidence-gap message;

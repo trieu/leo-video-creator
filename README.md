@@ -51,7 +51,7 @@ LEO analyzes the **complete content brief, source notes, image evidence, and edi
 after the main content is written. It extracts up to three distinct ideas ranked by importance and
 builds exactly four summary scenes:
 
-1. `Key Takeaways` — one concise overview;
+1. `Key Takeaways` — a header followed by three separate bullet points;
 2. `Key Idea #1` — the most important insight;
 3. `Key Idea #2` — another supporting insight;
 4. `Key Idea #3` — the final useful lesson, implication, or action.
