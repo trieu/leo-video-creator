@@ -55,8 +55,9 @@ direct dependency fingerprints, and output fingerprints.
 
 Two identical submissions resolve to the same `job_id`. The identity hashes the canonical
 `JobSpec`, including input names and SHA-256 values, request fields, source metadata, generation
-settings, `revision`, and `PIPELINE_VERSION`. Secrets and operational concurrency settings do not
-participate.
+settings, `revision`, and `PIPELINE_VERSION`. The frozen settings snapshot excludes credentials,
+provider base URLs, cloud project/location/region, HTTP timeout, retry count, and TTS/render
+concurrency controls.
 
 ### 5. Summary content is a separate branch
 
@@ -135,9 +136,10 @@ flowchart TD
     VALIDATE{"VideoJobRequest valid?"}
     REJECT["Reject with validation error"]
     SUBMIT["submit(request)"]
-    PERSIST["Hash and atomically persist image/music bytes"]
-    SPEC["Build immutable JobSpec and freeze generation settings"]
+    PREPARE["Hash image/music bytes and freeze non-operational settings"]
+    SPEC["Build immutable JobSpec"]
     ID["Compute deterministic job_id"]
+    PERSIST["Atomically persist the exact input bytes"]
     CREATE{"Job already exists?"}
     REUSE["Return existing JobRecord"]
     NEW["Create queued JobRecord"]
@@ -167,7 +169,7 @@ flowchart TD
 
     START --> ADAPT --> VALIDATE
     VALIDATE -- No --> REJECT
-    VALIDATE -- Yes --> SUBMIT --> PERSIST --> SPEC --> ID --> CREATE
+    VALIDATE -- Yes --> SUBMIT --> PREPARE --> SPEC --> ID --> PERSIST --> CREATE
     CREATE -- No --> NEW --> EXECUTE
     CREATE -- Yes --> REUSE --> REQUEUE
     REQUEUE -- Yes --> REQ --> EXECUTE
@@ -254,8 +256,9 @@ job_id = "vid-" + hex(SHA256(canonical(JobSpec)))[0:24]
 ```
 
 The hash includes input names/digests, topic and narrative fields, language and voice, source
-metadata, summary selection, generation-affecting settings, revision, and pipeline version. It
-excludes API keys, base URLs, retry policy, TTS concurrency, and render concurrency.
+metadata, summary selection, the non-operational `Settings` snapshot, revision, and pipeline
+version. Provider credentials/base URLs, cloud project/location/region, HTTP timeout, retry count,
+TTS concurrency, and render concurrency are excluded.
 
 Change `revision` to request a new output without changing source content. Increment
 `PIPELINE_VERSION` when a code or prompt change should invalidate existing job identities.
@@ -490,6 +493,7 @@ flowchart TD
     INPUTS --> VISION
     VISION --> CONTENT
     CONTENT --> NARRATION
+    VISION --> NARRATION
     CONTENT --> TAKEAWAYS
     VISION --> TAKEAWAYS
     NARRATION --> TAKEAWAYS
@@ -504,8 +508,12 @@ flowchart TD
     VISUALS --> RENDER
     SUMMARY --> RENDER
     AUDIO --> RENDER
+    VISION --> RENDER
+    INPUTS --> RENDER
     RENDER --> ASSEMBLE
     AUDIO --> ASSEMBLE
+    NARRATION --> ASSEMBLE
+    SUMMARY --> ASSEMBLE
     INPUTS --> ASSEMBLE
 ```
 
@@ -518,14 +526,17 @@ flowchart TD
 | 5 | `generate_summary` | content, narration, takeaways | `summary_plan.json` | Produce zero scenes when disabled or exactly four localized summary scenes when enabled. |
 | 6 | `plan_visuals` | narration, vision, source images | `visual_plan.json` | Assign image or text-card treatment to each editorial segment. |
 | 7 | `create_audio` | editorial narration, summary plan | `audio/narration.json`, full WAV, full MP3 | Merge editorial and summary narration, synthesize/cache sentences, validate language, and create an exact timeline. |
-| 8 | `render_scenes` | visual plan, summary plan, timing | `render/complete.json`, scene MP4s | Render editorial and summary scenes, then a renderer-owned closing card. |
-| 9 | `assemble` | rendered scenes, audio, optional music | `result.json`, MP4, ASS, usage | Burn subtitles, mix/master audio, encode, validate with `ffprobe`, and publish result metadata. |
+| 8 | `render_scenes` | visual plan, summary plan, timing, vision classifications, source images | `render/complete.json`, scene MP4s | Render editorial and summary scenes, then a renderer-owned closing card. |
+| 9 | `assemble` | rendered scenes, audio, optional music, editorial/summary plans for counts | `result.json`, MP4, ASS, usage | Burn subtitles, mix/master audio, encode, validate with `ffprobe`, and publish result metadata. |
 
 > **Current integrity note:** `write_narration` reads both `content.json` and `vision.json`, but its
-> receipt currently declares only `content.json` in `dependency_keys`. Because content enrichment
-> itself depends on vision, most changes propagate transitively. However, a `vision.json` mutation
-> that produces byte-identical `content.json` would not invalidate the existing narration receipt.
-> That dependency declaration is a current gap to address when tightening cache invalidation.
+> receipt declares only `content.json`. `render_scenes` reads vision classifications and source
+> images, but its receipt declares only the visual plan, summary plan, and narration timing. These
+> omissions are usually masked by upstream receipt invalidation. They remain correctness gaps if an
+> upstream rerun produces byte-identical declared outputs while changing a directly consumed value.
+> For example, a changed vision classification could affect image fitting even when the visual
+> plan's persisted JSON stays identical. `assemble` also rereads editorial/summary plans for result
+> counts, but those normally flow through the declared audio/render dependencies.
 
 `PromptRunner` allows at most one corrective second prompt after a rejected structured response.
 Provider adapters separately retry transient errors. Usage is recorded after billed calls, including a
@@ -651,7 +662,9 @@ A receipt matches only when:
 - every output exists; and
 - every output hash matches the receipt.
 
-This is stronger than checking a stage marker file alone.
+This is stronger than checking a stage marker file alone. `render/closing.json` is auxiliary
+timestamp metadata for reusing the generated closing treatment; it is not one of the declared
+`render_scenes` receipt outputs.
 
 ### Job-store entity
 
@@ -689,8 +702,10 @@ For each pipeline node, execution follows these rules:
 ```mermaid
 flowchart TD
     NODE["Enter node"] --> RECEIPT{"Receipt matches?"}
-    RECEIPT -- Yes --> INPUT{"analyze_images input hashes match?"}
-    INPUT -- Yes --> SKIP["Skip node"]
+    RECEIPT -- Yes --> ANALYZE{"analyze_images node?"}
+    ANALYZE -- No --> SKIP["Skip node"]
+    ANALYZE -- Yes --> INPUT{"Stored input hashes match JobSpec?"}
+    INPUT -- Yes --> SKIP
     INPUT -- No --> INVALID
     RECEIPT -- No --> STALE{"Receipt or marker exists?"}
     STALE -- Yes --> INVALID["Delete node outputs and receipt"]
@@ -712,6 +727,10 @@ Checkpoints and receipts solve different failures:
 
 If a checkpoint is stale or finished but artifacts are invalid, the pipeline deletes the checkpoint
 thread and restarts traversal. Valid artifacts are still skipped by their receipts.
+
+Corrupt or missing persisted source bytes are not generated by the pipeline. The `analyze_images`
+stage verifies them against the `JobSpec` hashes and fails if they do not match; resubmitting the
+same request restores the exact bytes before job creation/reuse.
 
 ### Backend behavior
 
@@ -739,8 +758,8 @@ Provider selection is frozen per job:
 - request-level overrides take precedence over environment defaults for Python/API jobs;
 - CLI metadata and CLI flags are adapted into the same request override fields.
 
-`CachingTTS` keys speech clips by provider identity, model, normalized text, locale, resolved voice,
-and style. The cache is outside the per-job namespace because identical speech can be safely reused
+`CachingTTS` keys speech clips by provider identity, model, exact synthesis text, locale, resolved
+voice, and style. The cache is outside the per-job namespace because identical speech can be reused
 across jobs.
 
 ### Media contracts
@@ -750,7 +769,8 @@ across jobs.
 - `FFmpeg` owns bounded concurrent scene execution and binary command handling.
 - `AssSubtitleWriter` uses the exact `SentenceClip` timeline and segment emphasis terms.
 - `VideoAssembler` concatenates, subtitles, mixes, and encodes media.
-- `ffprobe` verifies streams, frame/duration information, and the final A/V delta.
+- `ffprobe` verifies audio/video stream presence and container duration; the final duration delta is
+  measured against the narration timeline.
 
 ## Deployment model
 

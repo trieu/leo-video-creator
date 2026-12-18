@@ -55,7 +55,8 @@ fingerprint của đặc tả công việc, fingerprint các phụ thuộc trự
 
 Hai lần gửi giống nhau sẽ có cùng `job_id`. Định danh được băm từ `JobSpec` dạng JSON chuẩn hóa, bao
 gồm tên và SHA-256 của đầu vào, trường yêu cầu, metadata nguồn, cài đặt sinh dữ liệu, `revision` và
-`PIPELINE_VERSION`. Secret và cài đặt đồng thời mang tính vận hành không tham gia.
+`PIPELINE_VERSION`. Snapshot cài đặt cố định loại trừ credential, base URL provider, cloud
+project/location/region, HTTP timeout, số lần retry và các giới hạn đồng thời TTS/render.
 
 ### 5. Nội dung tóm tắt là một nhánh riêng
 
@@ -133,9 +134,10 @@ flowchart TD
     VALIDATE{"VideoJobRequest hợp lệ?"}
     REJECT["Từ chối bằng lỗi validation"]
     SUBMIT["submit(request)"]
-    PERSIST["Băm và ghi nguyên tử image/music"]
-    SPEC["Tạo JobSpec bất biến và cố định cài đặt"]
+    PREPARE["Băm byte image/music và cố định cài đặt không vận hành"]
+    SPEC["Tạo JobSpec bất biến"]
     ID["Tính job_id xác định"]
+    PERSIST["Ghi nguyên tử chính xác các byte đầu vào"]
     CREATE{"Job đã tồn tại?"}
     REUSE["Lấy JobRecord hiện có"]
     NEW["Tạo JobRecord ở queued"]
@@ -165,7 +167,7 @@ flowchart TD
 
     START --> ADAPT --> VALIDATE
     VALIDATE -- Không --> REJECT
-    VALIDATE -- Có --> SUBMIT --> PERSIST --> SPEC --> ID --> CREATE
+    VALIDATE -- Có --> SUBMIT --> PREPARE --> SPEC --> ID --> PERSIST --> CREATE
     CREATE -- Không --> NEW --> EXECUTE
     CREATE -- Có --> REUSE --> REQUEUE
     REQUEUE -- Có --> REQ --> EXECUTE
@@ -251,8 +253,9 @@ job_id = "vid-" + hex(SHA256(canonical(JobSpec)))[0:24]
 ```
 
 Hash bao gồm tên/digest đầu vào, chủ đề và trường tường thuật, ngôn ngữ và giọng đọc, metadata
-nguồn, tóm tắt, cài đặt ảnh hưởng đến nội dung sinh, revision và phiên bản pipeline. Hash loại trừ API
-key, base URL, chính sách retry, độ đồng thời TTS và độ đồng thời render.
+nguồn, lựa chọn tóm tắt, snapshot `Settings` không mang tính vận hành, revision và phiên bản
+pipeline. Credential/base URL provider, cloud project/location/region, HTTP timeout, số lần retry và
+độ đồng thời TTS/render bị loại khỏi hash.
 
 Đổi `revision` để yêu cầu đầu ra mới nhưng giữ nguyên nội dung nguồn. Tăng `PIPELINE_VERSION` khi mã
 hoặc prompt thay đổi đủ để các job cũ cần có định danh mới.
@@ -486,6 +489,7 @@ flowchart TD
     INPUTS --> VISION
     VISION --> CONTENT
     CONTENT --> NARRATION
+    VISION --> NARRATION
     CONTENT --> TAKEAWAYS
     VISION --> TAKEAWAYS
     NARRATION --> TAKEAWAYS
@@ -500,8 +504,12 @@ flowchart TD
     VISUALS --> RENDER
     SUMMARY --> RENDER
     AUDIO --> RENDER
+    VISION --> RENDER
+    INPUTS --> RENDER
     RENDER --> ASSEMBLE
     AUDIO --> ASSEMBLE
+    NARRATION --> ASSEMBLE
+    SUMMARY --> ASSEMBLE
     INPUTS --> ASSEMBLE
 ```
 
@@ -514,14 +522,17 @@ flowchart TD
 | 5 | `generate_summary` | content, narration, takeaways | `summary_plan.json` | Tạo 0 cảnh khi tắt, hoặc đúng bốn cảnh tóm tắt bản địa hóa khi bật. |
 | 6 | `plan_visuals` | narration, vision, ảnh nguồn | `visual_plan.json` | Gán hình ảnh hoặc text card cho từng đoạn biên tập. |
 | 7 | `create_audio` | narration biên tập, summary | `audio/narration.json`, WAV, MP3 | Trộn lời thoại, tổng hợp/cache câu, kiểm tra ngôn ngữ và tạo timeline chính xác. |
-| 8 | `render_scenes` | visual plan, summary, timing | `render/complete.json`, MP4 cảnh | Render cảnh biên tập và tóm tắt, sau đó cảnh đóng do renderer sở hữu. |
-| 9 | `assemble` | cảnh, audio, music tùy chọn | `result.json`, MP4, ASS, usage | Đốt phụ đề, mix/master audio, encode, kiểm tra `ffprobe` và ghi metadata. |
+| 8 | `render_scenes` | visual plan, summary, timing, phân loại vision, ảnh nguồn | `render/complete.json`, MP4 cảnh | Render cảnh biên tập và tóm tắt, sau đó cảnh đóng do renderer sở hữu. |
+| 9 | `assemble` | cảnh, audio, music tùy chọn, plan biên tập/summary để đếm | `result.json`, MP4, ASS, usage | Đốt phụ đề, mix/master audio, encode, kiểm tra `ffprobe` và ghi metadata. |
 
 > **Lưu ý toàn vẹn hiện tại:** `write_narration` đọc cả `content.json` và `vision.json`, nhưng receipt
-> hiện chỉ khai báo `content.json` trong `dependency_keys`. Vì content enrichment đã phụ thuộc vào
-> vision, phần lớn thay đổi vẫn được truyền gián tiếp. Tuy nhiên, nếu `vision.json` đổi nhưng tạo ra
-> `content.json` giống hệt, receipt narration hiện có sẽ không bị vô hiệu hóa. Đây là khoảng trống
-> cần xử lý khi thắt chặt cache invalidation.
+> chỉ khai báo `content.json`. `render_scenes` đọc phân loại vision và ảnh nguồn, nhưng receipt chỉ
+> khai báo visual plan, summary plan và narration timing. Các thiếu sót này thường được che bởi
+> invalidation từ các giai đoạn phía trước, nhưng vẫn là khoảng trống nếu chạy lại upstream tạo đầu ra
+> đã khai báo giống hệt byte trong khi giá trị dùng trực tiếp lại đổi. Ví dụ, phân loại vision thay
+> đổi có thể tác động cách fit ảnh dù JSON visual plan vẫn giống hệt. `assemble` cũng đọc plan biên
+> tập/summary để đếm kết quả, nhưng các giá trị này thường truyền qua audio/render dependency đã khai
+> báo.
 
 `PromptRunner` cho phép tối đa một prompt sửa lỗi lần thứ hai sau phản hồi có cấu trúc bị từ chối.
 Adapter provider tự retry lỗi tạm thời. Usage được ghi sau mọi lời gọi đã tính phí, kể cả khi phản
@@ -646,7 +657,9 @@ Receipt chỉ khớp khi:
 - mọi đầu ra tồn tại; và
 - mọi hash đầu ra khớp receipt.
 
-Điều này mạnh hơn việc chỉ kiểm tra file marker của giai đoạn.
+Điều này mạnh hơn việc chỉ kiểm tra file marker của giai đoạn. `render/closing.json` là metadata
+timestamp phụ trợ để tái sử dụng cách trình bày cảnh đóng; file này không nằm trong tập đầu ra được
+khai báo cho receipt `render_scenes`.
 
 ### Thực thể job-store
 
@@ -683,8 +696,10 @@ Mỗi node pipeline áp dụng các quy tắc sau:
 ```mermaid
 flowchart TD
     NODE["Vào node"] --> RECEIPT{"Receipt khớp?"}
-    RECEIPT -- Có --> INPUT{"Hash đầu vào analyze_images khớp?"}
-    INPUT -- Có --> SKIP["Bỏ qua node"]
+    RECEIPT -- Có --> ANALYZE{"Là node analyze_images?"}
+    ANALYZE -- Không --> SKIP["Bỏ qua node"]
+    ANALYZE -- Có --> INPUT{"Hash đầu vào đã lưu khớp JobSpec?"}
+    INPUT -- Có --> SKIP
     INPUT -- Không --> INVALID
     RECEIPT -- Không --> STALE{"Đã có receipt hoặc marker?"}
     STALE -- Có --> INVALID["Xóa đầu ra node và receipt"]
@@ -706,6 +721,10 @@ Checkpoint và receipt giải quyết hai loại lỗi khác nhau:
 
 Nếu checkpoint lỗi thời hoặc đã hoàn tất nhưng artifact không hợp lệ, pipeline xóa checkpoint thread
 và bắt đầu lại việc duyệt graph. Artifact hợp lệ vẫn được bỏ qua dựa trên receipt.
+
+Byte nguồn đã lưu bị hỏng hoặc thiếu không được pipeline sinh lại. Stage `analyze_images` đối chiếu
+chúng với hash trong `JobSpec` và báo lỗi khi không khớp; gửi lại cùng request sẽ khôi phục đúng byte
+trước khi tạo hoặc dùng lại job.
 
 ### Hành vi backend
 
@@ -732,8 +751,8 @@ Provider được cố định theo job:
 - override ở request ưu tiên hơn mặc định môi trường cho job Python/API;
 - metadata CLI và cờ CLI được chuyển thành cùng các trường override của request.
 
-`CachingTTS` lập khóa clip giọng nói theo định danh provider, model, văn bản chuẩn hóa, locale, giọng
-đã resolve và style. Cache nằm ngoài namespace job vì cùng giọng đọc có thể dùng lại an toàn giữa các
+`CachingTTS` lập khóa clip giọng nói theo định danh provider, model, chính xác văn bản tổng hợp,
+locale, giọng đã resolve và style. Cache nằm ngoài namespace job vì cùng giọng đọc có thể dùng lại giữa các
 job.
 
 ### Hợp đồng media
@@ -743,7 +762,8 @@ job.
 - `FFmpeg` sở hữu việc chạy cảnh đồng thời giới hạn và gọi lệnh nhị phân.
 - `AssSubtitleWriter` dùng chính xác timeline `SentenceClip` và từ nhấn của segment.
 - `VideoAssembler` nối cảnh, gắn phụ đề, mix và encode media.
-- `ffprobe` kiểm tra stream, frame/thời lượng và chênh lệch A/V cuối.
+- `ffprobe` kiểm tra sự hiện diện của stream audio/video và thời lượng container; chênh lệch thời
+  lượng cuối được đo so với timeline lời thoại.
 
 ## Mô hình triển khai
 
@@ -800,4 +820,4 @@ queue. PostgreSQL điều phối worker và checkpoint; artifact mount chia sẻ
 | Giao file cuối nguyên tử | `video_pipeline/delivery.py` |
 
 Xem [Developer Notes](developer-notes.md) cho ví dụ request và tích hợp adapter. Xem [Content
-Types](content-types.md) cho hành vi chiến lược nội dung và các trường request.
+Types tiếng Việt](content-types-vi.md) cho hành vi chiến lược nội dung và các trường request.
