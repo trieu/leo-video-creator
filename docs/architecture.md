@@ -1,390 +1,812 @@
 # Architecture
 
-[Back to README](../README.md)
+[Back to README](../README.md) · [Vietnamese version](architecture-vi.md)
 
-LEO Video Creator is an audio-first, durable video-generation pipeline. A request becomes an
-immutable job specification, narration is produced and validated before visuals, and each stage
-persists integrity-checked artifacts before the workflow advances.
+LEO Video Creator is an audio-first, durable video-generation system. A transport-independent
+request becomes an immutable, content-addressed job specification. The pipeline validates each
+structured result, persists integrity-checked artifacts, and can resume after a worker or paid
+provider operation fails.
 
-## Core ideas
+This document describes the current implementation in `video_pipeline/` and `storage/`, including
+the control flow, data flow, persisted entities, recovery rules, and deployment boundaries.
 
-Think of the system as a controlled video production line. Each request becomes an immutable job.
-Each stage consumes an artifact from the previous stage, validates its data contract, and writes a
-new artifact to storage. If a stage fails, it can be retried without redoing work that already
-completed successfully.
+## Contents
+
+- [Core architectural ideas](#core-architectural-ideas)
+- [System context](#system-context)
+- [End-to-end control and data flow](#end-to-end-control-and-data-flow)
+- [Request and job lifecycle](#request-and-job-lifecycle)
+- [Data entity model](#data-entity-model)
+- [Pipeline stage DAG](#pipeline-stage-dag)
+- [Media and timeline flow](#media-and-timeline-flow)
+- [Artifact and state layout](#artifact-and-state-layout)
+- [Persistence and recovery](#persistence-and-recovery)
+- [Provider and rendering boundaries](#provider-and-rendering-boundaries)
+- [Deployment model](#deployment-model)
+- [Code map](#code-map)
+
+## Core architectural ideas
 
 ### 1. Audio is the source of truth
 
-The pipeline does not start by “making attractive slides.” It analyzes the evidence, builds the
-content brief, and plans the narration first. Visuals are then created to support exactly what is
-being said:
+The system analyzes evidence, writes editorial content, and validates narration before it plans
+visuals. A visual scene is attached to a narrated segment instead of being generated independently:
 
 ```text
 evidence -> content brief -> narration -> visual plan -> TTS -> video scenes
 ```
 
-This keeps the title, background, highlight, subtitles, and audio aligned around the same message
-instead of generating them independently and assembling mismatched pieces.
+This keeps the spoken script, subtitles, title, highlights, and source image on the same semantic
+contract.
 
-### 2. Every segment has an explicit data contract
+### 2. Every boundary is validated
 
-A narration segment contains an ID, purpose, key idea, narration, and source-image reference. A
-visual scene maps one-to-one to that segment. When source images exist, exactly one scene explains
-each image so images are neither reused nor assigned the wrong evidence.
+The AI proposes structured content, but Pydantic models and prompt-level validators decide whether
+the result can advance. Provider responses are constrained by schemas, image references are checked,
+and narration language, source-image mapping, summary counts, and runtime limits are enforced.
 
-This is a critical boundary: AI proposes the content, but Pydantic schemas and validators decide
-whether that result is allowed to continue through the pipeline.
+### 3. Files are technical checkpoints
 
-### 3. Artifacts are the pipeline's technical checkpoints
+Stage JSON, TTS clips, scene clips, and final media live in the artifact store. LangGraph state holds
+only the job ID and completed node names. A stage receipt binds the job specification fingerprint,
+direct dependency fingerprints, and output fingerprints.
 
-Each stage writes a concrete JSON or media artifact, such as `content.json`,
-`narration_plan.json`, `takeaways.json`, audio, or scene clips. LangGraph only tracks the job and the
-completed stages; large data remains in the artifact store.
+### 4. Job identity is deterministic
 
-Each job also records SHA-256 fingerprints for inputs, dependencies, and outputs. On resume, the
-system checks whether those artifacts are still valid:
+Two identical submissions resolve to the same `job_id`. The identity hashes the canonical
+`JobSpec`, including input names and SHA-256 values, request fields, source metadata, generation
+settings, `revision`, and `PIPELINE_VERSION`. Secrets and operational concurrency settings do not
+participate.
 
-- Matching dependency: skip the stage.
-- Missing or changed dependency: rerun the stage.
-- Corrupt output: rebuild only the affected stage and its downstream work.
+### 5. Summary content is a separate branch
 
-### 4. A job ID acts like a build identity
-
-Two identical requests receive the same job ID. Identity is based on input hashes, requested
-content, provider overrides, and generation settings. It excludes API keys and other sensitive or
-operational configuration.
-
-From a software engineering perspective, `JobSpec` is the build manifest and `PIPELINE_VERSION` is
-the cache version. When code or prompts change enough to produce different output, incrementing the
-version prevents stale jobs from reusing old artifacts.
-
-### 5. The summary is a separate content branch
-
-After the main narration is complete, the pipeline analyzes all evidence again and extracts up to
-three important ideas. It then generates exactly four summary scenes: one overview and one scene for
-each idea. A separate summary model keeps this work from interfering with editorial segment limits
-or the “one source image, one scene” contract.
-
-The timelines are merged only when audio and video are created:
+Editorial narration and the source-image one-to-one contract remain independent from the
+four-scene summary. Key takeaways are extracted from the complete evidence, converted to
+`SummaryPlan`, and merged only when audio and scenes are built.
 
 ```text
-opening + editorial details + 4 summary scenes + renderer-owned closing card
+editorial opening + editorial detail segments + 0/4 summary scenes + renderer-owned closing card
 ```
 
-If the evidence supports fewer than three ideas, the system records an evidence gap instead of
-inventing another takeaway.
+### 6. Replaceable adapters sit behind stable contracts
 
-### 6. AI providers and renderers are replaceable adapters
+Google, OpenAI, Anthropic, and OpenRouter implement provider interfaces. Pillow handles frame
+composition, FFmpeg performs media operations, and `ffprobe` validates the resulting media. Job and
+artifact contracts do not depend on a specific AI vendor.
 
-Prompt schemas, Pydantic models, and the pipeline do not depend directly on one AI vendor. Google,
-OpenAI, Anthropic, and OpenRouter are adapters behind the same interface. When a request omits the
-provider, the system uses `.env`; when the CLI or API specifies one, that override is frozen into the
-job.
+## System context
 
-Likewise, Pillow controls frame composition, FFmpeg builds the media, and `ffprobe` verifies the
-final result. Providers can change, but job contracts and output validation remain stable.
-
-## System boundary
-
-The CLI, JSON metadata, Python applications, FastAPI services, and external orchestrators do not
-invoke provider or FFmpeg code directly. They submit a `VideoJobRequest` through the public
-`leo_video_creator` API.
+The public package is the entry point for CLI, Python, FastAPI, Dagster, Airflow, and other
+integrations. Consumers submit `VideoJobRequest` objects or mappings; they do not call provider or
+FFmpeg code directly.
 
 ```mermaid
 flowchart LR
-    CLI["CLI / JSON metadata"]
-    Python["Python / FastAPI / Dagster / Airflow"]
-    Request["VideoJobRequest"]
-    Creator["VideoCreator<br/>submit / execute / run / deliver"]
-    Service["VideoService<br/>identity / state / locks / recovery"]
-    Pipeline["VideoPipeline<br/>LangGraph stages"]
-    Providers["LLM and TTS providers"]
-    Media["Pillow / fonts / FFmpeg / ffprobe"]
+    CLI["CLI / shell / JSON metadata"]
+    APP["Python / FastAPI / Dagster / Airflow"]
+    REQ["VideoJobRequest<br/>immutable transport model"]
+    API["VideoCreator<br/>submit / execute / run / deliver"]
+    SVC["VideoService<br/>identity / locks / lifecycle"]
+    PIPE["VideoPipeline<br/>LangGraph stage DAG"]
 
-    CLI --> Request
-    Python --> Request
-    Request --> Creator --> Service --> Pipeline
-    Pipeline --> Providers
-    Pipeline --> Media
+    subgraph External["External systems"]
+        LLM["LLM / vision providers"]
+        TTS["Speech providers"]
+        MEDIA["Pillow / fonts / FFmpeg / ffprobe"]
+    end
+
+    subgraph Durable["Persistence"]
+        JOBS["JobStore<br/>job record + execution lock"]
+        CHECK["LangGraph checkpointer"]
+        ART["ArtifactStore<br/>inputs + stage + cache + media"]
+    end
+
+    CLI --> REQ
+    APP --> REQ
+    REQ --> API --> SVC --> PIPE
+    SVC <--> JOBS
+    PIPE <--> CHECK
+    PIPE <--> ART
+    SVC <--> ART
+    PIPE --> LLM
+    PIPE --> TTS
+    PIPE --> MEDIA
 ```
 
-| Layer | Responsibility |
+| Layer | Main responsibility |
 |---|---|
-| Request adapters | Convert CLI metadata, local directories, application data, or web uploads into a validated `VideoJobRequest`. |
-| `VideoCreator` | Stable transport-independent `submit`, `execute`, `run`, and `deliver` lifecycle. |
-| `VideoService` | Freeze job identity, persist inputs, coordinate locks, update job state, and validate completed results. |
-| `VideoPipeline` | Execute the ordered LangGraph workflow and validate per-stage artifacts. |
-| Providers and media adapters | Call AI/TTS services, normalize images, render text and scenes, and assemble and verify media. |
+| Request adapters | Convert CLI files, metadata JSON, uploads, or application values to `VideoJobRequest`. |
+| `VideoCreator` | Stable transport-independent `submit`, `execute`, `run`, and `deliver` facade. |
+| `VideoService` | Freeze settings, hash inputs, register jobs, coordinate locks, and persist lifecycle state. |
+| `VideoPipeline` | Execute the ordered graph, validate stages, write receipts, and return a final result. |
+| `ArtifactStore` | Store complete blobs atomically and provide hashing, listing, reading, and deletion. |
+| `JobStore` and checkpointer | Persist job records, status, exclusive execution, and LangGraph progress. |
+| Provider/media adapters | Isolate third-party APIs, rendering, encoding, and binary validation. |
 
-The shell entry points converge on `video_pipeline.cli:main`. Python applications should import
-from `leo_video_creator`; `video_pipeline` remains the implementation package. `open_service`
-composes the runtime from explicit or environment configuration, while `open_creator` wraps that
-service in a scoped public facade.
+## End-to-end control and data flow
+
+The following flow combines API lifecycle, worker coordination, graph execution, and delivery. Solid
+paths carry control or metadata; the artifact store carries the large data payloads.
+
+```mermaid
+flowchart TD
+    START(["Client request"])
+    ADAPT["Adapt directory, upload, CLI/JSON, or mapping"]
+    VALIDATE{"VideoJobRequest valid?"}
+    REJECT["Reject with validation error"]
+    SUBMIT["submit(request)"]
+    PERSIST["Hash and atomically persist image/music bytes"]
+    SPEC["Build immutable JobSpec and freeze generation settings"]
+    ID["Compute deterministic job_id"]
+    CREATE{"Job already exists?"}
+    REUSE["Return existing JobRecord"]
+    NEW["Create queued JobRecord"]
+    REQUEUE{"Existing status is failed?"}
+    REQ["Requeue failed job"]
+    EXECUTE["execute(job_id)"]
+    LOCK{"Acquire non-blocking per-job lock?"}
+    BUSY["Raise JobBusy"]
+    CACHE{"Succeeded result and all receipts/artifacts valid?"}
+    RETURN["Return cached VideoJobResult"]
+    RUNNING["Mark running and increment attempts"]
+    GRAPH["Resume or start LangGraph pipeline"]
+    CHECKPOINT["Read durable checkpoint by job_id"]
+    NEXT["Select next pipeline node"]
+    VALID{"Node receipt and direct dependencies valid?"}
+    SKIP["Skip node; retain artifact"]
+    REBUILD["Invalidate node outputs and execute stage"]
+    STORE["Validate and persist stage outputs"]
+    RECEIPT["Write stage receipt after all outputs"]
+    MORE{"More nodes?"}
+    FINAL["Read and validate result.json"]
+    SUCCESS["Persist succeeded JobRecord"]
+    FAIL["Persist failed status and bounded error"]
+    DELIVER{"deliver requested?"}
+    COPY["Atomically copy MP4 and MP3"]
+    RESULT(["Return result"])
+
+    START --> ADAPT --> VALIDATE
+    VALIDATE -- No --> REJECT
+    VALIDATE -- Yes --> SUBMIT --> PERSIST --> SPEC --> ID --> CREATE
+    CREATE -- No --> NEW --> EXECUTE
+    CREATE -- Yes --> REUSE --> REQUEUE
+    REQUEUE -- Yes --> REQ --> EXECUTE
+    REQUEUE -- No --> EXECUTE
+    EXECUTE --> LOCK
+    LOCK -- No --> BUSY
+    LOCK -- Yes --> CACHE
+    CACHE -- Yes --> RETURN --> DELIVER
+    CACHE -- No --> RUNNING --> GRAPH --> CHECKPOINT --> NEXT --> VALID
+    VALID -- Yes --> SKIP --> MORE
+    VALID -- No --> REBUILD --> STORE --> RECEIPT --> MORE
+    MORE -- Yes --> NEXT
+    MORE -- No --> FINAL --> SUCCESS --> DELIVER
+    REBUILD -. stage error .-> FAIL
+    FINAL -. validation error .-> FAIL
+    DELIVER -- Yes --> COPY --> RESULT
+    DELIVER -- No --> RESULT
+```
+
+`run(request)` is the synchronous composition of `submit` and `execute`. Durable producers should
+submit once, transport only the job ID, and let a worker call `execute(job_id)`.
 
 ## Request and job lifecycle
 
-`VideoJobRequest` is immutable and can contain in-memory `VideoInput` values for uploaded images
-and music. `VideoJobRequest.from_directory` is the local-file counterpart. Both paths share the
-same validation rules and are translated to an internal `JobSpec` during submission.
+### Public request model
+
+`VideoJobRequest` is frozen Pydantic data. It can contain in-memory `VideoInput` values for web
+uploads or be built from a local directory by `VideoJobRequest.from_directory`.
 
 ```mermaid
 sequenceDiagram
     participant Client
     participant Creator as VideoCreator
     participant Service as VideoService
-    participant Store as ArtifactStore
+    participant Artifacts as ArtifactStore
     participant Jobs as JobStore
     participant Pipeline as VideoPipeline
 
     Client->>Creator: submit(request)
     Creator->>Service: validated submission fields
-    Service->>Store: persist and hash inputs
-    Service->>Jobs: create or find deterministic job
-    Jobs-->>Client: job ID, created flag, queued/returned status
+    Service->>Service: hash inputs + freeze generation settings
+    Service->>Artifacts: persist inputs atomically
+    Service->>Jobs: create(spec.job_id, spec)
+    Jobs-->>Creator: JobRecord + created flag
+    Creator-->>Client: VideoJobSubmission
+
     Client->>Creator: execute(job_id)
     Creator->>Service: execute(job_id)
-    Service->>Jobs: acquire per-job lock
-    Service->>Pipeline: resume or run stages
-    Pipeline-->>Jobs: succeeded result or failed error
+    Service->>Jobs: acquire non-blocking job lock
+    alt already succeeded and valid
+        Service->>Artifacts: validate result + every stage receipt
+        Service-->>Creator: cached result
+    else work remains
+        Service->>Jobs: mark running, increment attempts
+        Service->>Pipeline: run(checkpointer)
+        Pipeline->>Artifacts: resume stages and write receipts
+        Pipeline-->>Service: result dictionary
+        Service->>Jobs: mark succeeded + persist result
+        Service-->>Creator: result
+    end
+    Creator-->>Client: VideoJobResult
 ```
 
-Lifecycle behavior:
+### Lifecycle behavior
 
-- `submit` validates the request, persists the exact uploaded bytes, and registers the job. Reusing
-  the same immutable specification returns the existing job.
-- `execute` acquires a non-blocking per-job lock, executes or resumes the pipeline, and returns a
-  cached result only after all required artifacts still pass validation.
-- `run` is the in-process composition of `submit` and `execute`.
-- `deliver` calls `execute`, then copies the final MP4 and MP3 from the artifact store to requested
-  filesystem paths. Each destination replacement is atomic.
-- Resubmitting a failed identical request requeues it. A second active worker receives `JobBusy`
-  rather than running the same job concurrently.
+| Operation | Behavior |
+|---|---|
+| `submit` | Validates, persists exact upload bytes, freezes generation settings, and creates or finds a deterministic job. |
+| `execute` | Acquires the lock, returns a validated cached result, or resumes/restarts the pipeline. |
+| `run` | Calls `submit` then `execute` in one process. |
+| `deliver` | Calls `execute`, then atomically publishes the final MP4 and MP3 to filesystem paths. |
 
-## Job identity
+A resubmitted failed job returns to `queued`. A concurrent worker receives `JobBusy` rather than
+starting duplicate paid work. A successful result is reused only if `result.json` and every stage
+receipt still match the stored files.
 
-`JobSpec.job_id` is the first 24 hexadecimal characters of a SHA-256 digest over the canonical JSON
-job specification. Inputs are represented by file names and SHA-256 digests rather than embedding
-their bytes in the job record.
+### Job identity
 
-The identity includes:
+`JobSpec.job_id` is `vid-` followed by the first 24 hexadecimal characters of SHA-256 over canonical
+JSON:
 
-- input file names and hashes;
-- topic, keywords, source notes, language, voice, and source metadata;
-- content and distribution strategies;
-- generation-affecting settings captured at submission time;
-- optional music;
-- `revision`; and
-- `PIPELINE_VERSION`.
+```text
+job_id = "vid-" + hex(SHA256(canonical(JobSpec)))[0:24]
+```
 
-Operational settings and secrets such as API keys, provider base URLs, retry counts, timeouts, and
-render concurrency do not participate in job identity. The resulting job remains associated with
-the generation settings frozen at submission, so a later environment change does not silently
-change an existing job.
+The hash includes input names/digests, topic and narrative fields, language and voice, source
+metadata, summary selection, generation-affecting settings, revision, and pipeline version. It
+excludes API keys, base URLs, retry policy, TTS concurrency, and render concurrency.
 
-Change `revision` for a new output from otherwise identical inputs. Increment `PIPELINE_VERSION`
-when a code or prompt change should invalidate existing job identities.
+Change `revision` to request a new output without changing source content. Increment
+`PIPELINE_VERSION` when a code or prompt change should invalidate existing job identities.
 
-## Pipeline stages
+## Data entity model
+
+The model below is a conceptual entity map. Pydantic classes and dataclasses are runtime types;
+artifact-store JSON entities and database rows are persisted representations. The persisted job
+record contains JSON rather than relational foreign keys.
 
 ```mermaid
-flowchart LR
-    Vision["1. analyze_images<br/>vision.json"]
-    Content["2. enrich_content<br/>content.json"]
-    Narration["3. write_narration<br/>narration_plan.json"]
-    Takeaways["4. extract_takeaways<br/>takeaways.json"]
-    Summary["5. generate_summary<br/>summary_plan.json"]
-    Visuals["6. plan_visuals<br/>visual_plan.json"]
-    Audio["7. create_audio<br/>WAV + MP3 + timing"]
-    Render["8. render_scenes<br/>scene clips + manifest"]
-    Assemble["9. assemble<br/>MP4 + ASS + result.json"]
+classDiagram
+    direction LR
 
-    Vision --> Content --> Narration --> Takeaways --> Summary --> Visuals --> Audio --> Render --> Assemble
+    class VideoJobRequest {
+      +topic
+      +keywords
+      +content_type
+      +distribution_type
+      +summary_enabled
+      +language
+      +voice
+      +revision
+      +provider overrides
+    }
+    class VideoInput {
+      +name
+      +content bytes
+    }
+    class JobSpec {
+      +job_id computed
+      +generation
+      +pipeline_version
+      +all immutable request fields
+    }
+    class InputFile {
+      +name
+      +sha256
+    }
+    class SourceMetadata {
+      +author
+      +email
+      +website
+      +final_title
+      +call_to_action
+      +background_music
+    }
+    class JobRecord {
+      +job_id
+      +spec JSON
+      +status
+      +attempts
+      +error
+      +result JSON
+    }
+    class StageReceipt {
+      +spec fingerprint
+      +dependency fingerprints
+      +output fingerprints
+    }
+
+    VideoJobRequest "1" *-- "0..*" VideoInput : images
+    VideoJobRequest "1" *-- "0..1" VideoInput : music
+    VideoJobRequest "1" *-- "1" SourceMetadata
+    JobSpec "1" *-- "0..*" InputFile : image references
+    JobSpec "1" *-- "0..1" InputFile : music reference
+    JobSpec "1" *-- "1" SourceMetadata
+    JobRecord "1" *-- "1" JobSpec : serialized spec
+    JobSpec "1" --> "0..*" StageReceipt : each job stage
+    VideoJobRequest ..> JobSpec : submit conversion
+
+    class VisionResult {
+      +overall_visual_context
+    }
+    class ImageFact {
+      +i
+      +content_type
+      +description
+      +readable_text
+      +evidence
+      +concepts
+      +quality
+    }
+    class ContentResult {
+      +central_topic
+      +learning_objective
+      +key_messages
+      +verified_facts
+      +interpretations
+      +missing_evidence
+      +narrative_arc
+      +closing_takeaway
+    }
+    class NarrationPlan {
+      +title
+      +thesis
+      +language
+      +final_recap
+    }
+    class NarrationSegment {
+      +segment_id
+      +purpose
+      +key_idea
+      +narration
+      +emphasis_words
+      +duration
+      +source_image_index
+    }
+    class VisualPlan {
+      +style
+    }
+    class VisualScene {
+      +segment_id
+      +visual_type
+      +image_index
+      +title
+      +caption
+      +highlight
+      +motion
+    }
+    VisionResult "1" *-- "0..*" ImageFact
+    NarrationPlan "1" *-- "1..*" NarrationSegment
+    VisualPlan "1" *-- "1..*" VisualScene
+    VisualScene --> NarrationSegment : one segment_id
+    NarrationSegment --> ImageFact : optional source image index
+    ContentResult --> VisionResult : grounded in
+    NarrationPlan --> ContentResult : derived from
+    VisualPlan --> NarrationPlan : visual treatment for
+
+    class KeyTakeawayResult {
+      +ideas
+      +evidence_gaps
+    }
+    class KeyTakeaway {
+      +rank
+      +title
+      +explanation
+      +highlight
+      +evidence
+      +claim_type
+    }
+    class SummaryPlan {
+      +enabled
+      +language
+    }
+    class SummaryScene {
+      +scene_number
+      +title
+      +caption
+      +highlight
+      +visual_prompt
+      +narration
+      +duration
+      +takeaway_rank
+      +evidence_gap
+    }
+    KeyTakeawayResult "1" *-- "0..3" KeyTakeaway
+    SummaryPlan "1" *-- "0..4" SummaryScene
+    KeyTakeawayResult --> ContentResult : reads
+    SummaryPlan --> KeyTakeawayResult : presents
+    SummaryScene --> KeyTakeaway : optional ranked idea
+
+    class Narration {
+      +path
+      +duration
+    }
+    class SegmentAudio {
+      +segment_id
+      +start
+      +duration
+      +emphasis_words
+    }
+    class SentenceClip {
+      +text
+      +start
+      +duration
+    }
+    class VideoJobResult {
+      +job_id
+      +video
+      +voiceover
+      +segment counts
+      +duration
+      +av_delta_seconds
+    }
+    Narration "1" *-- "1..*" SegmentAudio
+    SegmentAudio "1" *-- "1..*" SentenceClip
+    Narration --> NarrationPlan : rendered from
+    VideoJobResult --> JobRecord : public result
 ```
 
-| Stage | Main call path | Persisted result and responsibility |
+### Entity catalog
+
+| Entity | Source / location | Persisted form and key |
 |---|---|---|
-| `analyze_images` | One `VisionPrompt`/`PromptRunner` call per source image -> `LLMProvider` | `vision.json`: independently validated image facts merged by original manifest index, plus visual context. |
-| `enrich_content` | `ContentPrompt` -> `PromptRunner` -> `LLMProvider` | `content.json`: fact-grounded brief, verified claims, interpretations, and evidence gaps. |
-| `write_narration` | `NarrationPrompt` -> `PromptRunner` -> `LLMProvider` | `narration_plan.json`: ordered spoken segments and emphasis terms. |
-| `extract_takeaways` | `KeyTakeawayExtractor` -> `PromptRunner` -> `LLMProvider` | `takeaways.json`: up to three ranked, evidence-linked ideas and explicit gaps. |
-| `generate_summary` | `SummarySceneGenerator` -> `PromptRunner` -> `LLMProvider` | `summary_plan.json`: exactly four mobile-first scenes, localized narration, and requested duration. |
-| `plan_visuals` | `VisualPlanPrompt` -> `PromptRunner` -> `LLMProvider` | `visual_plan.json`: image or text-card treatment for each segment. |
-| `create_audio` | `NarrationBuilder` -> `CachingTTS` -> `TTSProvider` | `audio/narration_full.wav`, MP3, and exact segment/sentence timing. |
-| `render_scenes` | `ImageLibrary` -> `FrameComposer` -> `SceneRenderer` -> `FFmpeg` | Numbered scene clips, closing card, and `render/complete.json`. |
-| `assemble` | `AssSubtitleWriter` -> `VideoAssembler` -> `FFmpeg`/`ffprobe` | Final MP4, ASS subtitles, usage summary, and `result.json`. |
+| `VideoJobRequest` | `video_pipeline/core_api.py` | Not persisted directly; converted to `JobSpec` during submission. |
+| `VideoInput` | Public API input upload | Raw bytes under `inputs/images/` or `inputs/music/`. |
+| `SourceMetadata` | Request metadata | Embedded in `JobSpec.spec.source_metadata`; rendered in credit/closing cards. |
+| `InputFile` | Internal immutable file reference | Name plus SHA-256 embedded in `JobSpec`. |
+| `JobSpec` | `video_pipeline/jobs.py` | Serialized into the job store and addressed by the derived job ID. |
+| `JobRecord` | `storage/base.py` | Row in the in-memory, SQLite, or PostgreSQL job store. |
+| `VisionResult` / `ImageFact` | Image-analysis stage | `vision.json`. |
+| `ContentResult` | Content-enrichment stage | `content.json`. |
+| `NarrationPlan` / `NarrationSegment` | Narration stage | `narration_plan.json`. |
+| `KeyTakeawayResult` / `KeyTakeaway` | Takeaway stage | `takeaways.json`. |
+| `SummaryPlan` / `SummaryScene` | Summary stage | `summary_plan.json`. |
+| `VisualPlan` / `VisualScene` | Visual-planning stage | `visual_plan.json`. |
+| `Narration`, `SegmentAudio`, `SentenceClip` | Audio runtime timeline | `audio/narration.json`, WAV, and MP3. |
+| `StageReceipt` | Logical receipt schema in pipeline | `stages/<node>.json`. |
+| Usage record | LLM call normalization | `usage/<node>-<uuid>.json`, rolled into `usage.json`. |
+| `VideoJobResult` | Final public result | `result.json` plus final artifact keys and delivery paths. |
 
-The graph state contains only the job ID and completed node names. Stage data and generated media
-remain in the artifact store rather than growing LangGraph state.
+## Pipeline stage DAG
 
-`PromptRunner` validates each Pydantic response and makes at most one corrective second prompt
-attempt. Provider adapters separately retry only errors classified as transient. LLM usage is
-written after every billed call, including a rejected structured response, and TTS requests use a
-content-addressed cache so a failed later stage does not resynthesize completed sentences.
-
-### Summary architecture and root cause
-
-The original pipeline represented opening and editorial details as one narration plan and one
-visual plan, then appended the final card only during rendering. Adding summary scenes directly to
-that flat editorial plan would have coupled the accepted editorial segment limits to presentation
-scenes and would have made every summary text card compete with the source-image one-to-one
-validation.
-
-The summary therefore has an independent `KeyTakeawayResult` and `SummaryPlan`. The extractor sees
-the complete content brief, all image evidence, source notes, and editorial narration. The generator
-creates four text-card records with content-type-specific ranking, distribution limits, mobile
-visual direction, localized narration, and requested timing. At audio and render time only, the
-pipeline merges those four records after the final editorial segment. The existing closing renderer
-still owns the final title, CTA, timestamp, and contact separation.
-
-This keeps four counters explicit:
-
-- `editorial_segments`: opening plus detail narration;
-- `editorial_content_segments`: detail narration only;
-- `summary_segments`: zero or four;
-- `rendered_scenes`: editorial plus summary plus the closing card.
-
-The `summary_enabled` request field defaults to true and can be disabled for backward-compatible
-pipelines that need the prior editorial-plus-closing sequence.
-
-## Media flow
-
-```mermaid
-flowchart LR
-    Plan["Narration plan"] --> Validate["Language and spoken-number validation"]
-    Validate --> TTS["Sentence-level TTS<br/>bounded concurrency"]
-    TTS --> Timeline["Sample-accurate WAV timeline"]
-    Timeline --> MP3["Narration MP3"]
-    Timeline --> Scenes["Scene render scheduling"]
-    VisualPlan["Visual plan + normalized images"] --> Scenes
-    Scenes --> Assembly["Concatenate + ASS + audio mix"]
-    MP3 -.-> Delivery["Voiceover delivery"]
-    Music["Optional music"] --> Assembly
-    Assembly --> Probe["ffprobe media validation"]
-    Probe --> Final["Final MP4"]
-```
-
-`NarrationBuilder` deduplicates identical sentences, synthesizes unique text with bounded
-concurrency, validates the resulting WAV data, inserts sentence pauses and scene tail, and enforces
-the minimum first-scene duration. It appends silent closing-card time so segment clips and the
-final video share a sample-accurate frame timeline.
-
-Scene rendering uses `FFmpeg.map_concurrent` with a CPU budget divided across bounded workers and
-per-worker FFmpeg threads. Existing scene files can be reused when a stage retries. The final
-assembly:
-
-1. concatenates rendered scenes;
-2. burns timed ASS subtitles;
-3. loudness-normalizes the voice track;
-4. optionally fades, trims, loops, and side-chain-ducks music;
-5. encodes H.264/AAC with `faststart`; and
-6. verifies the final audio and video streams and duration with `ffprobe`.
-
-Image and typography rules preserve a safe area for subtitles and source credit. Text-card content
-is fitted as one group; if it cannot fit, rendering fails explicitly instead of clipping.
-
-## Persistence, recovery, and integrity
-
-The system uses two persistence roles with different guarantees:
-
-| Persistence role | Stored data | Implementations |
-|---|---|---|
-| Artifact storage | Input bytes, stage JSON, TTS cache, usage records, scenes, audio, subtitles, and final media | `LocalArtifactStore` below `ARTIFACT_DIR` |
-| Job and checkpoint state | Job record, status, attempts, result, LangGraph progress, and execution lock | In-memory, SQLite, or PostgreSQL |
-
-`STORAGE_BACKEND` selects the job state implementation, but it does not change artifact storage.
-Artifacts always use the filesystem-backed `LocalArtifactStore` in the current implementation.
-Therefore, multiple workers sharing PostgreSQL must also mount the same writable `ARTIFACT_DIR`.
+The graph is intentionally linear at the workflow level, but its data dependencies form branches
+around the summary and image/media stages. The diagram and table show the logical data consumed by
+each node; receipt dependencies are the subset declared in `VideoPipeline.dependency_keys`.
 
 ```mermaid
 flowchart TD
-    Execute["execute(job_id)"] --> Lock{"Acquire job lock?"}
-    Lock -- No --> Busy["Raise JobBusy"]
-    Lock -- Yes --> Cached{"Succeeded result and all artifacts valid?"}
-    Cached -- Yes --> Return["Return cached result"]
-    Cached -- No --> Run["Run or resume VideoPipeline"]
-    Run --> Node["Enter next stage"]
-    Node --> Receipt{"Spec, dependencies, and outputs match receipt?"}
-    Receipt -- Yes --> Skip["Skip completed stage"]
-    Receipt -- No --> Rebuild["Delete invalid stage outputs and run stage"]
-    Rebuild --> Write["Persist outputs, then write receipt"]
-    Skip --> More{"More stages?"}
-    Write --> More
-    More -- Yes --> Node
-    More -- No --> Success["Persist result and mark succeeded"]
+    INPUTS["Persisted source inputs"]
+    VISION["analyze_images<br/>vision.json"]
+    CONTENT["enrich_content<br/>content.json"]
+    NARRATION["write_narration<br/>narration_plan.json"]
+    TAKEAWAYS["extract_takeaways<br/>takeaways.json"]
+    SUMMARY["generate_summary<br/>summary_plan.json"]
+    VISUALS["plan_visuals<br/>visual_plan.json"]
+    AUDIO["create_audio<br/>full WAV + MP3 + timing"]
+    RENDER["render_scenes<br/>scene MP4s + complete.json"]
+    ASSEMBLE["assemble<br/>video.mp4 + subtitles.ass + result.json"]
+
+    INPUTS --> VISION
+    VISION --> CONTENT
+    CONTENT --> NARRATION
+    CONTENT --> TAKEAWAYS
+    VISION --> TAKEAWAYS
+    NARRATION --> TAKEAWAYS
+    CONTENT --> SUMMARY
+    NARRATION --> SUMMARY
+    TAKEAWAYS --> SUMMARY
+    NARRATION --> VISUALS
+    VISION --> VISUALS
+    INPUTS --> VISUALS
+    NARRATION --> AUDIO
+    SUMMARY --> AUDIO
+    VISUALS --> RENDER
+    SUMMARY --> RENDER
+    AUDIO --> RENDER
+    RENDER --> ASSEMBLE
+    AUDIO --> ASSEMBLE
+    INPUTS --> ASSEMBLE
 ```
 
-Each completed stage receipt records:
+| # | LangGraph node | Direct inputs | Persisted marker / principal outputs | Core responsibility |
+|---:|---|---|---|---|
+| 1 | `analyze_images` | source images | `vision.json` | Analyze each image independently, merge by source index, classify image content type, and capture visible evidence. |
+| 2 | `enrich_content` | `vision.json` | `content.json` | Separate verified facts, interpretations, evidence gaps, and the intended narrative arc. |
+| 3 | `write_narration` | `content.json` and `vision.json` | `narration_plan.json` | Produce the ordered editorial script and bind image-specific details to segments. |
+| 4 | `extract_takeaways` | content, vision, narration | `takeaways.json` | Rank up to three evidence-supported ideas and explicitly record gaps. |
+| 5 | `generate_summary` | content, narration, takeaways | `summary_plan.json` | Produce zero scenes when disabled or exactly four localized summary scenes when enabled. |
+| 6 | `plan_visuals` | narration, vision, source images | `visual_plan.json` | Assign image or text-card treatment to each editorial segment. |
+| 7 | `create_audio` | editorial narration, summary plan | `audio/narration.json`, full WAV, full MP3 | Merge editorial and summary narration, synthesize/cache sentences, validate language, and create an exact timeline. |
+| 8 | `render_scenes` | visual plan, summary plan, timing | `render/complete.json`, scene MP4s | Render editorial and summary scenes, then a renderer-owned closing card. |
+| 9 | `assemble` | rendered scenes, audio, optional music | `result.json`, MP4, ASS, usage | Burn subtitles, mix/master audio, encode, validate with `ffprobe`, and publish result metadata. |
 
-- the canonical `JobSpec` fingerprint;
-- SHA-256 fingerprints of the stage's direct dependencies; and
-- SHA-256 fingerprints of every required output.
+> **Current integrity note:** `write_narration` reads both `content.json` and `vision.json`, but its
+> receipt currently declares only `content.json` in `dependency_keys`. Because content enrichment
+> itself depends on vision, most changes propagate transitively. However, a `vision.json` mutation
+> that produces byte-identical `content.json` would not invalidate the existing narration receipt.
+> That dependency declaration is a current gap to address when tightening cache invalidation.
 
-Receipt validation rejects missing, changed, corrupt, or unexpectedly listed outputs. A stage is
-rebuilt when its receipt or direct dependencies are invalid; downstream artifacts are then
-naturally invalidated by their dependency fingerprints. Stages and artifacts that remain valid are
-reused.
+`PromptRunner` allows at most one corrective second prompt after a rejected structured response.
+Provider adapters separately retry transient errors. Usage is recorded after billed calls, including a
+call that returns a structurally invalid response.
 
-LangGraph checkpoints and artifact receipts solve different recovery problems:
+### Summary branch invariants
 
-- The checkpoint records the next node after a successful graph transition, allowing a durable
-  failed run to continue from that point.
-- Receipts independently prove that a completed stage is still valid. They allow work to be skipped
-  even if a checkpoint is stale or absent.
-- Partial work inside a stage is not represented by LangGraph state. Individual TTS cache entries
-  and scene files still allow that stage to avoid repeating completed sub-work.
+The summary is not inserted into the persisted editorial `NarrationPlan` or `VisualPlan`. At audio and
+render time:
 
-The pipeline uses synchronous checkpoint durability: the checkpoint is written before the next
-node begins. The service marks the job `running` before execution, stores a bounded exception
-description on failure, and stores the validated result on success.
+1. editorial segment IDs are preserved;
+2. summary scene IDs continue after the final editorial ID;
+3. summary visuals are generated as text cards;
+4. source-image one-to-one rules apply only to editorial/source-image segments; and
+5. the closing card remains owned by the renderer.
+
+If a summary scene exceeds the distribution-specific runtime, the pipeline may perform one validated
+summary-only repair, rewrite `summary_plan.json`, refresh its receipt, and retry audio generation.
+Unresolved conflicts fail explicitly.
+
+## Media and timeline flow
+
+```mermaid
+flowchart LR
+    EDIT["Editorial NarrationPlan"] --> MERGE["Merge with SummaryPlan"]
+    SUMMARY["SummaryPlan"] --> MERGE
+    MERGE --> LANG["Spoken-language and number validation"]
+    LANG --> SPLIT["Sentence splitting and deduplication"]
+    SPLIT --> TTS["CachingTTS + TTSProvider<br/>bounded concurrency"]
+    TTS --> CACHE["Content-addressed WAV cache"]
+    TTS --> TIMELINE["Sample-accurate global timeline"]
+    TIMELINE --> WAV["Full WAV"]
+    WAV --> MP3["Standalone voiceover MP3"]
+    TIMELINE --> SUB["ASS subtitle events"]
+    TIMELINE --> SCHEDULE["Frame-by-frame scene schedule"]
+    VISUAL["Editorial VisualPlan + summary text-card visuals"] --> RENDER["Concurrent scene rendering"]
+    IMAGES["Normalized source images"] --> RENDER
+    SCHEDULE --> RENDER
+    RENDER --> CLOSE["Closing card"]
+    CLOSE --> CONCAT["Concatenate scene clips"]
+    SUB --> BURN["Burn subtitles"]
+    WAV --> MIX["Voice / optional music mix"]
+    MUSIC["Optional background music"] --> MIX
+    CONCAT --> BURN --> MIX --> ENCODE["H.264 / AAC encode + faststart"]
+    ENCODE --> PROBE["ffprobe duration and stream validation"]
+    PROBE --> VIDEO["Final MP4"]
+```
+
+`NarrationBuilder` deduplicates identical sentences, synthesizes unique text with bounded
+concurrency, inserts sentence pauses and scene tail, enforces the opening and planned minimum
+durations, and appends a silent closing-card interval. Segment boundaries use cumulative audio
+timestamps, while frame counts are derived from rounded cumulative end times to avoid per-scene
+rounding drift.
+
+The assembly stage:
+
+1. concatenates rendered scenes;
+2. burns sentence-timed ASS subtitles;
+3. loudness-normalizes voice;
+4. optionally loops, trims, fades, and side-chain-ducks music;
+5. encodes H.264/AAC with `faststart`; and
+6. compares final media duration and streams against the narration timeline.
+
+## Artifact and state layout
+
+Artifacts are namespaced by deterministic job ID:
+
+```text
+jobs/<job_id>/
+  inputs/
+    images/<original name>
+    music/<original name>
+  vision.json
+  content.json
+  narration_plan.json
+  takeaways.json
+  summary_plan.json
+  visual_plan.json
+  audio/
+    narration.json
+    narration_full.wav
+    narration_full.mp3
+  render/
+    visual_001.mp4
+    ...
+    closing.json
+    complete.json
+  stages/
+    analyze_images.json
+    ...
+    assemble.json
+  usage/
+    <node>-<uuid>.json
+  usage.json
+  subtitles.ass
+  video.mp4
+  result.json
+
+cache/tts/<sha256>.wav
+```
+
+### Stage receipt
+
+Each `stages/<node>.json` receipt contains:
+
+```json
+{
+  "spec": "<sha256 of JobSpec JSON>",
+  "dependencies": {
+    "jobs/<job_id>/<dependency-key>": "<sha256>"
+  },
+  "outputs": {
+    "jobs/<job_id>/<output-key>": "<sha256>"
+  }
+}
+```
+
+A receipt matches only when:
+
+- the spec fingerprint is unchanged;
+- the exact dependency-key set and fingerprints match;
+- the exact output-key set is known for the node;
+- every output exists; and
+- every output hash matches the receipt.
+
+This is stronger than checking a stage marker file alone.
+
+### Job-store entity
+
+The logical `JobRecord` has:
+
+| Field | Meaning |
+|---|---|
+| `job_id` | Deterministic primary key. |
+| `spec` | Canonical `JobSpec` serialized as JSON/JSONB. |
+| `status` | `queued`, `running`, `succeeded`, or `failed`. |
+| `attempts` | Number of execution attempts that reached the running state. |
+| `error` | Bounded exception class/message from the last failure. |
+| `result` | Last successful public result dictionary. |
+| `created_at` / `updated_at` | Durable backend timestamps; not part of the in-memory dataclass. |
+
+LangGraph checkpoint tables are managed by its checkpointer and are separate from this application
+table.
+
+## Persistence and recovery
+
+The system has two persistence roles:
+
+| Role | Data | Current implementations |
+|---|---|---|
+| Artifact storage | Inputs, stage JSON, receipts, usage, TTS cache, scene clips, audio, subtitles, final video | `LocalArtifactStore` below `ARTIFACT_DIR` |
+| Job and checkpoint state | Job record, attempts, lock, result, LangGraph progress | Memory, SQLite, or PostgreSQL |
+
+`STORAGE_BACKEND` changes job/checkpoint persistence, not artifact persistence. Distributed workers
+using PostgreSQL must therefore share the same writable `ARTIFACT_DIR`.
+
+### Recovery algorithm
+
+For each pipeline node, execution follows these rules:
+
+```mermaid
+flowchart TD
+    NODE["Enter node"] --> RECEIPT{"Receipt matches?"}
+    RECEIPT -- Yes --> INPUT{"analyze_images input hashes match?"}
+    INPUT -- Yes --> SKIP["Skip node"]
+    INPUT -- No --> INVALID
+    RECEIPT -- No --> STALE{"Receipt or marker exists?"}
+    STALE -- Yes --> INVALID["Delete node outputs and receipt"]
+    STALE -- No --> RUN["Run node"]
+    INVALID --> RUN
+    RUN --> VALIDATE{"Output/schema/media valid?"}
+    VALIDATE -- No --> FAILED["Leave node failed"]
+    VALIDATE -- Yes --> WRITE["Write receipt last"]
+    WRITE --> NEXT["Advance checkpoint to next node"]
+    SKIP --> NEXT
+```
+
+Checkpoints and receipts solve different failures:
+
+- a checkpoint remembers the next graph node after a successful transition;
+- a receipt proves that a completed node still matches the spec, inputs, and outputs;
+- per-sentence TTS cache entries avoid repeating completed synthesis inside a failed stage; and
+- existing scene files avoid rerendering completed clips inside a failed render stage.
+
+If a checkpoint is stale or finished but artifacts are invalid, the pipeline deletes the checkpoint
+thread and restarts traversal. Valid artifacts are still skipped by their receipts.
 
 ### Backend behavior
 
 | Backend | Job records and checkpoints | Per-job lock | Intended use |
 |---|---|---|---|
-| `memory` | Process memory | In-process thread-safe lock | Tests and ephemeral single-process runs |
-| `sqlite` | Main SQLite file plus a separate checkpoint database | Per-job SQLite `BEGIN IMMEDIATE` lock database | Durable local or single-host use |
-| `postgres` | `video_jobs` plus LangGraph PostgreSQL checkpoints | PostgreSQL advisory lock | Shared durable worker deployments |
+| `memory` | Process-local records and `InMemorySaver` | Thread-safe in-process lock set | Tests and ephemeral single-process runs |
+| `sqlite` | Main SQLite file plus a separate LangGraph database | `BEGIN IMMEDIATE` in a per-job lock database | Durable local or single-host use |
+| `postgres` | `video_jobs` plus LangGraph PostgreSQL tables | Session-scoped `pg_try_advisory_lock` | Durable multi-worker deployments |
 
-PostgreSQL locks are session-scoped and are released when the database connection closes. SQLite
-locks and checkpoint databases are also connection-scoped. Locks are non-blocking so an orchestrator
-can report or retry contention instead of starting duplicate paid work.
+SQLite and PostgreSQL lock checks are non-blocking. PostgreSQL session locks are released if the
+worker connection closes, avoiding stale application lock rows.
+
+## Provider and rendering boundaries
+
+### AI contracts
+
+`LLMProvider` provides schema-constrained generation and normalized usage. `TTSProvider` returns PCM
+WAV bytes. `PromptRunner` applies application-level validation and correction before accepting an
+artifact.
+
+Provider selection is frozen per job:
+
+- language and vision: Google, OpenAI, Anthropic, or OpenRouter;
+- speech: Google, OpenAI, or OpenRouter;
+- request-level overrides take precedence over environment defaults for Python/API jobs;
+- CLI metadata and CLI flags are adapted into the same request override fields.
+
+`CachingTTS` keys speech clips by provider identity, model, normalized text, locale, resolved voice,
+and style. The cache is outside the per-job namespace because identical speech can be safely reused
+across jobs.
+
+### Media contracts
+
+- `ImageLibrary` applies EXIF rotation, normalization, and manifest ordering.
+- `FrameComposer` and `SceneRenderer` enforce content-aware image fitting and text/credit safe areas.
+- `FFmpeg` owns bounded concurrent scene execution and binary command handling.
+- `AssSubtitleWriter` uses the exact `SentenceClip` timeline and segment emphasis terms.
+- `VideoAssembler` concatenates, subtitles, mixes, and encodes media.
+- `ffprobe` verifies streams, frame/duration information, and the final A/V delta.
 
 ## Deployment model
 
-FastAPI, Dagster, and Airflow should treat `submit` and `execute` as separate operational steps
-where durable queuing matters. The producer persists a job and transports only its ID. The worker
-opens a creator with the same state database and artifact mount, then calls `execute(job_id)`.
+For durable queueing, keep submission and execution separate. A producer persists the request and
+places only `job_id` on a queue. A worker opens the same state backend and artifact mount, then calls
+`execute(job_id)`.
 
-Every execution worker needs the same:
+Every worker requires the same:
 
-- Python package and configuration;
-- provider credentials and models;
-- `DATABASE_URL` or other state backend configuration;
-- writable `ARTIFACT_DIR`;
-- FFmpeg, `ffprobe`, libass, and required language fonts.
+- Python package and compatible frozen generation settings;
+- provider credentials and selected models;
+- `DATABASE_URL` or SQLite state configuration;
+- shared writable `ARTIFACT_DIR`;
+- FFmpeg, `ffprobe`, libass, and fonts required by the selected languages.
 
-Do not use the memory backend across processes, and do not send image bytes or generated media
-through orchestrator metadata or message payloads. PostgreSQL persists coordination and checkpoints;
-the shared artifact mount persists the files used to resume work.
+The deployment topology is:
 
-## Code boundaries
+```mermaid
+flowchart LR
+    CLIENT["API / orchestrator producer"] --> QUEUE["External queue or orchestrator"]
+    CLIENT --> API["Creator submit"]
+    API --> STORE["Shared PostgreSQL<br/>job record + checkpoints"]
+    API --> FS["Shared artifact mount"]
+    QUEUE --> W1["Worker 1<br/>execute(job_id)"]
+    QUEUE --> W2["Worker 2<br/>execute(job_id)"]
+    W1 --> STORE
+    W2 --> STORE
+    W1 --> FS
+    W2 --> FS
+    W1 --> PROVIDERS["LLM / TTS providers"]
+    W2 --> PROVIDERS
+```
+
+Do not use the memory backend across processes. Do not place image bytes or generated media in queue
+metadata. PostgreSQL coordinates workers and checkpoints, while the shared artifact mount carries all
+large data.
+
+## Code map
 
 | Area | Primary modules |
 |---|---|
 | Public package facade | `leo_video_creator/__init__.py`, `video_pipeline/__init__.py` |
 | CLI and JSON adapter | `video_pipeline/cli.py`, `main.py`, `create-video.sh` |
-| Request facade and lifecycle | `video_pipeline/core_api.py` |
-| Request models and job identity | `video_pipeline/jobs.py` |
+| Public request and lifecycle facade | `video_pipeline/core_api.py` |
+| Job entities and deterministic identity | `video_pipeline/jobs.py` |
 | Runtime composition | `video_pipeline/runtime.py` |
-| Job lifecycle, locking, and result validation | `video_pipeline/service.py`, `storage/` |
-| Workflow and integrity receipts | `video_pipeline/pipeline.py` |
-| Structured generation and prompt strategies | `video_pipeline/prompts.py`, `video_pipeline/models.py` |
-| AI providers, retries, and TTS cache | `video_pipeline/ai/` |
-| Spoken-language validation, audio, and timing | `video_pipeline/text.py`, `video_pipeline/audio.py` |
-| Image normalization, typography, and scene rendering | `video_pipeline/visuals.py` |
+| Job lifecycle, locks, and result validation | `video_pipeline/service.py`, `storage/` |
+| Workflow, dependencies, and receipts | `video_pipeline/pipeline.py` |
+| Structured generation schemas | `video_pipeline/models.py` |
+| Prompt tasks and validation strategies | `video_pipeline/prompts.py` |
+| Providers, retry policy, and TTS cache | `video_pipeline/ai/` |
+| Spoken-language validation, PCM audio, and timing | `video_pipeline/text.py`, `video_pipeline/audio.py` |
+| Images, typography, and scene rendering | `video_pipeline/visuals.py` |
 | ASS subtitles and final assembly | `video_pipeline/subtitles.py`, `video_pipeline/assembler.py` |
-| FFmpeg execution and validation | `video_pipeline/media.py` |
+| FFmpeg execution and media validation | `video_pipeline/media.py` |
 | Atomic final-file delivery | `video_pipeline/delivery.py` |
 
-For adapter examples and deployment commands, see [Developer Notes](developer-notes.md). For content
+For request examples and adapter integration, see [Developer Notes](developer-notes.md). For content
 strategy behavior and request fields, see [Content Types](content-types.md).
