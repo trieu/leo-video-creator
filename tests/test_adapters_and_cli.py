@@ -303,10 +303,37 @@ def test_source_metadata_rejects_non_boolean_overwrite(tmp_path):
 def test_project_source_metadata_defaults_to_sqlite():
     metadata = SourceMetadata.load()
     request = PipelineRequest.resolve()
+    project_root = Path(__file__).resolve().parents[1]
 
     assert metadata.author == "Trieu"
     assert request.storage_backend == "sqlite"
-    assert request.sqlite_path == str((Path(__file__).resolve().parents[1] / ".video_store/state.sqlite3").resolve())
+    assert request.input_dir == (project_root / "sample/input1").resolve()
+    assert request.output == (project_root / "sample/output1/video_future_of_work_2027.mp4").resolve()
+    assert request.background_music == str((project_root / "sounds/bensound-sunray.mp3").resolve())
+    assert request.sqlite_path == str((project_root / ".video_store/state.sqlite3").resolve())
+
+
+def test_source_metadata_resolves_music_relative_to_its_file(tmp_path):
+    sounds = tmp_path / "sounds"
+    sounds.mkdir()
+    music = sounds / "theme.mp3"
+    music.write_bytes(b"music")
+    config_dir = tmp_path / "sample" / "input"
+    config_dir.mkdir(parents=True)
+    config = config_dir / "source-metadata.json"
+    config.write_text(json.dumps({
+        "author": "Author",
+        "email": "author@example.com",
+        "website": "https://example.com",
+        "final_title": "Final",
+        "call_to_action": "Continue",
+        "background_music": "../../sounds/theme.mp3",
+    }))
+
+    metadata = SourceMetadata.load(config)
+
+    assert metadata.background_music == str(music.resolve())
+    assert metadata.background_music_path() == music.resolve()
 
 
 @pytest.mark.parametrize(
@@ -328,7 +355,7 @@ def test_nested_sample_source_metadata_resolves_relative_paths(
 
     assert str(request.input_dir) == str((project_root / "sample" / input_dir).resolve())
     assert str(request.output) == str((project_root / "sample" / f"output{metadata_name[-1]}" / output_name).resolve())
-    assert str(request.background_music) == str((project_root / "sounds/pufino-thoughtful.mp3").resolve())
+    assert str(request.background_music) == str((project_root / "sounds/bensound-sunray.mp3").resolve())
     assert request.provider is None
     assert request.tts_provider is None
 

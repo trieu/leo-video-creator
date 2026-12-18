@@ -14,6 +14,7 @@ from video_pipeline.jobs import InputFile, JobSpec, SourceMetadata, generation_s
 from video_pipeline.models import ContentResult, NarrationPlan, VisionResult, VisualPlan
 from video_pipeline.prompts import (
     ContentPrompt,
+    ContentVerificationPrompt,
     NarrationPrompt,
     PromptRunner,
     PromptStrategy,
@@ -309,6 +310,32 @@ def test_visual_plan_rejects_all_text_cards_when_images_exist(request_factory):
         task.validate(plan)
 
 
+def test_visual_plan_repairs_all_text_cards_from_narration_bindings(request_factory):
+    table = responses()
+    bad = table[VisualPlan].model_copy(deep=True)
+    bad.scenes[0].title = "Customer data in one view"
+    bad.scenes[0].caption = "See why unified context changes the outcome."
+    for item in bad.scenes[1:]:
+        item.visual_type = "text_card"
+        item.image_index = None
+    table[VisualPlan] = [bad, bad.model_copy(deep=True)]
+    llm, usage = FakeLLM(table), []
+    task = VisualPlanPrompt(
+        request_factory(), Settings(), table[NarrationPlan], table[VisionResult],
+        [_Asset(), _Asset()],
+    )
+
+    result = PromptRunner(llm, usage).run(task)
+
+    assert [scene.visual_type for scene in result.scenes] == [
+        "text_card",
+        "image",
+        "image",
+    ]
+    assert [scene.image_index for scene in result.scenes[1:]] == [0, 1]
+    assert len(usage) == 2
+
+
 def test_visual_plan_accepts_relevant_source_image_after_opening(request_factory):
     table = responses()
     task = VisualPlanPrompt(
@@ -529,6 +556,26 @@ def test_content_prompt_localizes_ocr_evidence_for_target_language(request_facto
     assert "Image OCR may preserve its exact source language as evidence" in prompt
 
 
+def test_content_verification_reconciles_all_supplied_evidence(request_factory):
+    request = request_factory(
+        topic="Verified customer profile",
+        source_notes="The supplied report identifies a 2025 launch.",
+    )
+    content = responses()[ContentResult]
+    vision = responses()[VisionResult]
+
+    prompt = " ".join(
+        ContentVerificationPrompt(request, Settings(), content, vision).render().split()
+    )
+
+    assert "topic and source notes below as authoritative supplied facts" in prompt
+    assert request.topic in prompt
+    assert request.source_notes in prompt
+    assert content.central_topic in prompt
+    assert vision.overall_visual_context in prompt
+    assert "sole content brief" in prompt
+
+
 def test_source_claims_keep_attribution_through_narration(request_factory):
     request = request_factory(
         content_type="news_analysis",
@@ -619,7 +666,7 @@ def test_source_metadata_is_persisted_in_job_spec(request_factory):
         "Website: https://leocdp.com",
     )
     assert spec.source_metadata.background_music_path() == (
-        Path(__file__).resolve().parents[1] / "sounds/pufino-thoughtful.mp3"
+        Path(__file__).resolve().parents[1] / "sounds/bensound-sunray.mp3"
     )
 
 
@@ -665,8 +712,51 @@ def test_pipeline_node_logs_status(env, caplog):
 
     pipeline._node("analyze_images")({"job_id": record.job_id})
 
-    assert "[1/9] Analyze source images started" in caplog.text
-    assert "[1/9] Analyze source images completed" in caplog.text
+    assert "[1/10] Analyze source images started" in caplog.text
+    assert "[1/10] Analyze source images completed" in caplog.text
+
+
+def test_verify_content_persists_corrected_brief_for_narration(env):
+    record, _ = env.submit(
+        topic="Verified topic",
+        source_notes="The supplied source confirms the verified topic.",
+        music=("music.wav", b"music"),
+    )
+    pipeline = env.service().pipeline(JobSpec.model_validate(record.spec))
+    pipeline.analyze_images()
+    pipeline.enrich_content()
+
+    pipeline.verify_content()
+
+    verified = ContentResult.model_validate(
+        env.store.get_json(f"jobs/{record.job_id}/verified_content.json")
+    )
+    env.store.put_json(
+        f"jobs/{record.job_id}/verified_content.json",
+        verified.model_copy(update={"central_topic": "Corrected verified topic"}).model_dump(mode="json"),
+    )
+    pipeline.write_narration()
+    narration_request = next(
+        request for request in reversed(env.llm.requests) if request.schema is NarrationPlan
+    )
+    assert "Corrected verified topic" in narration_request.prompt
+    assert list(pipeline.ARTIFACTS).index("verify_content") + 1 == list(
+        pipeline.ARTIFACTS
+    ).index("write_narration")
+
+
+def test_checkpoint_before_new_verify_stage_is_not_resumable(env, monkeypatch):
+    record, _ = env.submit(music=("music.wav", b"music"))
+    pipeline = env.service().pipeline(JobSpec.model_validate(record.spec))
+    monkeypatch.setattr(pipeline, "done", lambda node: True)
+
+    finished = ["analyze_images", "enrich_content"]
+
+    assert not pipeline._can_resume(("write_narration",), finished)
+    assert pipeline._can_resume(
+        ("write_narration",),
+        [*finished, "verify_content"],
+    )
 
 
 def test_vision_analyzes_each_source_image_in_its_own_request(env):

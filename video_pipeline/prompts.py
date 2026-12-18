@@ -559,6 +559,41 @@ record missing or conflicting evidence in missing_evidence. Do not fabricate sta
 quotations, claims, chronology, or source context. If evidence is insufficient, narrow the brief."""
 
 
+class ContentVerificationPrompt(PromptTask[ContentResult]):
+    """Reconcile the enriched brief against the complete supplied evidence."""
+
+    schema, label = ContentResult, "content_verification"
+
+    def __init__(
+        self,
+        request: JobSpec,
+        settings: Settings,
+        content: ContentResult,
+        vision: VisionResult,
+    ):
+        super().__init__(request, settings)
+        self.content, self.vision = content, vision
+
+    def render(self):
+        r = self.request
+        return f"""Verify and correct this evidence brief before it is used to write narration.
+Treat the user topic and source notes below as authoritative supplied facts and constraints.
+Topic: {to_json(r.topic)}
+User source notes: {to_json(r.source_notes or '(none)')}
+Draft enriched content: {to_json(self.content)}
+Complete image evidence: {to_json(self.vision)}
+The language and audience are {r.language_name} ({r.language}/{r.locale}).
+Reconcile contradictions across the topic, source notes, draft brief, and visible image evidence.
+Preserve every supported fact and the exact meaning of numbers, names, dates, units, periods,
+denominators, quotations, and attribution. Move unsupported or overstated statements out of
+verified_facts. Put reasoned implications in interpretations and unresolved gaps or conflicts in
+missing_evidence. Keep attributed claims explicit in key_messages rather than presenting them as
+independent verification. Do not invent facts, citations, chronology, causality, or source context.
+Keep the central_topic aligned with the supplied topic. Revise the narrative arc and closing takeaway
+so the returned ContentResult is internally consistent and safe to use as the narration's sole
+content brief. Return the complete corrected brief, not an audit report."""
+
+
 class KeyTakeawayExtractor(PromptTask[KeyTakeawayResult]):
     """Extract and rank at most three distinct, supported ideas from all source material."""
 
@@ -976,6 +1011,37 @@ class VisualPlanPrompt(PromptTask[VisualPlan]):
     def thinking(self):
         return self.strategy.content.vision_thinking
 
+    def repair(self, result: VisualPlan, error: ValueError) -> VisualPlan | None:
+        del error
+        if not self.assets or len(result.scenes) != len(self.narration.segments):
+            return None
+        expected_images = list(range(len(self.assets)))
+        narration_images = [
+            segment.source_image_index
+            for segment in self.narration.segments[1:]
+        ]
+        if (
+            any(not isinstance(index, int) for index in narration_images)
+            or sorted(index for index in narration_images if isinstance(index, int))
+            != expected_images
+        ):
+            return None
+
+        repaired = result.model_copy(deep=True)
+        changed = False
+        for scene, image_index in zip(repaired.scenes[1:], narration_images):
+            if scene.visual_type != "image" or scene.image_index != image_index:
+                scene.visual_type = "image"
+                scene.image_index = image_index
+                changed = True
+        if changed:
+            log.warning(
+                "Visual plan image assignments repaired from narration bindings: %s",
+                narration_images,
+            )
+            return repaired
+        return None
+
     def validate(self, result):
         if [scene.segment_id for scene in result.scenes] != [
             segment.segment_id for segment in self.narration.segments
@@ -1090,6 +1156,15 @@ class VisualPlanPrompt(PromptTask[VisualPlan]):
 
     def render(self):
         strategy = self.strategy
+        narration_images = [
+            segment.source_image_index
+            for segment in self.narration.segments[1:]
+        ]
+        image_binding_instruction = (
+            "For every detail scene, visual_type MUST be \"image\" and image_index MUST use this "
+            f"segment-ordered mapping: {narration_images}. A detail scene MUST NOT be text_card."
+            if self.assets else ""
+        )
         opening = (
             "\nOpening contract: Scene 1 must be a clear text-only card lasting at least five seconds. "
             f"{strategy.content.opening}"
@@ -1105,6 +1180,7 @@ When source images exist, every scene after the opening must use the source-imag
 The opening is the only text_card narration scene. Use every input image exactly once; do not reuse
 images. Assign each image according to semantic evidence, not alphabetical file order. Match
 each scene's image_index to the matching narration segment's source_image_index exactly.
+{image_binding_instruction}
 specific names, labels, and figures in the narration to the image that visibly contains them.
 For example, a scene citing 82% and 77 must use the image whose readable text or evidence contains
 those figures. Do not put a 2027–2032 ranking narration over a 2030 jobs chart or skills matrix.

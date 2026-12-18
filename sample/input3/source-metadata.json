@@ -1,0 +1,45 @@
+{
+  "author": "Trieu",
+  "email": "trieu@leocdp.com",
+  "website": "https://leocdp.com",
+
+  "final_title": "CDP là gì? Vì sao quan trọng?",
+  "call_to_action": "Doanh nghiệp của bạn đang quản lý dữ liệu khách hàng như thế nào? Chia sẻ bên dưới.",
+  "background_music": "../../sounds/bensound-sunray.mp3",
+
+  "input_dir": ".",
+  "topic": "Customer Data Platform (CDP) là gì và vì sao quan trọng? Tìm hiểu cách CDP giúp doanh nghiệp kết nối dữ liệu khách hàng để hiểu và phục vụ khách hàng tốt hơn.",
+  "keywords": [
+    "Customer Data Platform",
+    "CDP",
+    "customer 360",
+    "dữ liệu khách hàng",
+    "hồ sơ khách hàng hợp nhất",
+    "hành trình khách hàng",
+    "tích hợp dữ liệu",
+    "dữ liệu bên thứ nhất",
+    "phân tích khách hàng",
+    "cá nhân hóa trải nghiệm",
+    "dữ liệu phân mảnh"
+  ],
+
+  "source_notes": "MỤC TIÊU\nGiải thích Customer Data Platform (CDP) bằng tiếng Việt, dễ hiểu với người mới bắt đầu. Dùng bốn ảnh nguồn để làm ví dụ và minh họa cho lời giải thích.\n\nTRỌNG TÂM\nLàm rõ CDP là gì, cách kết nối thông tin khách hàng từ các nguồn khác nhau, ý nghĩa của góc nhìn khách hàng 360 độ và lý do doanh nghiệp có thể cần một CDP. Chỉ nêu chi tiết mà chủ đề và tài liệu được cung cấp hỗ trợ.\n\nCÁCH DÙNG ẢNH\nDùng mỗi ảnh nguồn đúng một lần trong phần nội dung chính. Ghép lời thoại và chữ trên cảnh với thông tin nhìn thấy trong ảnh tương ứng. Giữ nguyên tên sản phẩm, thuật ngữ và số liệu quan trọng; giải thích thuật ngữ tiếng Anh bằng tiếng Việt khi cần.\n\nĐỘ CHÍNH XÁC\nKhông tự bịa tính năng, số liệu, nghiên cứu tình huống, số lượng tích hợp hay mức cải thiện hiệu quả. Không khẳng định mọi CDP đều có cùng khả năng, hoặc đưa ra cam kết về quyền riêng tư, bảo mật hay kết quả kinh doanh nếu ảnh và tài liệu không chứng minh điều đó. Nếu nguồn chưa đủ để kết luận, hãy nói rõ giới hạn thay vì suy đoán.",
+
+  "output": "../output3/customer_data_platform.mp4",
+
+  "content_type": "learning",
+  "distribution_type": "long_form",
+  "summary_enabled": true,
+  "language": "vi",
+  "voice": null,
+  "provider": null,
+  "tts_provider": null,
+
+  "revision": "cdp-v1",
+  "overwrite": false,
+  "job_id": null,
+
+  "storage_backend": "sqlite",
+  "sqlite_path": "../../.video_store/state.sqlite3",
+  "database_url": null
+}

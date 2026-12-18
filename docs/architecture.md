@@ -461,7 +461,7 @@ classDiagram
 | `JobSpec` | `video_pipeline/jobs.py` | Serialized into the job store and addressed by the derived job ID. |
 | `JobRecord` | `storage/base.py` | Row in the in-memory, SQLite, or PostgreSQL job store. |
 | `VisionResult` / `ImageFact` | Image-analysis stage | `vision.json`. |
-| `ContentResult` | Content-enrichment stage | `content.json`. |
+| `ContentResult` | Content enrichment and verification stages | `content.json`, `verified_content.json`. |
 | `NarrationPlan` / `NarrationSegment` | Narration stage | `narration_plan.json`. |
 | `KeyTakeawayResult` / `KeyTakeaway` | Takeaway stage | `takeaways.json`. |
 | `SummaryPlan` / `SummaryScene` | Summary stage | `summary_plan.json`. |
@@ -482,6 +482,7 @@ flowchart TD
     INPUTS["Persisted source inputs"]
     VISION["analyze_images<br/>vision.json"]
     CONTENT["enrich_content<br/>content.json"]
+    VERIFIED["verify_content<br/>verified_content.json"]
     NARRATION["write_narration<br/>narration_plan.json"]
     TAKEAWAYS["extract_takeaways<br/>takeaways.json"]
     SUMMARY["generate_summary<br/>summary_plan.json"]
@@ -492,12 +493,14 @@ flowchart TD
 
     INPUTS --> VISION
     VISION --> CONTENT
-    CONTENT --> NARRATION
+    CONTENT --> VERIFIED
+    VISION --> VERIFIED
+    VERIFIED --> NARRATION
     VISION --> NARRATION
-    CONTENT --> TAKEAWAYS
+    VERIFIED --> TAKEAWAYS
     VISION --> TAKEAWAYS
     NARRATION --> TAKEAWAYS
-    CONTENT --> SUMMARY
+    VERIFIED --> SUMMARY
     NARRATION --> SUMMARY
     TAKEAWAYS --> SUMMARY
     NARRATION --> VISUALS
@@ -521,18 +524,18 @@ flowchart TD
 |---:|---|---|---|---|
 | 1 | `analyze_images` | source images | `vision.json` | Analyze each image independently, merge by source index, classify image content type, and capture visible evidence. |
 | 2 | `enrich_content` | `vision.json` | `content.json` | Separate verified facts, interpretations, evidence gaps, and the intended narrative arc. |
-| 3 | `write_narration` | `content.json` and `vision.json` | `narration_plan.json` | Produce the ordered editorial script and bind image-specific details to segments. |
-| 4 | `extract_takeaways` | content, vision, narration | `takeaways.json` | Rank up to three evidence-supported ideas and explicitly record gaps. |
-| 5 | `generate_summary` | content, narration, takeaways | `summary_plan.json` | Produce zero scenes when disabled or exactly four localized summary scenes when enabled. |
-| 6 | `plan_visuals` | narration, vision, source images | `visual_plan.json` | Assign image or text-card treatment to each editorial segment. |
-| 7 | `create_audio` | editorial narration, summary plan | `audio/narration.json`, full WAV, full MP3 | Merge editorial and summary narration, synthesize/cache sentences, validate language, and create an exact timeline. |
-| 8 | `render_scenes` | visual plan, summary plan, timing, vision classifications, source images | `render/complete.json`, scene MP4s | Render editorial and summary scenes, then a renderer-owned closing card. |
-| 9 | `assemble` | rendered scenes, audio, optional music, editorial/summary plans for counts | `result.json`, MP4, ASS, usage | Burn subtitles, mix/master audio, encode, validate with `ffprobe`, and publish result metadata. |
+| 3 | `verify_content` | `content.json`, `vision.json`, topic, source notes | `verified_content.json` | Reconcile the draft brief with all supplied evidence, downgrade unsupported claims, and publish the content brief used downstream. |
+| 4 | `write_narration` | `verified_content.json` and `vision.json` | `narration_plan.json` | Produce the ordered editorial script and bind image-specific details to segments. |
+| 5 | `extract_takeaways` | verified content, vision, narration | `takeaways.json` | Rank up to three evidence-supported ideas and explicitly record gaps. |
+| 6 | `generate_summary` | verified content, narration, takeaways | `summary_plan.json` | Produce zero scenes when disabled or exactly four localized summary scenes when enabled. |
+| 7 | `plan_visuals` | narration, vision, source images | `visual_plan.json` | Assign image or text-card treatment to each editorial segment. |
+| 8 | `create_audio` | editorial narration, summary plan | `audio/narration.json`, full WAV, full MP3 | Merge editorial and summary narration, synthesize/cache sentences, validate language, and create an exact timeline. |
+| 9 | `render_scenes` | visual plan, summary plan, timing, vision classifications, source images | `render/complete.json`, scene MP4s | Render editorial and summary scenes, then a renderer-owned closing card. |
+| 10 | `assemble` | rendered scenes, audio, optional music, editorial/summary plans for counts | `result.json`, MP4, ASS, usage | Burn subtitles, mix/master audio, encode, validate with `ffprobe`, and publish result metadata. |
 
-> **Current integrity note:** `write_narration` reads both `content.json` and `vision.json`, but its
-> receipt declares only `content.json`. `render_scenes` reads vision classifications and source
-> images, but its receipt declares only the visual plan, summary plan, and narration timing. These
-> omissions are usually masked by upstream receipt invalidation. They remain correctness gaps if an
+> **Current integrity note:** `render_scenes` reads vision classifications and source images, but
+> its receipt declares only the visual plan, summary plan, and narration timing. This omission is
+> usually masked by upstream receipt invalidation. It remains a correctness gap if an
 > upstream rerun produces byte-identical declared outputs while changing a directly consumed value.
 > For example, a changed vision classification could affect image fitting even when the visual
 > plan's persisted JSON stays identical. `assemble` also rereads editorial/summary plans for result
@@ -540,7 +543,9 @@ flowchart TD
 
 `PromptRunner` allows at most one corrective second prompt after a rejected structured response.
 Provider adapters separately retry transient errors. Usage is recorded after billed calls, including a
-call that returns a structurally invalid response.
+call that returns a structurally invalid response. After visual-planning retries, a narrowly scoped
+final repair may restore detail scenes from the narration's already-validated `source_image_index`
+mapping; invalid text, scene counts, evidence, or other contracts still fail explicitly.
 
 ### Summary branch invariants
 
@@ -611,6 +616,7 @@ jobs/<job_id>/
     music/<original name>
   vision.json
   content.json
+  verified_content.json
   narration_plan.json
   takeaways.json
   summary_plan.json
@@ -626,6 +632,9 @@ jobs/<job_id>/
     complete.json
   stages/
     analyze_images.json
+    enrich_content.json
+    verify_content.json
+    write_narration.json
     ...
     assemble.json
   usage/

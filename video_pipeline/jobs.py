@@ -22,7 +22,7 @@ from .config import (
     normalize_language,
 )
 
-PIPELINE_VERSION = "20"  # bump when a code change should produce new videos for old inputs
+PIPELINE_VERSION = "21"  # bump when a code change should produce new videos for old inputs
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SOURCE_METADATA = PROJECT_ROOT / "sample/input1/source-metadata.json"
 
@@ -106,8 +106,22 @@ class SourceMetadata(BaseModel):
     @classmethod
     def load(cls, path: Path | None = None) -> SourceMetadata:
         if path is not None:
-            return cls.model_validate(load_json_object(path))
-        return cls.model_validate(load_default_json_object())
+            source_path = path.resolve()
+            values = load_json_object(source_path)
+            base_dir = source_path.parent
+        elif DEFAULT_SOURCE_METADATA.is_file():
+            source_path = DEFAULT_SOURCE_METADATA.resolve()
+            values = load_json_object(source_path)
+            base_dir = source_path.parent
+        else:
+            values = load_default_json_object()
+            base_dir = PROJECT_ROOT
+        background_music = values.get("background_music")
+        if isinstance(background_music, str) and background_music.strip():
+            music_path = Path(background_music).expanduser()
+            if not music_path.is_absolute():
+                values["background_music"] = str((base_dir / music_path).resolve())
+        return cls.model_validate(values)
 
     def background_music_path(self, base_dir: Path | None = None) -> Path | None:
         if not self.background_music.strip():
@@ -168,7 +182,7 @@ class PipelineRequest(SourceMetadata):
             base_dir = config_path.parent
         else:
             config_values = default_values
-            base_dir = PROJECT_ROOT
+            base_dir = DEFAULT_SOURCE_METADATA.parent
 
         values = {**default_values, **config_values, **cli_overrides}
         cli_keys = set(cli_overrides)
@@ -183,10 +197,14 @@ class PipelineRequest(SourceMetadata):
             if not path.is_absolute():
                 if name in cli_keys:
                     origin = Path.cwd()
-                elif config_path and config_path != DEFAULT_SOURCE_METADATA and name in config_values:
-                    origin = base_dir
+                elif (
+                    config_path
+                    and config_path != DEFAULT_SOURCE_METADATA
+                    and name not in config_values
+                ):
+                    origin = DEFAULT_SOURCE_METADATA.parent
                 else:
-                    origin = PROJECT_ROOT
+                    origin = base_dir
                 path = origin / path
             values[name] = str(path.resolve())
 

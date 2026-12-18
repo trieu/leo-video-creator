@@ -50,14 +50,14 @@ def test_failed_job_resumes_without_repeating_ai_calls(env):
     with pytest.raises(RuntimeError, match="provider down"):
         env.service().execute(record.job_id)
     assert env.jobs.get(record.job_id).status == "failed"
-    assert len(env.llm.prompts) == 7 and not env.tts.calls
+    assert len(env.llm.prompts) == 8 and not env.tts.calls
 
     snapshot = env.service().pipeline(JobSpec.model_validate(record.spec)).build_graph(env.saver).get_state(
         {"configurable": {"thread_id": record.job_id}})
     assert snapshot.next == ("plan_visuals",)          # LangGraph checkpoint points at the failed node
 
     env.service().execute(record.job_id)
-    assert len(env.llm.prompts) == 8                   # only plan_visuals ran again
+    assert len(env.llm.prompts) == 9                   # only plan_visuals ran again
     done = env.jobs.get(record.job_id)
     assert done.status == "succeeded" and done.attempts == 2 and done.error is None
 

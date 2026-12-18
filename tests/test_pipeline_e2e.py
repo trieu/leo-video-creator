@@ -33,7 +33,7 @@ def test_end_to_end(env, tmp_path, music):
     assert result["summary_segments"] == 4
     assert result["opening_scenes"] == result["closing_scenes"] == 1
     assert result["rendered_scenes"] == 8
-    assert len(env.store.get_json(f"jobs/{record.job_id}/usage.json")) == 7
+    assert len(env.store.get_json(f"jobs/{record.job_id}/usage.json")) == 8
 
 
 def test_openrouter_over_mocked_http(env):
@@ -74,4 +74,4 @@ def test_summary_can_be_disabled_without_changing_closing_contract(env):
     assert result["segments"] == result["editorial_segments"] == 3
     assert result["summary_segments"] == 0
     assert result["rendered_scenes"] == 4
-    assert len(env.store.get_json(f"jobs/{record.job_id}/usage.json")) == 5
+    assert len(env.store.get_json(f"jobs/{record.job_id}/usage.json")) == 6

@@ -468,7 +468,7 @@ classDiagram
 | `JobSpec` | `video_pipeline/jobs.py` | Lưu trong kho trạng thái công việc; `job_id` được tính từ nội dung của nó. |
 | `JobRecord` | `storage/base.py` | Lưu trong bộ nhớ, SQLite hoặc PostgreSQL. |
 | `VisionResult` / `ImageFact` | Giai đoạn phân tích ảnh | `vision.json`. |
-| `ContentResult` | Giai đoạn xây dựng nội dung | `content.json`. |
+| `ContentResult` | Giai đoạn xây dựng và xác minh nội dung | `content.json`, `verified_content.json`. |
 | `NarrationPlan` / `NarrationSegment` | Giai đoạn viết lời thoại | `narration_plan.json`. |
 | `KeyTakeawayResult` / `KeyTakeaway` | Giai đoạn rút ý chính | `takeaways.json`. |
 | `SummaryPlan` / `SummaryScene` | Giai đoạn tạo phần tóm tắt | `summary_plan.json`. |
@@ -490,6 +490,7 @@ flowchart TD
     INPUTS["Đầu vào nguồn đã lưu"]
     VISION["analyze_images<br/>vision.json"]
     CONTENT["enrich_content<br/>content.json"]
+    VERIFIED["verify_content<br/>verified_content.json"]
     NARRATION["write_narration<br/>narration_plan.json"]
     TAKEAWAYS["extract_takeaways<br/>takeaways.json"]
     SUMMARY["generate_summary<br/>summary_plan.json"]
@@ -500,12 +501,14 @@ flowchart TD
 
     INPUTS --> VISION
     VISION --> CONTENT
-    CONTENT --> NARRATION
+    CONTENT --> VERIFIED
+    VISION --> VERIFIED
+    VERIFIED --> NARRATION
     VISION --> NARRATION
-    CONTENT --> TAKEAWAYS
+    VERIFIED --> TAKEAWAYS
     VISION --> TAKEAWAYS
     NARRATION --> TAKEAWAYS
-    CONTENT --> SUMMARY
+    VERIFIED --> SUMMARY
     NARRATION --> SUMMARY
     TAKEAWAYS --> SUMMARY
     NARRATION --> VISUALS
@@ -529,16 +532,16 @@ flowchart TD
 |---:|---|---|---|---|
 | 1 | `analyze_images` | Ảnh nguồn | `vision.json` | Phân tích từng ảnh, giữ đúng thứ tự ảnh, phân loại và ghi lại những gì nhìn thấy. |
 | 2 | `enrich_content` | `vision.json` | `content.json` | Tách sự kiện có căn cứ, nhận định, phần còn thiếu và mạch nội dung. |
-| 3 | `write_narration` | `content.json`, `vision.json` | `narration_plan.json` | Viết lời thoại theo thứ tự và ghép từng đoạn với ảnh phù hợp. |
-| 4 | `extract_takeaways` | Nội dung, kết quả phân tích ảnh và lời thoại | `takeaways.json` | Chọn tối đa ba ý chính có bằng chứng; ghi rõ nếu bằng chứng chưa đủ. |
-| 5 | `generate_summary` | Nội dung, lời thoại và ý chính | `summary_plan.json` | Tạo phần tóm tắt rỗng khi tắt, hoặc đúng bốn cảnh khi bật. |
-| 6 | `plan_visuals` | Lời thoại, kết quả phân tích ảnh và ảnh nguồn | `visual_plan.json` | Chọn hình ảnh hoặc thẻ chữ cho từng đoạn biên tập. |
-| 7 | `create_audio` | Lời thoại biên tập và phần tóm tắt | `audio/narration.json`, WAV, MP3 | Ghép lời thoại, tạo hoặc dùng lại âm thanh từng câu, kiểm tra ngôn ngữ và lập dòng thời gian. |
-| 8 | `render_scenes` | Kế hoạch hình ảnh, phần tóm tắt, thời lượng, phân loại ảnh và ảnh nguồn | `render/complete.json`, các clip MP4 | Dựng cảnh biên tập, cảnh tóm tắt và cảnh kết do hệ thống tạo. |
-| 9 | `assemble` | Các cảnh, âm thanh, nhạc tùy chọn, kế hoạch nội dung để tính số cảnh | `result.json`, MP4, ASS, usage | Ghép cảnh, chèn phụ đề, phối âm, mã hóa và kiểm tra video bằng `ffprobe`. |
+| 3 | `verify_content` | `content.json`, `vision.json`, chủ đề và ghi chú nguồn | `verified_content.json` | Đối chiếu bản nháp với toàn bộ bằng chứng, hạ cấp nội dung chưa được hỗ trợ và xuất bản nội dung đã kiểm tra cho các bước sau. |
+| 4 | `write_narration` | `verified_content.json`, `vision.json` | `narration_plan.json` | Viết lời thoại theo thứ tự và ghép từng đoạn với ảnh phù hợp. |
+| 5 | `extract_takeaways` | Nội dung đã kiểm tra, kết quả phân tích ảnh và lời thoại | `takeaways.json` | Chọn tối đa ba ý chính có bằng chứng; ghi rõ nếu bằng chứng chưa đủ. |
+| 6 | `generate_summary` | Nội dung đã kiểm tra, lời thoại và ý chính | `summary_plan.json` | Tạo phần tóm tắt rỗng khi tắt, hoặc đúng bốn cảnh khi bật. |
+| 7 | `plan_visuals` | Lời thoại, kết quả phân tích ảnh và ảnh nguồn | `visual_plan.json` | Chọn hình ảnh hoặc thẻ chữ cho từng đoạn biên tập. |
+| 8 | `create_audio` | Lời thoại biên tập và phần tóm tắt | `audio/narration.json`, WAV, MP3 | Ghép lời thoại, tạo hoặc dùng lại âm thanh từng câu, kiểm tra ngôn ngữ và lập dòng thời gian. |
+| 9 | `render_scenes` | Kế hoạch hình ảnh, phần tóm tắt, thời lượng, phân loại ảnh và ảnh nguồn | `render/complete.json`, các clip MP4 | Dựng cảnh biên tập, cảnh tóm tắt và cảnh kết do hệ thống tạo. |
+| 10 | `assemble` | Các cảnh, âm thanh, nhạc tùy chọn, kế hoạch nội dung để tính số cảnh | `result.json`, MP4, ASS, usage | Ghép cảnh, chèn phụ đề, phối âm, mã hóa và kiểm tra video bằng `ffprobe`. |
 
-> **Lưu ý về kiểm tra tệp:** `write_narration` đọc cả `content.json` lẫn `vision.json`, nhưng bản ghi
-> của bước này chỉ theo dõi `content.json`. Tương tự, `render_scenes` đọc phân loại ảnh và ảnh nguồn,
+> **Lưu ý về kiểm tra tệp:** `render_scenes` đọc phân loại ảnh và ảnh nguồn,
 > trong khi bản ghi chỉ theo dõi kế hoạch hình ảnh, kế hoạch tóm tắt và thời lượng lời thoại. Phần lớn thay đổi
 > vẫn được phát hiện nhờ các bước trước đó; tuy nhiên, nếu một bước chạy lại tạo ra tệp đầu ra giống
 > hệt dù dữ liệu đầu vào trực tiếp đã đổi, bản ghi có thể không phát hiện thay đổi đó. Chẳng hạn,
@@ -548,7 +551,10 @@ flowchart TD
 
 Nếu phản hồi có cấu trúc không đạt yêu cầu, `PromptRunner` gửi lại yêu cầu cho mô hình AI thêm tối đa
 một lần kèm hướng dẫn sửa lỗi. Lớp kết nối nhà cung cấp tự thử lại khi gặp lỗi tạm thời. Hệ thống vẫn ghi
-nhận mức sử dụng sau mọi lần gọi bị tính phí, kể cả khi phản hồi không hợp lệ.
+nhận mức sử dụng sau mọi lần gọi bị tính phí, kể cả khi phản hồi không hợp lệ. Sau khi thử lại bước
+lập kế hoạch hình ảnh, hệ thống có thể sửa riêng ánh xạ ảnh của các cảnh chi tiết từ
+`source_image_index` đã được xác minh trong lời thoại; lỗi nội dung, số cảnh, bằng chứng hoặc hợp đồng
+khác vẫn sẽ bị báo lỗi rõ ràng.
 
 ### Quy tắc riêng cho phần tóm tắt
 
@@ -623,6 +629,7 @@ jobs/<job_id>/
     music/<tên gốc>
   vision.json
   content.json
+  verified_content.json
   narration_plan.json
   takeaways.json
   summary_plan.json
@@ -638,6 +645,9 @@ jobs/<job_id>/
     complete.json
   stages/
     analyze_images.json
+    enrich_content.json
+    verify_content.json
+    write_narration.json
     ...
     assemble.json
   usage/

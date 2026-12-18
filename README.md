@@ -28,7 +28,7 @@ the environment and create a video without setting up the project locally.
 <img src="https://raw.githubusercontent.com/trieu/leo-video-creator/main/sample/video-demo-screenshot.png" alt="Generated LEO video preview" height="450" />
 </center>
 
-<a href="https://youtube.com/shorts/fC2osFKZexU?feature=share" target="_blank" > THE HUMAN WEALTH EQUATION | TÌNH YÊU TẠO NÊN THỊNH VƯỢNG </a>
+<a href="https://youtube.com/shorts/h8r1oDrNp64?feature=share" target="_blank" >CDP là gì? Vì sao quan trọng? </a>
 
 ## Why LEO?
 
@@ -473,8 +473,10 @@ The test suite covers:
 ## Documentation
 
 - [Architecture](https://github.com/trieu/leo-video-creator/blob/main/docs/architecture.md)
+- [Kiến trúc hệ thống (Tiếng Việt)](https://github.com/trieu/leo-video-creator/blob/main/docs/architecture-vi.md)
 - [Developer notes](https://github.com/trieu/leo-video-creator/blob/main/docs/developer-notes.md)
 - [Content types and distribution formats](https://github.com/trieu/leo-video-creator/blob/main/docs/content-types.md)
+- [Loại nội dung và định dạng video (Tiếng Việt)](https://github.com/trieu/leo-video-creator/blob/main/docs/content-types-vi.md)
 
 ## Security
 

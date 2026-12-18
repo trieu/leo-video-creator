@@ -45,6 +45,7 @@ from .models import (
 )
 from .prompts import (
     ContentPrompt,
+    ContentVerificationPrompt,
     KeyTakeawayExtractor,
     NarrationPrompt,
     PromptRunner,
@@ -72,6 +73,7 @@ class VideoPipeline:
     ARTIFACTS = {
         "analyze_images": "vision.json",
         "enrich_content": "content.json",
+        "verify_content": "verified_content.json",
         "write_narration": "narration_plan.json",
         "extract_takeaways": "takeaways.json",
         "generate_summary": "summary_plan.json",
@@ -83,6 +85,7 @@ class VideoPipeline:
     PHASE_LABELS = {
         "analyze_images": "Analyze source images",
         "enrich_content": "Enrich content",
+        "verify_content": "Verify content evidence",
         "write_narration": "Write narration",
         "extract_takeaways": "Extract key takeaways",
         "generate_summary": "Generate summary scenes",
@@ -112,10 +115,15 @@ class VideoPipeline:
                 *(f"inputs/images/{item.name}" for item in self.spec.images),
             ],
             "enrich_content": ["vision.json"],
-            "write_narration": ["content.json"],
-            "extract_takeaways": ["content.json", "vision.json", "narration_plan.json"],
+            "verify_content": ["content.json", "vision.json"],
+            "write_narration": ["verified_content.json", "vision.json"],
+            "extract_takeaways": [
+                "verified_content.json",
+                "vision.json",
+                "narration_plan.json",
+            ],
             "generate_summary": [
-                "content.json",
+                "verified_content.json",
                 "narration_plan.json",
                 "takeaways.json",
             ],
@@ -279,8 +287,16 @@ class VideoPipeline:
         vision = self.load("analyze_images", VisionResult)
         self.ask("enrich_content", ContentPrompt(self.spec, self.settings, vision))
 
+    def verify_content(self) -> None:
+        self.ask("verify_content", ContentVerificationPrompt(
+            self.spec,
+            self.settings,
+            self.load("enrich_content", ContentResult),
+            self.load("analyze_images", VisionResult),
+        ))
+
     def write_narration(self) -> None:
-        content = self.load("enrich_content", ContentResult)
+        content = self.load("verify_content", ContentResult)
         vision = self.load("analyze_images", VisionResult)
         self.ask("write_narration", NarrationPrompt(self.spec, self.settings, content, vision))
 
@@ -288,7 +304,7 @@ class VideoPipeline:
         self.ask("extract_takeaways", KeyTakeawayExtractor(
             self.spec,
             self.settings,
-            self.load("enrich_content", ContentResult),
+            self.load("verify_content", ContentResult),
             self.load("analyze_images", VisionResult),
             self.load("write_narration", NarrationPlan),
         ))
@@ -298,7 +314,7 @@ class VideoPipeline:
             self.spec,
             self.settings,
             self.load("extract_takeaways", KeyTakeawayResult),
-            self.load("enrich_content", ContentResult),
+            self.load("verify_content", ContentResult),
             self.load("write_narration", NarrationPlan),
         ))
 
@@ -383,7 +399,7 @@ class VideoPipeline:
             self.spec,
             self.settings,
             self.load("extract_takeaways", KeyTakeawayResult),
-            self.load("enrich_content", ContentResult),
+            self.load("verify_content", ContentResult),
             editorial,
             summary,
             conflicts,
@@ -571,6 +587,15 @@ class VideoPipeline:
             graph.add_edge(a, b)
         return graph.compile(checkpointer=checkpointer)
 
+    def _can_resume(self, next_nodes: tuple[str, ...], finished: list[str]) -> bool:
+        if not next_nodes or not all(self.done(node) for node in finished):
+            return False
+        names = list(self.ARTIFACTS)
+        next_node = next_nodes[0]
+        if next_node not in names:
+            return False
+        return all(node in finished for node in names[:names.index(next_node)])
+
     def run(self, checkpointer) -> dict:
         """Start, or resume from the last checkpoint of this job."""
         log.info("%s: processing started (topic=%r, language=%s)",
@@ -579,7 +604,7 @@ class VideoPipeline:
         config: RunnableConfig = {"configurable": {"thread_id": self.spec.job_id}}
         snapshot = graph.get_state(config)
         finished = snapshot.values.get("done", [])
-        resume = bool(snapshot.next) and all(self.done(n) for n in finished)
+        resume = self._can_resume(tuple(snapshot.next), finished)
         log.info("%s: resume=%s, recorded phases=%d",
                  self.spec.job_id, resume, len(finished))
         if snapshot.values and not resume:  # finished or stale thread: artifacts still prevent rework

@@ -7,7 +7,7 @@
 
   "call_to_action": "Theo bạn, điều gì tạo nên sự giàu có thực sự: tiền bạc, tri thức hay tình yêu? Chia sẻ góc nhìn của bạn. Theo dõi Trieu Dataism tại https://leocdp.com",
 
-  "background_music": "../../sounds/pufino-thoughtful.mp3",
+  "background_music": "../../sounds/bensound-sunray.mp3",
 
   "input_dir": ".",
 
@@ -48,7 +48,7 @@
   "provider": null,
   "tts_provider": null,
 
-  "revision": "human-wealth-equation-v1",
+  "revision": "human-wealth-equation-v2",
   "overwrite": false,
   "job_id": null,
 
