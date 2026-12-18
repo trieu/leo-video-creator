@@ -381,11 +381,7 @@ def test_visual_plan_accepts_relevant_source_image_after_opening(request_factory
 def test_visual_plan_accepts_text_card_explanations_without_source_images(request_factory):
     table = responses()
     narration = table[NarrationPlan].model_copy(deep=True)
-    narration.segments.append(
-        narration.segments[-1].model_copy(
-            update={"segment_id": 4, "source_image_index": None}
-        )
-    )
+    narration.segments.append(narration.segments[-1].model_copy(update={"segment_id": 4, "source_image_index": None}))
     plan = table[VisualPlan].model_copy(deep=True)
     plan.scenes[0].title = "Customer data in one view"
     plan.scenes[0].caption = "See why unified context changes the outcome."
@@ -564,6 +560,21 @@ def test_narration_rejects_mismatched_language(request_factory):
 
     with pytest.raises(ValueError, match="Narration language must be Vietnamese"):
         NarrationPrompt(request, Settings(), responses()[ContentResult]).validate(plan)
+
+
+@pytest.mark.parametrize("language", ["vi", "vi-VN", "Vietnamese", "vi/vi-VN", "Vietnamese (vi/vi-VN)"])
+def test_narration_normalizes_equivalent_language_identifiers(
+    request_factory,
+    language,
+):
+    request = request_factory(content_type="learning", language="vi")
+    plan = responses()[NarrationPlan].model_copy(deep=True, update={"language": language})
+    for segment in plan.segments:
+        segment.narration = "Nội dung được viết hoàn toàn bằng tiếng Việt."
+
+    NarrationPrompt(request, Settings(), responses()[ContentResult]).validate(plan)
+
+    assert plan.language == "vi"
 
 
 def test_narration_normalizes_digits_for_language_safe_speech(request_factory):

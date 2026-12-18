@@ -93,6 +93,21 @@ def test_summary_generator_accepts_exactly_four_scenes_with_limits(
     task.validate(summary_for(distribution_type))
 
 
+def test_summary_normalizes_equivalent_language_identifier(request_factory):
+    plan = responses()[SummaryPlan].model_copy(deep=True, update={"language": "English/en-US"})
+    task = SummarySceneGenerator(
+        request_factory(),
+        Settings(),
+        responses()[KeyTakeawayResult],
+        responses()[ContentResult],
+        responses()[NarrationPlan],
+    )
+
+    task.validate(plan)
+
+    assert plan.language == "en"
+
+
 def test_summary_overview_requires_three_ordered_bullets(request_factory):
     request = request_factory()
     table = responses()
@@ -140,9 +155,9 @@ def test_vietnamese_summary_normalizes_localized_header_and_complete_bullets(
         scene.visual_prompt = "Bố cục điện thoại rõ ràng với khoảng trắng hợp lý."
     for scene in plan.scenes[1:]:
         scene.title = "Ý chính có ý nghĩa"
-        scene.caption = "Giải thích ý chính bằng câu hoàn chỉnh và dễ hiểu."
         scene.highlight = "Nội dung cần dịch đầy đủ sang tiếng Việt"
     for scene, idea in zip(plan.scenes[1:], takeaways.ideas):
+        scene.caption = idea.explanation
         scene.narration = idea.explanation
     task = SummarySceneGenerator(
         request_factory(language="vi"),
@@ -179,6 +194,100 @@ def test_vietnamese_takeaways_reject_untranslated_english_labels(
 
     with pytest.raises(ValueError, match="written in Vietnamese"):
         task.validate(takeaways)
+
+
+def test_vietnamese_takeaways_allow_english_terms_in_localized_sentences(
+    request_factory,
+):
+    table = responses()
+    invalid = table[KeyTakeawayResult].model_copy(deep=True)
+    content = table[ContentResult].model_copy(deep=True)
+    content.verified_facts = ["Dữ liệu khách hàng được kết nối trong một hồ sơ chung."]
+    narration = table[NarrationPlan].model_copy(deep=True, update={"language": "vi"})
+    for segment in narration.segments:
+        segment.key_idea = "Dữ liệu khách hàng được kết nối trong một hồ sơ chung."
+        segment.narration = "Dữ liệu khách hàng được kết nối trong một hồ sơ chung."
+    for rank, idea in enumerate(invalid.ideas, 1):
+        idea.title = f"Ý chính thứ {rank} có ý nghĩa"
+        idea.explanation = "Nội dung giải thích bằng tiếng Việt rõ ràng và đầy đủ."
+        idea.highlight = "Điểm chính được diễn đạt trọn vẹn bằng tiếng Việt."
+        idea.evidence = list(content.verified_facts)
+    invalid.ideas[0].explanation = "AI literacy giúp sử dụng dữ liệu khách hàng trong một hồ sơ chung."
+    invalid.ideas[0].title = "AI literacy giúp kết nối dữ liệu khách hàng"
+    invalid.ideas[0].highlight = "AI literacy giúp khách hàng được hiểu trong một hồ sơ chung"
+    task = KeyTakeawayExtractor(
+        request_factory(language="vi"),
+        Settings(),
+        content,
+        table[VisionResult],
+        narration,
+    )
+
+    task.validate(invalid)
+
+    assert invalid.ideas[0].title == "AI literacy giúp kết nối dữ liệu khách hàng"
+    assert invalid.ideas[0].highlight == "AI literacy giúp khách hàng được hiểu trong một hồ sơ chung"
+
+
+def test_prompt_runner_preserves_english_terms_inside_vietnamese_takeaways(
+    request_factory,
+):
+    table = responses()
+    content = table[ContentResult].model_copy(deep=True)
+    content.verified_facts = ["Năng lực trí tuệ nhân tạo giúp người lao động đưa ra quyết định tốt hơn."]
+    content.key_messages = list(content.verified_facts)
+    content.interpretations = []
+    content.narrative_arc = list(content.verified_facts)
+    content.closing_takeaway = content.verified_facts[0]
+    narration = table[NarrationPlan].model_copy(deep=True, update={"language": "vi"})
+    narration.thesis = content.verified_facts[0]
+    narration.final_recap = content.verified_facts[0]
+    for segment in narration.segments:
+        segment.key_idea = "Năng lực trí tuệ nhân tạo giúp quyết định tốt hơn."
+        segment.narration = "Năng lực trí tuệ nhân tạo giúp người lao động đưa ra quyết định tốt hơn."
+    takeaways = table[KeyTakeawayResult].model_copy(deep=True)
+    for rank, idea in enumerate(takeaways.ideas, 1):
+        idea.title = f"Ý chính thứ {rank} về năng lực trí tuệ nhân tạo"
+        idea.highlight = "Năng lực trí tuệ nhân tạo giúp quyết định tốt hơn"
+        idea.explanation = "Năng lực trí tuệ nhân tạo hỗ trợ người lao động đưa ra quyết định."
+        idea.evidence = list(content.verified_facts)
+    takeaways.ideas[0].title = "AI literacy giúp người lao động quyết định tốt hơn"
+    takeaways.ideas[0].highlight = "AI literacy hỗ trợ quyết định hiệu quả"
+    table[KeyTakeawayResult] = [takeaways.model_copy(deep=True), takeaways.model_copy(deep=True)]
+    llm, usage = FakeLLM(table), []
+    task = KeyTakeawayExtractor(
+        request_factory(language="vi"),
+        Settings(),
+        content,
+        table[VisionResult],
+        narration,
+    )
+
+    result = PromptRunner(llm, usage).run(task)
+
+    assert len(llm.prompts) == 1
+    assert "AI literacy" in result.ideas[0].title
+    assert "AI literacy" in result.ideas[0].highlight
+    task.validate(result)
+
+
+@pytest.mark.parametrize("term", ["unknown source phrase", "Future of Jobs Report"])
+def test_takeaway_repair_does_not_rewrite_unrelated_english(
+    request_factory,
+    term,
+):
+    table = responses()
+    takeaways = table[KeyTakeawayResult].model_copy(deep=True)
+    takeaways.ideas[0].title = term
+    task = KeyTakeawayExtractor(
+        request_factory(language="vi"),
+        Settings(),
+        table[ContentResult],
+        table[VisionResult],
+        table[NarrationPlan],
+    )
+
+    assert task.repair(takeaways, ValueError("language mismatch")) is None
 
 
 def test_vietnamese_summary_ignores_legacy_english_takeaway_highlights(
@@ -386,7 +495,7 @@ def test_short_form_summary_uses_canonical_meaningful_takeaway_copy(request_fact
     table = responses()
     plan = summary_for("short_form")
     plan.scenes[1].title = "A complete title that preserves the intended meaning"
-    plan.scenes[1].caption = "A complete caption explains the supported idea without cutting its final thought."
+    plan.scenes[1].caption = "A shared customer profile supports clearer, more consistent decisions."
     table[SummaryPlan] = plan.model_copy(deep=True)
     llm, usage = FakeLLM(table), []
     task = SummarySceneGenerator(
@@ -400,9 +509,53 @@ def test_short_form_summary_uses_canonical_meaningful_takeaway_copy(request_fact
     result = PromptRunner(llm, usage).run(task)
 
     assert result.scenes[1].title == table[KeyTakeawayResult].ideas[0].title
-    assert result.scenes[1].caption == table[KeyTakeawayResult].ideas[0].explanation
+    assert result.scenes[1].caption == plan.scenes[1].caption
     assert len(llm.prompts) == 1
     assert len(usage) == 1
+
+
+def test_summary_repair_replaces_overlong_caption_with_complete_highlight(
+    request_factory,
+):
+    table = responses()
+    plan = summary_for("short_form")
+    plan.scenes[1].caption = " ".join(["excessive"] * 25)
+    task = SummarySceneGenerator(
+        request_factory(distribution_type="short_form"),
+        Settings(),
+        table[KeyTakeawayResult],
+        table[ContentResult],
+        table[NarrationPlan],
+    )
+
+    repaired = task.repair(plan, ValueError("caption exceeds"))
+
+    assert repaired is plan
+    assert repaired.scenes[1].caption == table[KeyTakeawayResult].ideas[0].highlight
+    task.validate(repaired)
+
+
+def test_prompt_runner_repairs_repeated_overlong_summary_caption(
+    request_factory,
+):
+    table = responses()
+    invalid = summary_for("short_form")
+    invalid.scenes[1].caption = " ".join(["longcaption"] * 65)
+    table[SummaryPlan] = [invalid.model_copy(deep=True), invalid.model_copy(deep=True)]
+    llm, usage = FakeLLM(table), []
+    task = SummarySceneGenerator(
+        request_factory(distribution_type="short_form"),
+        Settings(),
+        table[KeyTakeawayResult],
+        table[ContentResult],
+        table[NarrationPlan],
+    )
+
+    result = PromptRunner(llm, usage).run(task)
+
+    assert len(llm.prompts) == 2
+    assert result.scenes[1].caption == table[KeyTakeawayResult].ideas[0].highlight
+    task.validate(result)
 
 
 def test_summary_records_evidence_gap_instead_of_fabricating_third_idea(request_factory):

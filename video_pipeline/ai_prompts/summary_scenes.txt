@@ -4,8 +4,9 @@ three separate bullet points in caption, one bullet per line. Copy the ranked id
 those bullets as complete thoughts. Summary 2 must expand bullet 1 / Key Idea #1, Summary 3 must
 expand bullet 2 / Key Idea #2, and Summary 4 must expand bullet 3 / Key Idea #3. Keep each detail
 scene's highlight exactly equal to its corresponding overview bullet. Use the ranked takeaway's
-title as the detail title and its explanation as the detail caption verbatim. Only narration,
-duration, and visual_prompt are generated independently for the expanded scene.
+title as the detail title. Distill its explanation into one concise, complete caption that preserves
+the full meaning and fits the visual limit; do not copy a long explanation verbatim. Established
+technical terms and report names may remain in their English form when that is clearer.
 The detail narration must explicitly develop the same idea and reuse at least one central term
 naturally; it must not pivot to an unrelated topic.
 Each scene communicates one dominant message and must contain the requested title, caption, highlight,
@@ -22,9 +23,9 @@ A non-empty Ranked evidence evidence_gaps list may describe uncertainty, missing
 around supported ideas; it does NOT mean a ranked idea is absent. If a rank is absent, say clearly
 what cannot be concluded in the affected key-idea scene.
 Never invent a third idea or fill the overview with unsupported content. Missing evidence is the
-message, not permission to speculate. All visible text must be fluent in $language_name. Translate
-terms such as “AI literacy” into natural local wording; do not mix English labels or leave fragments
-created by shortening a sentence.
+message, not permission to speculate. All prose must be fluent in $language_name; embedded technical
+terms and proper names may remain in English when they are meaningful within localized wording.
+Do not leave fragments created by shortening a sentence.
 Do not duplicate author attribution, contact details, or the existing final CTA. Do not assign or
 reuse a source image. Summary scenes are text-card scenes and will render immediately before the
 separate closing card. Keep titles meaningful and captions concise rather than using a generic label.

@@ -94,6 +94,23 @@ def _supports(base: str, evidence: str, *, minimum: int = 2) -> bool:
     return len(base_terms & evidence_terms) >= minimum
 
 
+def _normalize_generated_language(value: str, request: JobSpec) -> str:
+    """Accept equivalent code/name/locale combinations and return the canonical code."""
+    accepted = {
+        request.language.casefold(),
+        request.language_name.casefold(),
+        request.locale.casefold(),
+    }
+    tokens = [
+        token.strip(" ()").casefold()
+        for token in re.split(r"[/,|]+", value.replace("(", "/").replace(")", ""))
+        if token.strip(" ()")
+    ]
+    if tokens and all(token in accepted for token in tokens):
+        return request.language
+    return value.strip().casefold()
+
+
 class ContentStrategy:
     """Content-specific guidance shared by validated generation tasks."""
 
@@ -661,6 +678,36 @@ class KeyTakeawayExtractor(PromptTask[KeyTakeawayResult]):
             return None
         return KeyTakeawayResult(ideas=[], evidence_gaps=["Summary disabled by request."])
 
+    def repair(self, result: KeyTakeawayResult, error: ValueError) -> KeyTakeawayResult | None:
+        del error
+        if self.request.language != "vi":
+            return None
+        replacements = (
+            (r"\bAI literacy\b", "năng lực trí tuệ nhân tạo"),
+            (r"\bKey Takeaways\b", "Điểm chính"),
+            (r"\bkey takeaways\b", "điểm chính"),
+            (r"\bKey Ideas?\b", "Ý chính"),
+            (r"\bkey ideas?\b", "ý chính"),
+            (r"\boverview\b", "tổng quan"),
+            (r"\binsights?\b", "ý chính"),
+            (r"\bsummary\b", "tóm tắt"),
+        )
+        changed = False
+        repaired = result.model_copy(deep=True)
+        for idea in repaired.ideas:
+            for field in ("title", "highlight", "explanation"):
+                original = getattr(idea, field)
+                translated = original
+                for pattern, replacement in replacements:
+                    translated = re.sub(pattern, replacement, translated, flags=re.IGNORECASE)
+                if translated != original:
+                    setattr(idea, field, translated)
+                    changed = True
+        if not changed:
+            return None
+        log.warning("Translated known English takeaway terminology into Vietnamese")
+        return repaired
+
     def validate(self, result):
         source_statements = [
             *self.content.verified_facts,
@@ -706,12 +753,6 @@ class KeyTakeawayExtractor(PromptTask[KeyTakeawayResult]):
             validate_spoken_language(text, self.request.language)
         except ValueError as error:
             raise ValueError(f"{label} must be written in {self.request.language_name}") from error
-        if self.request.language == "vi" and re.search(
-            r"\b(?:key takeaways?|key ideas?|AI literacy|overview|insights?|summary)\b",
-            text,
-            re.IGNORECASE,
-        ):
-            raise ValueError(f"{label} contains untranslated English copy")
 
     def render(self):
         r, strategy = self.request, self.strategy
@@ -758,12 +799,6 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
                     validate_spoken_language(text, self.request.language)
             except ValueError:
                 continue
-            if self.request.language == "vi" and re.search(
-                r"\b(?:key takeaways?|key ideas?|AI literacy|overview|insights?|summary)\b",
-                " ".join((idea.title, idea.highlight, idea.explanation)),
-                re.IGNORECASE,
-            ):
-                continue
             localized[idea.rank] = idea
         return localized
 
@@ -807,15 +842,17 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
                     if detail.highlight.strip() != bullet:
                         detail.highlight = bullet
                         repaired = True
+        caption_limit = self.strategy.distribution.caption_limit * 2
+        for detail in result.scenes[1:4]:
+            idea = self._localized_takeaways().get(detail.scene_number - 1)
+            if idea is not None and len(detail.caption.split()) > caption_limit:
+                detail.caption = idea.highlight
+                repaired = True
         return result if repaired else None
 
     def validate(self, result):
-        accepted_languages = {
-            self.request.language.casefold(),
-            self.request.language_name.casefold(),
-            self.request.locale.casefold(),
-        }
-        if result.language.strip().casefold() not in accepted_languages:
+        result.language = _normalize_generated_language(result.language, self.request)
+        if result.language != self.request.language:
             raise ValueError(
                 f"Summary language must be {self.request.language_name} "
                 f"({self.request.language}), got {result.language!r}"
@@ -905,12 +942,14 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
                         f"{self.request.language_name}"
                     ) from error
                 if self.request.language == "vi" and re.search(
-                    r"\b(?:key takeaways?|key ideas?|AI literacy|overview|insights?|summary)\b",
+                    r"\b(?:key takeaways?|key ideas?|overview|insights?|summary)\b",
                     value,
                     re.IGNORECASE,
                 ):
-                    raise ValueError(
-                        f"Summary scene {scene.scene_number} {field_name} contains untranslated English copy"
+                    log.warning(
+                        "Summary scene %s %s contains a common English label in localized text",
+                        scene.scene_number,
+                        field_name,
                     )
             fields = " ".join((scene.title, scene.caption, scene.highlight, scene.visual_prompt))
             protected_closing = {
@@ -959,13 +998,18 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
             if idea is None:
                 continue
             if not _supports(
+                detail.caption,
+                f"{idea.title} {idea.highlight} {idea.explanation}",
+                minimum=1,
+            ):
+                raise ValueError(f"Summary scene {detail.scene_number} caption drifts from takeaway rank {idea.rank}")
+            if not _supports(
                 detail.narration,
                 f"{idea.title} {idea.highlight} {idea.explanation}",
                 minimum=1,
             ):
                 raise ValueError(f"Summary scene {detail.scene_number} narration drifts from takeaway rank {idea.rank}")
             detail.title = idea.title
-            detail.caption = idea.explanation
             detail.highlight = idea.highlight
 
     def render(self):
@@ -1055,13 +1099,8 @@ class NarrationPrompt(PromptTask[NarrationPlan]):
 
     def validate(self, result):
         minimum, maximum = self.strategy.distribution.segment_range
-        language = result.language.strip().casefold()
-        accepted_languages = {
-            self.request.language.casefold(),
-            self.request.language_name.casefold(),
-            self.request.locale.casefold(),
-        }
-        if language not in accepted_languages:
+        result.language = _normalize_generated_language(result.language, self.request)
+        if result.language != self.request.language:
             raise ValueError(
                 f"Narration language must be {self.request.language_name} "
                 f"({self.request.language}), got {result.language!r}"
