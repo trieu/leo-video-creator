@@ -55,31 +55,28 @@ else
     exit 1
 fi
 
-if ! "$PYTHON" -c "import build" >/dev/null 2>&1; then
-    if ! "$PYTHON" -m pip --version >/dev/null 2>&1; then
-        "$PYTHON" -m ensurepip --upgrade
-    fi
-    "$PYTHON" -m pip install --disable-pip-version-check build
+RELEASE_ENV="$(mktemp -d "${TMPDIR:-/tmp}/leo-video-creator-release.XXXXXX")"
+trap 'rm -rf "$RELEASE_ENV"' EXIT
+"$PYTHON" -m venv "$RELEASE_ENV/venv"
+RELEASE_PYTHON="$RELEASE_ENV/venv/bin/python"
+
+release_packages=(build)
+if [[ "$UPLOAD" == true ]]; then
+    release_packages+=(twine)
 fi
+"$RELEASE_PYTHON" -m pip install --disable-pip-version-check "${release_packages[@]}"
 
 rm -rf "$ROOT_DIR/build"
 rm -rf "$ROOT_DIR/dist"
 mkdir -p dist
-"$PYTHON" -m build --sdist --wheel --outdir dist
+"$RELEASE_PYTHON" -m build --sdist --wheel --outdir dist
 
 echo "Built LEO Video Creator packages:"
 find dist -maxdepth 1 -type f -printf '  %f\n' | sort
 
 if [[ "$UPLOAD" == true ]]; then
-    if ! "$PYTHON" -c "import twine" >/dev/null 2>&1; then
-        if ! "$PYTHON" -m pip --version >/dev/null 2>&1; then
-            "$PYTHON" -m ensurepip --upgrade
-        fi
-        "$PYTHON" -m pip install --disable-pip-version-check twine
-    fi
-
     DIST_ARTIFACT_LIST="$(
-        "$PYTHON" - <<'PY'
+        "$RELEASE_PYTHON" - <<'PY'
 from email.parser import BytesParser
 from pathlib import Path
 import tarfile
@@ -137,6 +134,6 @@ PY
         exit 1
     fi
 
-    "$PYTHON" -m twine check "${DIST_ARTIFACTS[@]}"
-    "$PYTHON" -m twine upload "${DIST_ARTIFACTS[@]}"
+    "$RELEASE_PYTHON" -m twine check "${DIST_ARTIFACTS[@]}"
+    "$RELEASE_PYTHON" -m twine upload "${DIST_ARTIFACTS[@]}"
 fi
