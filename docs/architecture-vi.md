@@ -1,5 +1,7 @@
 # Kiến trúc hệ thống
 
+![Luồng kiến trúc LEO Video Creator](architecture_flow.png)
+
 [Quay lại README](../README.md) · [English version](architecture.md)
 
 LEO Video Creator tạo video theo quy trình **lấy lời thoại làm trung tâm**: nội dung được kiểm tra và

@@ -1,5 +1,7 @@
 # Architecture
 
+![LEO Video Creator architecture flow](architecture_flow.png)
+
 [Back to README](../README.md) · [Vietnamese version](architecture-vi.md)
 
 LEO Video Creator is an audio-first, durable video-generation system. A transport-independent
