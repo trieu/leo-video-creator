@@ -2,102 +2,107 @@
 
 [Quay lại README](../README.md) · [English version](architecture.md)
 
-LEO Video Creator là hệ thống tạo video bền vững theo hướng âm thanh là nguồn dữ liệu chính
-(`audio-first`). Một yêu cầu độc lập với giao thức truyền tải được chuyển thành đặc tả công việc
-(`JobSpec`) bất biến, định danh bằng nội dung. Pipeline kiểm tra từng kết quả có cấu trúc, lưu các
-artifact có kiểm tra toàn vẹn, và có thể tiếp tục sau khi worker hoặc thao tác gọi dịch vụ trả phí bị
-lỗi.
+LEO Video Creator tạo video theo quy trình **lấy lời thoại làm trung tâm**: nội dung được kiểm tra và
+chuyển thành lời thoại trước, rồi mới dựng hình ảnh để minh họa. Mỗi yêu cầu hợp lệ trở thành một
+`JobSpec` bất biến. Nếu hai yêu cầu giống hệt nhau, hệ thống sẽ tạo cùng một `job_id`.
 
-Tài liệu này mô tả hiện trạng triển khai trong `video_pipeline/` và `storage/`, bao gồm luồng điều
-khiển, luồng dữ liệu, các thực thể được lưu, quy tắc phục hồi và ranh giới triển khai.
+Quy trình lưu các tệp trung gian và đầu ra (artifact), kiểm tra chúng trước khi dùng lại, và có thể
+tiếp tục từ phần đã hoàn tất nếu một giai đoạn hoặc tiến trình xử lý (worker) gặp lỗi. Tài liệu này giải thích cách các
+thành phần trong `video_pipeline/` và `storage/` phối hợp: từ lúc nhận yêu cầu, tạo video, lưu dữ
+liệu, cho đến khi phục hồi và giao tệp đầu ra.
 
 ## Mục lục
 
-- [Ý tưởng kiến trúc cốt lõi](#ý-tưởng-kiến-trúc-cốt-lõi)
+- [Các nguyên tắc kiến trúc](#các-nguyên-tắc-kiến-trúc)
 - [Ngữ cảnh hệ thống](#ngữ-cảnh-hệ-thống)
-- [Luồng điều khiển và dữ liệu đầu-cuối](#luồng-điều-khiển-và-dữ-liệu-đầu-cuối)
+- [Luồng xử lý từ đầu đến cuối](#luồng-xử-lý-từ-đầu-đến-cuối)
 - [Vòng đời yêu cầu và công việc](#vòng-đời-yêu-cầu-và-công-việc)
-- [Mô hình thực thể dữ liệu](#mô-hình-thực-thể-dữ-liệu)
-- [DAG các giai đoạn pipeline](#dag-các-giai-đoạn-pipeline)
-- [Luồng media và mốc thời gian](#luồng-media-và-mốc-thời-gian)
-- [Cấu trúc artifact và trạng thái](#cấu-trúc-artifact-và-trạng-thái)
-- [Lưu trữ và phục hồi](#lưu-trữ-và-phục-hồi)
-- [Ranh giới provider và render](#ranh-giới-provider-và-render)
+- [Mô hình dữ liệu](#mô-hình-dữ-liệu)
+- [Các giai đoạn trong quy trình xử lý](#các-giai-đoạn-trong-quy-trình-xử-lý)
+- [Tạo âm thanh, hình ảnh và đồng bộ thời gian](#tạo-âm-thanh-hình-ảnh-và-đồng-bộ-thời-gian)
+- [Cấu trúc tệp và trạng thái](#cấu-trúc-tệp-và-trạng-thái)
+- [Lưu trữ và tiếp tục sau sự cố](#lưu-trữ-và-tiếp-tục-sau-sự-cố)
+- [Ranh giới giữa AI và xử lý media](#ranh-giới-giữa-ai-và-xử-lý-media)
 - [Mô hình triển khai](#mô-hình-triển-khai)
 - [Bản đồ mã nguồn](#bản-đồ-mã-nguồn)
 
-## Ý tưởng kiến trúc cốt lõi
+## Các nguyên tắc kiến trúc
 
-### 1. Âm thanh là nguồn dữ liệu chính
+### 1. Lời thoại dẫn dắt phần hình ảnh
 
-Hệ thống phân tích bằng chứng, tạo nội dung biên tập và kiểm tra lời thoại trước khi lập kế hoạch
-hình ảnh. Mỗi cảnh hình ảnh được gắn với một đoạn lời thoại thay vì được tạo độc lập:
+Hệ thống phân tích tài liệu nguồn, xây dựng nội dung rồi kiểm tra lời thoại trước khi lên ý tưởng hình
+ảnh. Mỗi cảnh được thiết kế để minh họa cho một đoạn lời thoại cụ thể:
 
 ```text
-bằng chứng -> bản tóm tắt nội dung -> lời thoại -> kế hoạch hình ảnh -> TTS -> cảnh video
+tài liệu nguồn -> nội dung -> lời thoại -> kế hoạch hình ảnh -> chuyển văn bản thành giọng nói -> cảnh video
 ```
 
-Cách này giữ kịch bản, phụ đề, tiêu đề, phần nhấn mạnh và ảnh nguồn trên cùng một hợp đồng dữ liệu.
+Cách làm này giúp lời thoại, phụ đề, tiêu đề, từ ngữ cần nhấn và ảnh nguồn luôn thống nhất với nhau.
 
-### 2. Mọi ranh giới đều được kiểm tra
+### 2. Kiểm tra dữ liệu ở từng giai đoạn
 
-AI đề xuất nội dung có cấu trúc, nhưng schema Pydantic và các validator ở tầng prompt mới quyết định
-kết quả có được tiếp tục hay không. Phản hồi provider được giới hạn bởi schema; tham chiếu ảnh, ngôn
-ngữ lời thoại, ánh xạ ảnh nguồn, số cảnh tóm tắt và giới hạn thời lượng đều được kiểm tra.
+AI tạo nội dung theo cấu trúc yêu cầu, nhưng dữ liệu chỉ được chuyển sang giai đoạn tiếp theo sau khi
+được kiểm tra bằng schema Pydantic và các quy tắc của ứng dụng. Hệ thống xác minh cả phản hồi của nhà
+cung cấp AI, ảnh được tham chiếu, ngôn ngữ lời thoại, cách ghép ảnh với cảnh, số cảnh tóm tắt và giới
+hạn thời lượng.
 
-### 3. Tệp là các checkpoint kỹ thuật
+### 3. Tệp trung gian giúp tiếp tục công việc
 
-JSON của từng giai đoạn, clip TTS, clip cảnh và media cuối nằm trong kho artifact. Trạng thái
-LangGraph chỉ giữ job ID và tên các node đã hoàn tất. Biên nhận (`receipt`) của giai đoạn liên kết
-fingerprint của đặc tả công việc, fingerprint các phụ thuộc trực tiếp và fingerprint đầu ra.
+Các tệp JSON, âm thanh, clip cảnh và video cuối được lưu trong kho artifact. LangGraph chỉ theo dõi
+`job_id` và các giai đoạn đã hoàn tất; dữ liệu lớn không nằm trong trạng thái của LangGraph. Mỗi giai
+đoạn có một bản ghi kiểm tra (`receipt`) gồm mã băm của `JobSpec`, các đầu vào trực tiếp và các tệp
+đầu ra. Nhờ vậy, hệ thống biết phần nào còn hợp lệ để dùng lại.
 
-### 4. Định danh công việc xác định tất cả
+### 4. Yêu cầu giống nhau dùng chung một định danh
 
-Hai lần gửi giống nhau sẽ có cùng `job_id`. Định danh được băm từ `JobSpec` dạng JSON chuẩn hóa, bao
-gồm tên và SHA-256 của đầu vào, trường yêu cầu, metadata nguồn, cài đặt sinh dữ liệu, `revision` và
-`PIPELINE_VERSION`. Snapshot cài đặt cố định loại trừ credential, base URL provider, cloud
-project/location/region, HTTP timeout, số lần retry và các giới hạn đồng thời TTS/render.
+Hai yêu cầu giống hệt nhau sẽ có cùng `job_id`. Hệ thống tạo mã này từ nội dung `JobSpec` đã chuẩn
+hóa, bao gồm tên và mã SHA-256 của tệp đầu vào, các trường yêu cầu, thông tin nguồn, cài đặt ảnh hưởng
+đến video, `revision` và `PIPELINE_VERSION`.
+
+Thông tin bí mật và cài đặt chỉ phục vụ vận hành không tham gia tạo mã. Ví dụ: thông tin đăng nhập,
+địa chỉ dịch vụ, mã dự án và khu vực trên nền tảng đám mây, thời gian chờ HTTP, số lần thử lại, hay
+giới hạn số tác vụ TTS/dựng video chạy cùng lúc.
 
 ### 5. Nội dung tóm tắt là một nhánh riêng
 
-Lời thoại biên tập và quy tắc một-ảnh-một-cảnh vẫn độc lập với bốn cảnh tóm tắt. Các ý chính được
-trích từ toàn bộ bằng chứng, chuyển thành `SummaryPlan`, và chỉ được trộn vào khi dựng âm thanh và
-cảnh hình ảnh.
+Phần tóm tắt được tạo riêng, không làm thay đổi các đoạn lời thoại biên tập hay quy tắc mỗi ảnh nguồn
+ứng với một cảnh. Hệ thống rút ra các ý chính từ toàn bộ tài liệu, lưu vào `SummaryPlan`, rồi mới ghép
+phần này vào lời thoại và hình ảnh khi tạo video.
 
 ```text
-mở đầu biên tập + các đoạn chi tiết + 0/4 cảnh tóm tắt + cảnh đóng do renderer sở hữu
+mở đầu + nội dung chi tiết + 0 hoặc 4 cảnh tóm tắt + cảnh kết do hệ thống dựng
 ```
 
-### 6. Adapter thay thế được đặt sau các hợp đồng ổn định
+### 6. Có thể thay nhà cung cấp mà không đổi quy trình
 
-Google, OpenAI, Anthropic và OpenRouter triển khai giao diện provider. Pillow xử lý bố cục khung
-hình, FFmpeg xử lý media và `ffprobe` kiểm tra media đầu ra. Hợp đồng công việc và artifact không phụ
-thuộc vào một nhà cung cấp AI cụ thể.
+Google, OpenAI, Anthropic và OpenRouter đều được kết nối qua cùng một giao diện, nên có thể thay đổi
+nhà cung cấp mà không phải viết lại quy trình. Pillow bố trí hình ảnh; FFmpeg xử lý âm thanh/video;
+`ffprobe` kiểm tra tệp video cuối.
 
 ## Ngữ cảnh hệ thống
 
-Package công khai là điểm vào cho CLI, Python, FastAPI, Dagster, Airflow và các hệ thống tích hợp
-khác. Bên tiêu thụ gửi `VideoJobRequest` hoặc mapping; không gọi trực tiếp mã provider hay FFmpeg.
+Các ứng dụng tích hợp—CLI, chương trình Python, FastAPI, Dagster hoặc Airflow—đều gửi yêu cầu qua
+package công khai `leo_video_creator`. Chúng không gọi trực tiếp nhà cung cấp AI hay FFmpeg.
 
 ```mermaid
 flowchart LR
-    CLI["CLI / shell / JSON metadata"]
+    CLI["CLI / shell / tệp JSON"]
     APP["Python / FastAPI / Dagster / Airflow"]
-    REQ["VideoJobRequest<br/>mô hình truyền tải bất biến"]
-    API["VideoCreator<br/>submit / execute / run / deliver"]
+    REQ["VideoJobRequest<br/>yêu cầu bất biến"]
+    API["VideoCreator<br/>gửi / chạy / giao kết quả"]
     SVC["VideoService<br/>định danh / khóa / vòng đời"]
-    PIPE["VideoPipeline<br/>DAG các giai đoạn LangGraph"]
+    PIPE["VideoPipeline<br/>các bước xử lý LangGraph"]
 
     subgraph External["Hệ thống bên ngoài"]
-        LLM["Provider LLM / thị giác"]
-        TTS["Provider giọng nói"]
-        MEDIA["Pillow / font / FFmpeg / ffprobe"]
+        LLM["Nhà cung cấp AI / phân tích ảnh"]
+        TTS["Nhà cung cấp giọng nói"]
+        MEDIA["Pillow / phông chữ / FFmpeg / ffprobe"]
     end
 
-    subgraph Durable["Lưu trữ bền vững"]
-        JOBS["JobStore<br/>job record + khóa thực thi"]
-        CHECK["LangGraph checkpointer"]
-        ART["ArtifactStore<br/>đầu vào + giai đoạn + cache + media"]
+    subgraph Durable["Nơi lưu dữ liệu bền vững"]
+        JOBS["JobStore<br/>thông tin công việc + khóa chạy"]
+        CHECK["LangGraph checkpointer<br/>điểm tiếp tục"]
+        ART["ArtifactStore<br/>đầu vào + tệp trung gian + cache + media"]
     end
 
     CLI --> REQ
@@ -112,57 +117,58 @@ flowchart LR
     PIPE --> MEDIA
 ```
 
-| Tầng | Trách nhiệm chính |
+| Thành phần | Nhiệm vụ |
 |---|---|
-| Adapter yêu cầu | Chuyển file CLI, JSON metadata, upload hoặc dữ liệu ứng dụng thành `VideoJobRequest`. |
-| `VideoCreator` | Facade độc lập giao thức với `submit`, `execute`, `run` và `deliver`. |
-| `VideoService` | Cố định cài đặt, băm đầu vào, đăng ký job, điều phối khóa và lưu trạng thái vòng đời. |
-| `VideoPipeline` | Thực thi đồ thị, kiểm tra giai đoạn, ghi receipt và trả kết quả cuối. |
-| `ArtifactStore` | Ghi blob nguyên tử và cung cấp thao tác hash, liệt kê, đọc, xóa. |
-| `JobStore` và checkpointer | Lưu job record, trạng thái, khóa độc quyền và tiến trình LangGraph. |
-| Adapter provider/media | Cô lập API bên thứ ba, render, encode và kiểm tra file nhị phân. |
+| Bộ chuyển đổi yêu cầu | Chuyển tệp, JSON, nội dung tải lên hoặc dữ liệu ứng dụng thành `VideoJobRequest`. |
+| `VideoCreator` | Cung cấp các thao tác `submit`, `execute`, `run` và `deliver` cho mọi kiểu ứng dụng. |
+| `VideoService` | Tạo định danh, lưu đầu vào, đăng ký công việc, quản lý khóa và cập nhật trạng thái. |
+| `VideoPipeline` | Chạy các giai đoạn, kiểm tra tệp đầu ra và trả kết quả video. |
+| `ArtifactStore` | Lưu tệp đầy đủ một cách an toàn; hỗ trợ băm, đọc, liệt kê và xóa. |
+| `JobStore` và checkpointer | Lưu thông tin/trạng thái công việc, khóa chạy và tiến độ LangGraph. |
+| Bộ chuyển đổi AI/media | Kết nối API bên ngoài, dựng cảnh, mã hóa và kiểm tra tệp media. |
 
-## Luồng điều khiển và dữ liệu đầu-cuối
+## Luồng xử lý từ đầu đến cuối
 
-Luồng dưới đây kết hợp vòng đời API, điều phối worker, thực thi đồ thị và giao file. Đường liền mang
-điều khiển hoặc metadata; payload lớn được truyền qua kho artifact.
+Sơ đồ dưới đây cho thấy hành trình của một yêu cầu: từ lúc ứng dụng gửi yêu cầu, worker xử lý công
+việc, đến khi video được giao. Các đường nối thể hiện luồng xử lý; những tệp lớn được lưu trong kho
+artifact thay vì truyền qua hàng đợi.
 
 ```mermaid
 flowchart TD
-    START(["Yêu cầu từ client"])
-    ADAPT["Chuyển directory, upload, CLI/JSON hoặc mapping"]
+    START(["Ứng dụng gửi yêu cầu"])
+    ADAPT["Chuyển dữ liệu từ tệp, CLI, JSON hoặc ứng dụng"]
     VALIDATE{"VideoJobRequest hợp lệ?"}
-    REJECT["Từ chối bằng lỗi validation"]
+    REJECT["Trả lỗi kiểm tra dữ liệu"]
     SUBMIT["submit(request)"]
-    PREPARE["Băm byte image/music và cố định cài đặt không vận hành"]
+    PREPARE["Băm ảnh/nhạc và cố định cài đặt tạo video"]
     SPEC["Tạo JobSpec bất biến"]
-    ID["Tính job_id xác định"]
-    PERSIST["Ghi nguyên tử chính xác các byte đầu vào"]
-    CREATE{"Job đã tồn tại?"}
-    REUSE["Lấy JobRecord hiện có"]
-    NEW["Tạo JobRecord ở queued"]
-    REQUEUE{"Job hiện có có failed?"}
-    REQ["Chuyển job về queued"]
+    ID["Tạo job_id"]
+    PERSIST["Lưu nguyên vẹn các tệp đầu vào"]
+    CREATE{"Công việc đã tồn tại?"}
+    REUSE["Dùng JobRecord hiện có"]
+    NEW["Tạo JobRecord ở trạng thái queued"]
+    REQUEUE{"Công việc trước đó bị lỗi?"}
+    REQ["Đưa công việc về queued"]
     EXECUTE["execute(job_id)"]
-    LOCK{"Lấy được khóa job không chờ?"}
-    BUSY["Ném JobBusy"]
-    CACHE{"Kết quả succeeded và receipt/artifact hợp lệ?"}
-    RETURN["Trả VideoJobResult đã cache"]
-    RUNNING["Đánh dấu running và tăng attempts"]
-    GRAPH["Tiếp tục hoặc bắt đầu pipeline LangGraph"]
-    CHECKPOINT["Đọc checkpoint theo job_id"]
-    NEXT["Chọn node pipeline tiếp theo"]
-    VALID{"Receipt và phụ thuộc trực tiếp hợp lệ?"}
-    SKIP["Bỏ qua node; giữ artifact"]
-    REBUILD["Vô hiệu hóa đầu ra và chạy giai đoạn"]
-    STORE["Kiểm tra và lưu đầu ra"]
-    RECEIPT["Ghi receipt sau tất cả đầu ra"]
-    MORE{"Còn node?"}
+    LOCK{"Lấy được khóa chạy?"}
+    BUSY["Báo JobBusy"]
+    CACHE{"Kết quả và các tệp đã lưu còn hợp lệ?"}
+    RETURN["Trả VideoJobResult đã lưu"]
+    RUNNING["Đánh dấu running và tăng số lần chạy"]
+    GRAPH["Bắt đầu hoặc tiếp tục quy trình LangGraph"]
+    CHECKPOINT["Đọc điểm tiếp tục theo job_id"]
+    NEXT["Chuyển sang giai đoạn kế tiếp"]
+    VALID{"Bản ghi kiểm tra và đầu vào còn hợp lệ?"}
+    SKIP["Bỏ qua; dùng lại kết quả"]
+    REBUILD["Xóa kết quả cũ và chạy lại giai đoạn"]
+    STORE["Kiểm tra rồi lưu tệp đầu ra"]
+    RECEIPT["Ghi bản kiểm tra sau cùng"]
+    MORE{"Còn giai đoạn nào?"}
     FINAL["Đọc và kiểm tra result.json"]
-    SUCCESS["Lưu JobRecord succeeded"]
-    FAIL["Lưu failed và lỗi giới hạn độ dài"]
-    DELIVER{"Cần giao file?"}
-    COPY["Sao chép nguyên tử MP4 và MP3"]
+    SUCCESS["Lưu JobRecord ở trạng thái succeeded"]
+    FAIL["Lưu trạng thái lỗi và thông báo"]
+    DELIVER{"Có yêu cầu chép tệp ra ngoài?"}
+    COPY["Chép MP4 và MP3 nguyên tử"]
     RESULT(["Trả kết quả"])
 
     START --> ADAPT --> VALIDATE
@@ -187,19 +193,21 @@ flowchart TD
     DELIVER -- Không --> RESULT
 ```
 
-`run(request)` là tổ hợp đồng bộ của `submit` và `execute`. Với hàng đợi bền vững, producer nên gửi
-một lần, chỉ vận chuyển job ID và để worker gọi `execute(job_id)`.
+`run(request)` lần lượt gọi `submit` rồi `execute` trong cùng một tiến trình. Khi dùng hàng đợi, ứng
+dụng gửi yêu cầu để lưu công việc, sau đó chỉ cần đưa `job_id` vào hàng đợi. Worker nhận ID và gọi
+`execute(job_id)` để xử lý.
 
 ## Vòng đời yêu cầu và công việc
 
 ### Mô hình yêu cầu công khai
 
-`VideoJobRequest` là dữ liệu Pydantic bất biến. Nó có thể chứa `VideoInput` trong bộ nhớ cho upload
-web hoặc được tạo từ thư mục cục bộ bằng `VideoJobRequest.from_directory`.
+`VideoJobRequest` là đối tượng Pydantic bất biến. Ứng dụng web có thể gửi ảnh/nhạc dưới dạng
+`VideoInput`; chương trình chạy trên máy có thể tạo yêu cầu từ thư mục bằng
+`VideoJobRequest.from_directory`.
 
 ```mermaid
 sequenceDiagram
-    participant Client
+    participant Client as Ứng dụng
     participant Creator as VideoCreator
     participant Service as VideoService
     participant Artifacts as ArtifactStore
@@ -207,63 +215,66 @@ sequenceDiagram
     participant Pipeline as VideoPipeline
 
     Client->>Creator: submit(request)
-    Creator->>Service: trường yêu cầu đã kiểm tra
-    Service->>Service: băm đầu vào + cố định cài đặt sinh dữ liệu
+    Creator->>Service: các trường yêu cầu đã kiểm tra
+    Service->>Service: băm đầu vào + cố định cài đặt tạo video
     Service->>Artifacts: lưu đầu vào nguyên tử
     Service->>Jobs: create(spec.job_id, spec)
-    Jobs-->>Creator: JobRecord + created
+    Jobs-->>Creator: JobRecord + cờ created
     Creator-->>Client: VideoJobSubmission
 
     Client->>Creator: execute(job_id)
     Creator->>Service: execute(job_id)
-    Service->>Jobs: lấy khóa job không chờ
-    alt đã succeeded và còn hợp lệ
-        Service->>Artifacts: kiểm tra result + mọi receipt
-        Service-->>Creator: kết quả cache
-    else còn công việc
-        Service->>Jobs: đánh dấu running, tăng attempts
+    Service->>Jobs: lấy khóa công việc, không chờ
+    alt đã thành công và dữ liệu còn hợp lệ
+        Service->>Artifacts: kiểm tra kết quả và từng bản ghi kiểm tra
+        Service-->>Creator: kết quả đã lưu
+    else vẫn còn việc cần làm
+        Service->>Jobs: đánh dấu running, tăng số lần chạy
         Service->>Pipeline: run(checkpointer)
-        Pipeline->>Artifacts: tiếp tục giai đoạn và ghi receipt
-        Pipeline-->>Service: result dictionary
-        Service->>Jobs: đánh dấu succeeded + lưu result
-        Service-->>Creator: result
+        Pipeline->>Artifacts: tiếp tục giai đoạn và ghi bản kiểm tra
+        Pipeline-->>Service: dữ liệu kết quả
+        Service->>Jobs: đánh dấu succeeded + lưu kết quả
+        Service-->>Creator: kết quả
     end
     Creator-->>Client: VideoJobResult
 ```
 
 ### Hành vi vòng đời
 
-| Thao tác | Hành vi |
+| Thao tác | Chức năng |
 |---|---|
-| `submit` | Kiểm tra, lưu chính xác byte upload, cố định cài đặt sinh dữ liệu, tạo hoặc tìm job xác định. |
-| `execute` | Lấy khóa, trả kết quả cache đã kiểm tra hoặc tiếp tục/chạy lại pipeline. |
-| `run` | Gọi `submit` rồi `execute` trong cùng process. |
-| `deliver` | Gọi `execute`, sau đó công bố nguyên tử MP4 và MP3 ra filesystem. |
+| `submit` | Kiểm tra yêu cầu, lưu nguyên vẹn tệp tải lên, cố định cài đặt tạo video rồi tạo mới hoặc tìm công việc tương ứng. |
+| `execute` | Lấy khóa chạy, trả kết quả đã kiểm tra hoặc tiếp tục/chạy lại các giai đoạn còn thiếu. |
+| `run` | Gọi `submit` rồi `execute` trong cùng tiến trình. |
+| `deliver` | Chạy công việc rồi chép MP4 và MP3 ra đường dẫn yêu cầu một cách an toàn. |
 
-Job thất bại được gửi lại sẽ trở về `queued`. Worker chạy đồng thời sẽ nhận `JobBusy` thay vì tạo lặp
-công việc trả phí. Kết quả thành công chỉ được dùng lại khi `result.json` và mọi receipt vẫn khớp file.
+Nếu gửi lại yêu cầu của một công việc đã lỗi, hệ thống đưa công việc về `queued` để chạy lại. Nếu một
+worker khác đang xử lý cùng công việc, lời gọi mới sẽ nhận `JobBusy`; hệ thống không khởi chạy lần
+thứ hai song song. Kết quả thành công chỉ được dùng lại khi `result.json` và mọi bản ghi kiểm tra
+đều khớp với các tệp hiện có.
 
 ### Định danh công việc
 
-`JobSpec.job_id` là tiền tố `vid-` cộng với 24 ký tự thập lục phân đầu tiên của SHA-256 trên JSON
-chuẩn hóa:
+`JobSpec.job_id` gồm tiền tố `vid-` và 24 ký tự đầu của mã SHA-256 tính trên JSON chuẩn hóa:
 
 ```text
 job_id = "vid-" + hex(SHA256(canonical(JobSpec)))[0:24]
 ```
 
-Hash bao gồm tên/digest đầu vào, chủ đề và trường tường thuật, ngôn ngữ và giọng đọc, metadata
-nguồn, lựa chọn tóm tắt, snapshot `Settings` không mang tính vận hành, revision và phiên bản
-pipeline. Credential/base URL provider, cloud project/location/region, HTTP timeout, số lần retry và
-độ đồng thời TTS/render bị loại khỏi hash.
+Mã này được tính từ tên và mã băm của tệp đầu vào, chủ đề, nội dung yêu cầu, ngôn ngữ, giọng đọc,
+thông tin nguồn, lựa chọn tóm tắt, các cài đặt ảnh hưởng đến video, `revision` và phiên bản quy trình.
+Thông tin đăng nhập, địa chỉ dịch vụ, mã dự án/khu vực trên nền tảng đám mây, thời gian chờ HTTP, số
+lần thử lại và giới hạn chạy đồng thời của TTS/dựng video không ảnh hưởng đến mã này.
 
-Đổi `revision` để yêu cầu đầu ra mới nhưng giữ nguyên nội dung nguồn. Tăng `PIPELINE_VERSION` khi mã
-hoặc prompt thay đổi đủ để các job cũ cần có định danh mới.
+Đổi `revision` nếu muốn tạo video mới từ cùng đầu vào. Tăng `PIPELINE_VERSION` khi thay đổi mã hoặc
+chỉ dẫn cho AI khiến kết quả cũ không còn phù hợp để dùng lại.
 
-## Mô hình thực thể dữ liệu
+## Mô hình dữ liệu
 
-Mô hình sau là bản đồ thực thể khái niệm. Class Pydantic và dataclass là kiểu runtime; các thực thể
-JSON và dòng database là biểu diễn được lưu. `JobRecord` chứa JSON, không dùng khóa ngoại quan hệ.
+Sơ đồ sau cho thấy các đối tượng dữ liệu liên hệ với nhau như thế nào. Các lớp Pydantic và dataclass
+là kiểu dữ liệu dùng khi chương trình chạy; dữ liệu lưu trên đĩa hoặc trong cơ sở dữ liệu là các bản
+JSON hay record tương ứng. `JobRecord` lưu `JobSpec` dưới dạng JSON, không tạo khóa ngoại cho từng
+trường.
 
 ```mermaid
 classDiagram
@@ -278,17 +289,17 @@ classDiagram
       +language
       +voice
       +revision
-      +provider overrides
+      +ghi đè nhà cung cấp
     }
     class VideoInput {
       +name
-      +content bytes
+      +content (byte dữ liệu)
     }
     class JobSpec {
-      +job_id computed
-      +generation
+      +job_id (được tính từ nội dung)
+      +generation (cài đặt tạo video)
       +pipeline_version
-      +mọi trường yêu cầu bất biến
+      +các trường yêu cầu bất biến
     }
     class InputFile {
       +name
@@ -311,20 +322,20 @@ classDiagram
       +result JSON
     }
     class StageReceipt {
-      +fingerprint spec
-      +fingerprint phụ thuộc
-      +fingerprint đầu ra
+      +mã băm spec
+      +mã băm các tệp phụ thuộc
+      +mã băm các tệp đầu ra
     }
 
-    VideoJobRequest "1" *-- "0..*" VideoInput : images
-    VideoJobRequest "1" *-- "0..1" VideoInput : music
-    VideoJobRequest "1" *-- "1" SourceMetadata
-    JobSpec "1" *-- "0..*" InputFile : tham chiếu image
-    JobSpec "1" *-- "0..1" InputFile : tham chiếu music
-    JobSpec "1" *-- "1" SourceMetadata
-    JobRecord "1" *-- "1" JobSpec : serialized spec
-    JobSpec "1" --> "0..*" StageReceipt : receipt từng giai đoạn
-    VideoJobRequest ..> JobSpec : chuyển đổi khi submit
+    VideoJobRequest "1" *-- "0..*" VideoInput : ảnh
+    VideoJobRequest "1" *-- "0..1" VideoInput : nhạc
+    VideoJobRequest "1" *-- "1" SourceMetadata : thông tin nguồn
+    JobSpec "1" *-- "0..*" InputFile : thông tin ảnh
+    JobSpec "1" *-- "0..1" InputFile : thông tin nhạc
+    JobSpec "1" *-- "1" SourceMetadata : thông tin nguồn
+    JobRecord "1" *-- "1" JobSpec : đặc tả dạng JSON
+    JobSpec "1" --> "0..*" StageReceipt : bản kiểm tra từng giai đoạn
+    VideoJobRequest ..> JobSpec : chuyển thành khi submit
 
     class VisionResult {
       +overall_visual_context
@@ -379,10 +390,10 @@ classDiagram
     NarrationPlan "1" *-- "1..*" NarrationSegment
     VisualPlan "1" *-- "1..*" VisualScene
     VisualScene --> NarrationSegment : cùng segment_id
-    NarrationSegment --> ImageFact : chỉ mục ảnh tùy chọn
-    ContentResult --> VisionResult : dựa trên
-    NarrationPlan --> ContentResult : sinh từ
-    VisualPlan --> NarrationPlan : xử lý hình ảnh cho
+    NarrationSegment --> ImageFact : tham chiếu ảnh nếu có
+    ContentResult --> VisionResult : sử dụng kết quả phân tích ảnh
+    NarrationPlan --> ContentResult : tạo lời thoại từ
+    VisualPlan --> NarrationPlan : minh họa cho
 
     class KeyTakeawayResult {
       +ideas
@@ -413,9 +424,9 @@ classDiagram
     }
     KeyTakeawayResult "1" *-- "0..3" KeyTakeaway
     SummaryPlan "1" *-- "0..4" SummaryScene
-    KeyTakeawayResult --> ContentResult : đọc
+    KeyTakeawayResult --> ContentResult : rút ý từ
     SummaryPlan --> KeyTakeawayResult : trình bày
-    SummaryScene --> KeyTakeaway : ý được xếp hạng tùy chọn
+    SummaryScene --> KeyTakeaway : có thể gắn với một ý chính
 
     class Narration {
       +path
@@ -442,36 +453,37 @@ classDiagram
     }
     Narration "1" *-- "1..*" SegmentAudio
     SegmentAudio "1" *-- "1..*" SentenceClip
-    Narration --> NarrationPlan : render từ
-    VideoJobResult --> JobRecord : kết quả công khai
+    Narration --> NarrationPlan : tạo từ
+    VideoJobResult --> JobRecord : kết quả trả về ứng dụng
 ```
 
 ### Danh mục thực thể
 
-| Thực thể | Nguồn / vị trí | Dạng lưu và khóa |
+| Đối tượng | Nguồn / vị trí | Cách lưu |
 |---|---|---|
-| `VideoJobRequest` | `video_pipeline/core_api.py` | Không lưu trực tiếp; chuyển thành `JobSpec` khi submit. |
-| `VideoInput` | Upload từ API công khai | Byte gốc dưới `inputs/images/` hoặc `inputs/music/`. |
-| `SourceMetadata` | Metadata yêu cầu | Nhúng trong `JobSpec.spec.source_metadata`; dùng cho credit/cảnh đóng. |
-| `InputFile` | Tham chiếu file nội bộ bất biến | Tên và SHA-256 nhúng trong `JobSpec`. |
-| `JobSpec` | `video_pipeline/jobs.py` | Tuần tự hóa vào job store, địa chỉ bằng job ID suy ra. |
-| `JobRecord` | `storage/base.py` | Record trong store bộ nhớ, SQLite hoặc PostgreSQL. |
+| `VideoJobRequest` | `video_pipeline/core_api.py` | Không lưu trực tiếp; khi gửi yêu cầu, đối tượng này được chuyển thành `JobSpec`. |
+| `VideoInput` | Tệp tải lên qua API | Byte gốc được lưu dưới `inputs/images/` hoặc `inputs/music/`. |
+| `SourceMetadata` | Thông tin nguồn trong yêu cầu | Nằm trong `JobSpec.spec.source_metadata`; dùng cho phần ghi công và cảnh kết. |
+| `InputFile` | Tham chiếu bất biến đến tệp | Tên và mã SHA-256 nằm trong `JobSpec`. |
+| `JobSpec` | `video_pipeline/jobs.py` | Lưu trong kho trạng thái công việc; `job_id` được tính từ nội dung của nó. |
+| `JobRecord` | `storage/base.py` | Lưu trong bộ nhớ, SQLite hoặc PostgreSQL. |
 | `VisionResult` / `ImageFact` | Giai đoạn phân tích ảnh | `vision.json`. |
-| `ContentResult` | Giai đoạn làm giàu nội dung | `content.json`. |
-| `NarrationPlan` / `NarrationSegment` | Giai đoạn lời thoại | `narration_plan.json`. |
-| `KeyTakeawayResult` / `KeyTakeaway` | Giai đoạn ý chính | `takeaways.json`. |
-| `SummaryPlan` / `SummaryScene` | Giai đoạn tóm tắt | `summary_plan.json`. |
-| `VisualPlan` / `VisualScene` | Giai đoạn kế hoạch hình ảnh | `visual_plan.json`. |
-| `Narration`, `SegmentAudio`, `SentenceClip` | Timeline audio runtime | `audio/narration.json`, WAV và MP3. |
-| `StageReceipt` | Schema receipt logic trong pipeline | `stages/<node>.json`. |
-| Usage record | Metadata sử dụng LLM chuẩn hóa | `usage/<node>-<uuid>.json`, tổng hợp vào `usage.json`. |
-| `VideoJobResult` | Kết quả công khai cuối | `result.json`, khóa artifact và đường dẫn giao file. |
+| `ContentResult` | Giai đoạn xây dựng nội dung | `content.json`. |
+| `NarrationPlan` / `NarrationSegment` | Giai đoạn viết lời thoại | `narration_plan.json`. |
+| `KeyTakeawayResult` / `KeyTakeaway` | Giai đoạn rút ý chính | `takeaways.json`. |
+| `SummaryPlan` / `SummaryScene` | Giai đoạn tạo phần tóm tắt | `summary_plan.json`. |
+| `VisualPlan` / `VisualScene` | Giai đoạn lập kế hoạch hình ảnh | `visual_plan.json`. |
+| `Narration`, `SegmentAudio`, `SentenceClip` | Dòng thời gian âm thanh | `audio/narration.json`, WAV và MP3. |
+| `StageReceipt` | Bản ghi kiểm tra của một giai đoạn | `stages/<node>.json`. |
+| Bản ghi mức sử dụng | Thông tin sử dụng mô hình ngôn ngữ đã chuẩn hóa | `usage/<node>-<uuid>.json`, sau đó gộp vào `usage.json`. |
+| `VideoJobResult` | Kết quả cuối trả cho ứng dụng | `result.json`, khóa tệp artifact và đường dẫn giao tệp. |
 
-## DAG các giai đoạn pipeline
+## Các giai đoạn trong quy trình xử lý
 
-Đồ thị workflow cố ý tuyến tính, nhưng các phụ thuộc dữ liệu có nhánh ở phần tóm tắt và xử lý
-ảnh/media. Biểu đồ và bảng dưới đây mô tả dữ liệu logic mà node sử dụng; phụ thuộc receipt là tập con
-được khai báo trong `VideoPipeline.dependency_keys`.
+Các giai đoạn chạy theo thứ tự, nhưng dữ liệu có một số nhánh: phần tóm tắt được tạo riêng, còn ảnh
+nguồn được dùng ở cả bước phân tích lẫn dựng cảnh. Sơ đồ và bảng dưới đây liệt kê những dữ liệu mỗi
+giai đoạn thực sự đọc. Bản ghi kiểm tra có thể chỉ theo dõi một phần các phụ thuộc này; chi tiết được
+nêu trong ghi chú bên dưới.
 
 ```mermaid
 flowchart TD
@@ -513,91 +525,96 @@ flowchart TD
     INPUTS --> ASSEMBLE
 ```
 
-| # | Node LangGraph | Đầu vào trực tiếp | Marker / đầu ra chính | Trách nhiệm cốt lõi |
+| # | Giai đoạn LangGraph | Dữ liệu đầu vào | Tệp chính được tạo | Công việc |
 |---:|---|---|---|---|
-| 1 | `analyze_images` | ảnh nguồn | `vision.json` | Phân tích từng ảnh độc lập, trộn theo chỉ mục nguồn, phân loại ảnh và ghi bằng chứng thấy được. |
-| 2 | `enrich_content` | `vision.json` | `content.json` | Phân biệt fact đã xác nhận, diễn giải, khoảng trống bằng chứng và hướng tường thuật. |
-| 3 | `write_narration` | content và vision | `narration_plan.json` | Tạo kịch bản biên tập theo thứ tự và gắn chi tiết theo từng ảnh. |
-| 4 | `extract_takeaways` | content, vision, narration | `takeaways.json` | Xếp hạng tối đa ba ý có bằng chứng và ghi rõ khoảng trống. |
-| 5 | `generate_summary` | content, narration, takeaways | `summary_plan.json` | Tạo 0 cảnh khi tắt, hoặc đúng bốn cảnh tóm tắt bản địa hóa khi bật. |
-| 6 | `plan_visuals` | narration, vision, ảnh nguồn | `visual_plan.json` | Gán hình ảnh hoặc text card cho từng đoạn biên tập. |
-| 7 | `create_audio` | narration biên tập, summary | `audio/narration.json`, WAV, MP3 | Trộn lời thoại, tổng hợp/cache câu, kiểm tra ngôn ngữ và tạo timeline chính xác. |
-| 8 | `render_scenes` | visual plan, summary, timing, phân loại vision, ảnh nguồn | `render/complete.json`, MP4 cảnh | Render cảnh biên tập và tóm tắt, sau đó cảnh đóng do renderer sở hữu. |
-| 9 | `assemble` | cảnh, audio, music tùy chọn, plan biên tập/summary để đếm | `result.json`, MP4, ASS, usage | Đốt phụ đề, mix/master audio, encode, kiểm tra `ffprobe` và ghi metadata. |
+| 1 | `analyze_images` | Ảnh nguồn | `vision.json` | Phân tích từng ảnh, giữ đúng thứ tự ảnh, phân loại và ghi lại những gì nhìn thấy. |
+| 2 | `enrich_content` | `vision.json` | `content.json` | Tách sự kiện có căn cứ, nhận định, phần còn thiếu và mạch nội dung. |
+| 3 | `write_narration` | `content.json`, `vision.json` | `narration_plan.json` | Viết lời thoại theo thứ tự và ghép từng đoạn với ảnh phù hợp. |
+| 4 | `extract_takeaways` | Nội dung, kết quả phân tích ảnh và lời thoại | `takeaways.json` | Chọn tối đa ba ý chính có bằng chứng; ghi rõ nếu bằng chứng chưa đủ. |
+| 5 | `generate_summary` | Nội dung, lời thoại và ý chính | `summary_plan.json` | Tạo phần tóm tắt rỗng khi tắt, hoặc đúng bốn cảnh khi bật. |
+| 6 | `plan_visuals` | Lời thoại, kết quả phân tích ảnh và ảnh nguồn | `visual_plan.json` | Chọn hình ảnh hoặc thẻ chữ cho từng đoạn biên tập. |
+| 7 | `create_audio` | Lời thoại biên tập và phần tóm tắt | `audio/narration.json`, WAV, MP3 | Ghép lời thoại, tạo hoặc dùng lại âm thanh từng câu, kiểm tra ngôn ngữ và lập dòng thời gian. |
+| 8 | `render_scenes` | Kế hoạch hình ảnh, phần tóm tắt, thời lượng, phân loại ảnh và ảnh nguồn | `render/complete.json`, các clip MP4 | Dựng cảnh biên tập, cảnh tóm tắt và cảnh kết do hệ thống tạo. |
+| 9 | `assemble` | Các cảnh, âm thanh, nhạc tùy chọn, kế hoạch nội dung để tính số cảnh | `result.json`, MP4, ASS, usage | Ghép cảnh, chèn phụ đề, phối âm, mã hóa và kiểm tra video bằng `ffprobe`. |
 
-> **Lưu ý toàn vẹn hiện tại:** `write_narration` đọc cả `content.json` và `vision.json`, nhưng receipt
-> chỉ khai báo `content.json`. `render_scenes` đọc phân loại vision và ảnh nguồn, nhưng receipt chỉ
-> khai báo visual plan, summary plan và narration timing. Các thiếu sót này thường được che bởi
-> invalidation từ các giai đoạn phía trước, nhưng vẫn là khoảng trống nếu chạy lại upstream tạo đầu ra
-> đã khai báo giống hệt byte trong khi giá trị dùng trực tiếp lại đổi. Ví dụ, phân loại vision thay
-> đổi có thể tác động cách fit ảnh dù JSON visual plan vẫn giống hệt. `assemble` cũng đọc plan biên
-> tập/summary để đếm kết quả, nhưng các giá trị này thường truyền qua audio/render dependency đã khai
-> báo.
+> **Lưu ý về kiểm tra tệp:** `write_narration` đọc cả `content.json` lẫn `vision.json`, nhưng bản ghi
+> của bước này chỉ theo dõi `content.json`. Tương tự, `render_scenes` đọc phân loại ảnh và ảnh nguồn,
+> trong khi bản ghi chỉ theo dõi kế hoạch hình ảnh, kế hoạch tóm tắt và thời lượng lời thoại. Phần lớn thay đổi
+> vẫn được phát hiện nhờ các bước trước đó; tuy nhiên, nếu một bước chạy lại tạo ra tệp đầu ra giống
+> hệt dù dữ liệu đầu vào trực tiếp đã đổi, bản ghi có thể không phát hiện thay đổi đó. Chẳng hạn,
+> phân loại ảnh có thể làm thay đổi cách ảnh được bố trí dù `visual_plan.json` không đổi. `assemble`
+> cũng đọc kế hoạch biên tập và tóm tắt để tính số cảnh; hiện các thay đổi này thường được theo dõi
+> gián tiếp qua những phụ thuộc đã khai báo.
 
-`PromptRunner` cho phép tối đa một prompt sửa lỗi lần thứ hai sau phản hồi có cấu trúc bị từ chối.
-Adapter provider tự retry lỗi tạm thời. Usage được ghi sau mọi lời gọi đã tính phí, kể cả khi phản
-hồi không đúng cấu trúc.
+Nếu phản hồi có cấu trúc không đạt yêu cầu, `PromptRunner` gửi lại yêu cầu cho mô hình AI thêm tối đa
+một lần kèm hướng dẫn sửa lỗi. Lớp kết nối nhà cung cấp tự thử lại khi gặp lỗi tạm thời. Hệ thống vẫn ghi
+nhận mức sử dụng sau mọi lần gọi bị tính phí, kể cả khi phản hồi không hợp lệ.
 
-### Bất biến của nhánh tóm tắt
+### Quy tắc riêng cho phần tóm tắt
 
-Tóm tắt không được chèn trực tiếp vào `NarrationPlan` hay `VisualPlan` biên tập đã lưu. Khi dựng âm
-thanh và render:
+`SummaryPlan` không làm thay đổi `NarrationPlan` hay `VisualPlan` biên tập đã lưu. Khi tạo âm thanh và
+dựng cảnh:
 
-1. ID đoạn biên tập được giữ nguyên;
-2. ID cảnh tóm tắt nối tiếp sau ID biên tập cuối;
-3. hình ảnh tóm tắt được tạo thành text card;
-4. quy tắc một-ảnh-một-cảnh chỉ áp dụng cho đoạn biên tập dùng ảnh nguồn; và
-5. cảnh đóng vẫn thuộc renderer.
+1. ID của các đoạn biên tập được giữ nguyên;
+2. ID của cảnh tóm tắt bắt đầu ngay sau đoạn biên tập cuối cùng;
+3. mỗi cảnh tóm tắt là một thẻ chữ, không dùng ảnh nguồn;
+4. quy tắc mỗi ảnh nguồn ứng với một cảnh chỉ áp dụng cho phần biên tập; và
+5. cảnh kết vẫn do hệ thống dựng riêng.
 
-Nếu cảnh tóm tắt vượt thời lượng theo distribution, pipeline có thể sửa riêng phần tóm tắt đúng một
-lần, ghi lại `summary_plan.json`, cập nhật receipt và thử tạo audio lần nữa. Xung đột còn lại sẽ bị
-thất bại rõ ràng.
+Nếu lời thoại của cảnh tóm tắt dài hơn giới hạn của định dạng đã chọn, hệ thống có thể yêu cầu sửa
+riêng phần lời thoại đó một lần. Sau khi sửa, hệ thống lưu lại `summary_plan.json`, cập nhật receipt
+rồi thử tạo âm thanh lại. Nếu vẫn vượt giới hạn, giai đoạn sẽ báo lỗi thay vì tiếp tục với kết quả
+không đạt yêu cầu.
 
-## Luồng media và mốc thời gian
+## Tạo âm thanh, hình ảnh và đồng bộ thời gian
 
 ```mermaid
 flowchart LR
-    EDIT["NarrationPlan biên tập"] --> MERGE["Trộn với SummaryPlan"]
-    SUMMARY["SummaryPlan"] --> MERGE
-    MERGE --> LANG["Kiểm tra ngôn ngữ và số đọc"]
-    LANG --> SPLIT["Tách câu và loại trùng"]
-    SPLIT --> TTS["CachingTTS + TTSProvider<br/>đồng thời giới hạn"]
-    TTS --> CACHE["Cache WAV theo nội dung"]
-    TTS --> TIMELINE["Timeline toàn cục theo sample"]
-    TIMELINE --> WAV["WAV hoàn chỉnh"]
-    WAV --> MP3["MP3 voiceover"]
-    TIMELINE --> SUB["Sự kiện phụ đề ASS"]
-    TIMELINE --> SCHEDULE["Lịch cảnh theo frame"]
-    VISUAL["VisualPlan biên tập + text card tóm tắt"] --> RENDER["Render cảnh đồng thời"]
+    EDIT["Lời thoại biên tập"] --> MERGE["Ghép với SummaryPlan"]
+    SUMMARY["Kế hoạch tóm tắt"] --> MERGE
+    MERGE --> LANG["Kiểm tra ngôn ngữ và cách đọc số"]
+    LANG --> SPLIT["Tách câu, loại câu trùng"]
+    SPLIT --> TTS["CachingTTS + TTSProvider<br/>giới hạn số tác vụ song song"]
+    TTS --> CACHE["Kho WAV dùng lại"]
+    TTS --> TIMELINE["Dòng thời gian âm thanh chính xác"]
+    TIMELINE --> WAV["Tệp WAV hoàn chỉnh"]
+    WAV --> MP3["Tệp MP3 lời thoại"]
+    TIMELINE --> SUB["Các mốc phụ đề ASS"]
+    TIMELINE --> SCHEDULE["Lịch dựng cảnh theo khung hình"]
+    VISUAL["Kế hoạch hình ảnh + thẻ chữ tóm tắt"] --> RENDER["Dựng các cảnh song song"]
     IMAGES["Ảnh nguồn đã chuẩn hóa"] --> RENDER
     SCHEDULE --> RENDER
-    RENDER --> CLOSE["Cảnh đóng"]
-    CLOSE --> CONCAT["Nối clip cảnh"]
-    SUB --> BURN["Đốt phụ đề"]
-    WAV --> MIX["Mix voice / music tùy chọn"]
-    MUSIC["Nhạc nền tùy chọn"] --> MIX
-    CONCAT --> BURN --> MIX --> ENCODE["Encode H.264 / AAC + faststart"]
-    ENCODE --> PROBE["ffprobe kiểm tra thời lượng và stream"]
-    PROBE --> VIDEO["MP4 cuối"]
+    RENDER --> CLOSE["Dựng cảnh kết"]
+    CLOSE --> CONCAT["Ghép các clip"]
+    SUB --> BURN["Chèn phụ đề vào hình"]
+    WAV --> MIX["Phối lời thoại với nhạc"]
+    MUSIC["Nhạc nền nếu có"] --> MIX
+    CONCAT --> BURN --> MIX --> ENCODE["Mã hóa H.264 / AAC + faststart"]
+    ENCODE --> PROBE["ffprobe kiểm tra video và thời lượng"]
+    PROBE --> VIDEO["Tệp MP4 hoàn chỉnh"]
 ```
 
-`NarrationBuilder` loại câu trùng, tổng hợp phần văn bản duy nhất với độ đồng thời giới hạn, chèn
-khoảng nghỉ và đuôi cảnh, áp thời lượng tối thiểu cho mở đầu và cảnh đã lập kế hoạch, rồi thêm khoảng
-im lặng cho cảnh đóng. Ranh giới cảnh dùng timestamp audio cộng dồn; số frame được tính từ thời điểm
-cuối đã làm tròn để không tích lũy sai lệch giữa các cảnh.
+`NarrationBuilder` chỉ tổng hợp mỗi câu khác nhau một lần và giới hạn số yêu cầu chuyển văn bản thành
+giọng nói (TTS) chạy song song.
+Sau đó, hệ thống ghép các câu thành từng đoạn, thêm khoảng nghỉ và phần đệm cuối cảnh, bảo đảm cảnh
+mở đầu và các cảnh có thời lượng tối thiểu theo yêu cầu. Cuối lời thoại có thêm một khoảng lặng dành
+cho cảnh kết.
 
-Giai đoạn lắp ghép:
+Các mốc bắt đầu/kết thúc được tính trên toàn bộ dòng thời gian âm thanh. Số khung hình của mỗi cảnh
+được tính từ các mốc cộng dồn đã làm tròn, tránh để sai số làm tròn tăng dần qua từng cảnh.
 
-1. nối các clip cảnh;
-2. đốt phụ đề ASS theo mốc thời gian câu;
-3. chuẩn hóa loudness cho lời thoại;
-4. tùy chọn lặp, cắt, fade và side-chain-duck nhạc;
-5. encode H.264/AAC với `faststart`; và
-6. đối chiếu thời lượng và stream media cuối với timeline lời thoại.
+Giai đoạn ghép video sẽ:
 
-## Cấu trúc artifact và trạng thái
+1. ghép các clip cảnh theo thứ tự;
+2. chèn phụ đề ASS đúng thời điểm từng câu;
+3. chuẩn hóa âm lượng lời thoại;
+4. nếu có nhạc nền, lặp hoặc cắt cho vừa thời lượng, làm mờ đầu/cuối và tự giảm nhạc khi có lời;
+5. mã hóa video H.264 và âm thanh AAC, bật `faststart`; và
+6. dùng `ffprobe` kiểm tra video có cả hình lẫn tiếng, đồng thời so sánh thời lượng với lời thoại.
 
-Artifact được đặt trong namespace theo job ID xác định:
+## Cấu trúc tệp và trạng thái
+
+Các tệp của mỗi công việc được lưu dưới thư mục mang `job_id` tương ứng:
 
 ```text
 jobs/<job_id>/
@@ -633,13 +650,13 @@ jobs/<job_id>/
 cache/tts/<sha256>.wav
 ```
 
-### Receipt giai đoạn
+### Bản ghi kiểm tra từng giai đoạn
 
-Mỗi `stages/<node>.json` chứa:
+Mỗi tệp `stages/<node>.json` ghi lại:
 
 ```json
 {
-  "spec": "<sha256 của JobSpec JSON>",
+  "spec": "<mã SHA-256 của JobSpec dạng JSON>",
   "dependencies": {
     "jobs/<job_id>/<dependency-key>": "<sha256>"
   },
@@ -649,175 +666,180 @@ Mỗi `stages/<node>.json` chứa:
 }
 ```
 
-Receipt chỉ khớp khi:
+Hệ thống chỉ xem một giai đoạn còn hợp lệ khi:
 
-- fingerprint spec không đổi;
-- tập khóa phụ thuộc và hash khớp chính xác;
-- tập khóa đầu ra đúng với định nghĩa node;
-- mọi đầu ra tồn tại; và
-- mọi hash đầu ra khớp receipt.
+- mã băm của `JobSpec` không đổi;
+- các tệp đầu vào trực tiếp và mã băm của chúng khớp;
+- danh sách tệp đầu ra khớp với giai đoạn;
+- mọi tệp đầu ra đều tồn tại; và
+- mã băm của từng tệp khớp với bản ghi.
 
-Điều này mạnh hơn việc chỉ kiểm tra file marker của giai đoạn. `render/closing.json` là metadata
-timestamp phụ trợ để tái sử dụng cách trình bày cảnh đóng; file này không nằm trong tập đầu ra được
-khai báo cho receipt `render_scenes`.
+Như vậy, hệ thống không chỉ dựa vào việc một tệp đánh dấu giai đoạn có tồn tại hay không.
+`render/closing.json` lưu thời điểm tạo cảnh kết để có thể dùng lại cảnh đó khi chạy lại. Đây là tệp
+hỗ trợ, không nằm trong danh sách đầu ra mà bản ghi kiểm tra của `render_scenes` theo dõi.
 
-### Thực thể job-store
+### Thông tin lưu cho mỗi công việc
 
-`JobRecord` logic có các trường:
+Mỗi `JobRecord` có các trường:
 
 | Trường | Ý nghĩa |
 |---|---|
-| `job_id` | Khóa chính xác định. |
-| `spec` | `JobSpec` tuần tự hóa thành JSON/JSONB. |
-| `status` | `queued`, `running`, `succeeded` hoặc `failed`. |
-| `attempts` | Số lần thực thi đã vào trạng thái running. |
-| `error` | Tên/Thông báo exception giới hạn độ dài từ lần lỗi gần nhất. |
-| `result` | Dictionary kết quả công khai thành công gần nhất. |
-| `created_at` / `updated_at` | Timestamp backend bền vững; không thuộc dataclass bộ nhớ. |
+| `job_id` | Mã định danh duy nhất của công việc. |
+| `spec` | Nội dung `JobSpec`, lưu dưới dạng JSON/JSONB. |
+| `status` | Trạng thái: `queued`, `running`, `succeeded` hoặc `failed`. |
+| `attempts` | Số lần công việc đã bắt đầu chạy. |
+| `error` | Tên loại lỗi và thông báo gần nhất, có giới hạn độ dài. |
+| `result` | Kết quả thành công gần nhất, nếu có. |
+| `created_at` / `updated_at` | Thời điểm tạo/cập nhật do backend lưu; dataclass trong bộ nhớ không có hai trường này. |
 
-Các bảng checkpoint LangGraph do checkpointer quản lý và tách khỏi bảng ứng dụng này.
+Các bảng checkpoint LangGraph do checkpointer tự quản lý, tách biệt với bảng lưu thông tin công việc.
 
-## Lưu trữ và phục hồi
+## Lưu trữ và tiếp tục sau sự cố
 
-Hệ thống có hai vai trò lưu trữ:
+Hệ thống lưu dữ liệu ở hai nơi, tùy theo mục đích:
 
-| Vai trò | Dữ liệu | Triển khai hiện tại |
+| Nơi lưu | Dữ liệu | Cách triển khai |
 |---|---|---|
-| Kho artifact | Đầu vào, JSON giai đoạn, receipt, usage, cache TTS, clip cảnh, audio, phụ đề, video cuối | `LocalArtifactStore` dưới `ARTIFACT_DIR` |
-| Trạng thái job và checkpoint | Job record, attempts, khóa, result, tiến trình LangGraph | Memory, SQLite hoặc PostgreSQL |
+| Kho tệp (`ArtifactStore`) | Tệp đầu vào, kết quả từng giai đoạn, bản ghi kiểm tra, usage, cache TTS, clip cảnh, âm thanh, phụ đề và video cuối | `LocalArtifactStore` trong `ARTIFACT_DIR` |
+| Kho trạng thái và điểm tiếp tục | Thông tin công việc, số lần chạy, khóa, kết quả và tiến độ LangGraph | Bộ nhớ, SQLite hoặc PostgreSQL |
 
-`STORAGE_BACKEND` chỉ đổi job/checkpoint persistence, không đổi artifact persistence. Vì vậy worker
-phân tán dùng PostgreSQL vẫn phải chia sẻ cùng `ARTIFACT_DIR` có quyền ghi.
+`STORAGE_BACKEND` chỉ chọn nơi lưu trạng thái và checkpoint; các tệp vẫn được lưu trong
+`ARTIFACT_DIR`. Vì vậy, nếu nhiều worker cùng dùng PostgreSQL, chúng cũng phải truy cập được cùng một
+thư mục artifact có quyền ghi.
 
-### Thuật toán phục hồi
+### Cách hệ thống tiếp tục công việc
 
-Mỗi node pipeline áp dụng các quy tắc sau:
+Với mỗi giai đoạn, hệ thống làm như sau:
 
 ```mermaid
 flowchart TD
-    NODE["Vào node"] --> RECEIPT{"Receipt khớp?"}
-    RECEIPT -- Có --> ANALYZE{"Là node analyze_images?"}
-    ANALYZE -- Không --> SKIP["Bỏ qua node"]
-    ANALYZE -- Có --> INPUT{"Hash đầu vào đã lưu khớp JobSpec?"}
+    NODE["Bắt đầu một giai đoạn"] --> RECEIPT{"Bản ghi kiểm tra còn khớp?"}
+    RECEIPT -- Có --> ANALYZE{"Có phải analyze_images?"}
+    ANALYZE -- Không --> SKIP["Dùng lại kết quả, bỏ qua giai đoạn"]
+    ANALYZE -- Có --> INPUT{"Tệp đầu vào có khớp mã băm trong JobSpec?"}
     INPUT -- Có --> SKIP
     INPUT -- Không --> INVALID
-    RECEIPT -- Không --> STALE{"Đã có receipt hoặc marker?"}
-    STALE -- Có --> INVALID["Xóa đầu ra node và receipt"]
-    STALE -- Không --> RUN["Chạy node"]
+    RECEIPT -- Không --> STALE{"Đã có kết quả hoặc bản ghi cũ?"}
+    STALE -- Có --> INVALID["Xóa đầu ra cũ và bản ghi kiểm tra"]
+    STALE -- Không --> RUN["Chạy giai đoạn"]
     INVALID --> RUN
-    RUN --> VALIDATE{"Schema/output/media hợp lệ?"}
-    VALIDATE -- Không --> FAILED["Để node thất bại"]
-    VALIDATE -- Có --> WRITE["Ghi receipt cuối cùng"]
-    WRITE --> NEXT["Tăng checkpoint sang node tiếp theo"]
+    RUN --> VALIDATE{"Dữ liệu và tệp đầu ra hợp lệ?"}
+    VALIDATE -- Không --> FAILED["Báo lỗi; không ghi bản kiểm tra"]
+    VALIDATE -- Có --> WRITE["Ghi bản kiểm tra"]
+    WRITE --> NEXT["Lưu điểm tiếp tục trước giai đoạn sau"]
     SKIP --> NEXT
 ```
 
-Checkpoint và receipt giải quyết hai loại lỗi khác nhau:
+Checkpoint và bản ghi kiểm tra giúp xử lý hai tình huống khác nhau:
 
-- checkpoint nhớ node kế tiếp sau một chuyển tiếp graph thành công;
-- receipt chứng minh node đã hoàn thành vẫn khớp spec, đầu vào và đầu ra;
-- cache TTS theo câu tránh tổng hợp lại phần đã hoàn thành trong stage bị lỗi; và
-- file cảnh tồn tại tránh render lại clip đã hoàn thành trong stage render bị lỗi.
+- checkpoint ghi nhớ giai đoạn tiếp theo sau khi một bước hoàn tất;
+- bản ghi kiểm tra xác nhận tệp đầu ra của giai đoạn vẫn khớp với yêu cầu và dữ liệu đầu vào;
+- cache TTS lưu âm thanh từng câu, tránh phải gọi lại dịch vụ cho câu đã tạo xong; và
+- các clip cảnh đã lưu có thể được dùng lại nếu giai đoạn dựng cảnh bị gián đoạn.
 
-Nếu checkpoint lỗi thời hoặc đã hoàn tất nhưng artifact không hợp lệ, pipeline xóa checkpoint thread
-và bắt đầu lại việc duyệt graph. Artifact hợp lệ vẫn được bỏ qua dựa trên receipt.
+Nếu checkpoint đã cũ, hoặc báo hoàn tất nhưng tệp không còn hợp lệ, quy trình xóa checkpoint của công
+việc và bắt đầu duyệt lại từ đầu. Những tệp vẫn hợp lệ sẽ được giữ lại, không phải tạo lại.
 
-Byte nguồn đã lưu bị hỏng hoặc thiếu không được pipeline sinh lại. Stage `analyze_images` đối chiếu
-chúng với hash trong `JobSpec` và báo lỗi khi không khớp; gửi lại cùng request sẽ khôi phục đúng byte
-trước khi tạo hoặc dùng lại job.
+Quy trình không thể tự khôi phục ảnh hoặc nhạc nguồn bị thiếu/hỏng. Giai đoạn `analyze_images` so sánh
+tệp với mã băm trong `JobSpec` và báo lỗi nếu chúng không khớp. Khi gửi lại cùng yêu cầu, hệ thống
+lưu lại đúng các byte đầu vào trước khi tạo mới hoặc dùng lại công việc.
 
-### Hành vi backend
+### Các backend lưu trạng thái
 
-| Backend | Job record và checkpoint | Khóa theo job | Mục đích |
+| Backend | Lưu công việc và checkpoint | Cách khóa công việc | Phù hợp với |
 |---|---|---|---|
-| `memory` | Record process-local và `InMemorySaver` | Tập khóa thread-safe trong process | Test và chạy một process tạm thời |
-| `sqlite` | File SQLite chính và database LangGraph riêng | `BEGIN IMMEDIATE` trong database khóa theo job | Dùng local bền vững hoặc một host |
-| `postgres` | `video_jobs` và bảng LangGraph PostgreSQL | `pg_try_advisory_lock` theo session | Triển khai nhiều worker bền vững |
+| `memory` | Dữ liệu trong bộ nhớ của tiến trình và `InMemorySaver` | Khóa thread-safe trong cùng tiến trình | Kiểm thử hoặc chạy tạm trên một tiến trình |
+| `sqlite` | Tệp SQLite chính và database checkpoint LangGraph riêng | `BEGIN IMMEDIATE` trong database khóa riêng cho từng công việc | Chạy ổn định trên máy cá nhân hoặc một máy chủ |
+| `postgres` | Bảng `video_jobs` và các bảng checkpoint LangGraph | Khóa advisory theo session: `pg_try_advisory_lock` | Triển khai nhiều worker |
 
-Kiểm tra khóa SQLite và PostgreSQL không chờ. Khóa session PostgreSQL được giải phóng khi worker đóng
-kết nối, tránh khóa ứng dụng bị kẹt.
+SQLite và PostgreSQL thử lấy khóa ngay, không chờ worker khác hoàn tất. PostgreSQL tự giải phóng khóa
+khi kết nối của worker đóng, tránh để lại khóa bị kẹt.
 
-## Ranh giới provider và render
+## Ranh giới giữa AI và xử lý media
 
-### Hợp đồng AI
+### Các nhà cung cấp AI và giọng nói
 
-`LLMProvider` cung cấp generation bị ràng buộc schema và usage chuẩn hóa. `TTSProvider` trả byte WAV
-PCM. `PromptRunner` áp dụng validation và sửa lỗi ở tầng ứng dụng trước khi nhận artifact.
+`LLMProvider` gửi yêu cầu tạo nội dung theo cấu trúc dữ liệu (schema) và chuẩn hóa thông tin mức sử
+dụng. `TTSProvider` trả về âm thanh WAV dạng PCM. Trước khi lưu kết quả, `PromptRunner` kiểm tra dữ
+liệu và các quy tắc nghiệp vụ; nếu cần, nó yêu cầu mô hình AI sửa lại một lần.
 
-Provider được cố định theo job:
+Nhà cung cấp được chọn cho từng công việc:
 
-- ngôn ngữ và thị giác: Google, OpenAI, Anthropic hoặc OpenRouter;
-- giọng nói: Google, OpenAI hoặc OpenRouter;
-- override ở request ưu tiên hơn mặc định môi trường cho job Python/API;
-- metadata CLI và cờ CLI được chuyển thành cùng các trường override của request.
+- Tạo nội dung và phân tích ảnh: Google, OpenAI, Anthropic hoặc OpenRouter.
+- Chuyển văn bản thành giọng nói: Google, OpenAI hoặc OpenRouter.
+- Với Python/API, lựa chọn ghi rõ trong yêu cầu được ưu tiên hơn cấu hình môi trường.
+- CLI chuyển các giá trị trong tệp cấu hình và các cờ dòng lệnh thành cùng những trường của yêu cầu.
 
-`CachingTTS` lập khóa clip giọng nói theo định danh provider, model, chính xác văn bản tổng hợp,
-locale, giọng đã resolve và style. Cache nằm ngoài namespace job vì cùng giọng đọc có thể dùng lại giữa các
-job.
+`CachingTTS` lưu mỗi đoạn âm thanh theo nhà cung cấp, mô hình, nguyên văn câu cần đọc, mã ngôn ngữ
+giọng nói, giọng đã chọn và phong cách đọc. Bộ nhớ đệm (cache) dùng chung giữa các công việc, vì cùng
+một câu với cùng thiết lập có thể dùng lại an toàn.
 
-### Hợp đồng media
+### Các thành phần xử lý hình ảnh và video
 
-- `ImageLibrary` áp EXIF rotation, chuẩn hóa và thứ tự manifest.
-- `FrameComposer` và `SceneRenderer` áp chiến lược fit theo loại nội dung và safe area.
-- `FFmpeg` sở hữu việc chạy cảnh đồng thời giới hạn và gọi lệnh nhị phân.
-- `AssSubtitleWriter` dùng chính xác timeline `SentenceClip` và từ nhấn của segment.
-- `VideoAssembler` nối cảnh, gắn phụ đề, mix và encode media.
-- `ffprobe` kiểm tra sự hiện diện của stream audio/video và thời lượng container; chênh lệch thời
-  lượng cuối được đo so với timeline lời thoại.
+- `ImageLibrary` xoay ảnh theo thông tin EXIF, chuẩn hóa ảnh và giữ đúng thứ tự đầu vào.
+- `FrameComposer` và `SceneRenderer` bố trí ảnh, chữ và vùng an toàn theo loại nội dung.
+- `FFmpeg` chạy các tác vụ video với số tiến trình xử lý song song và luồng CPU được giới hạn.
+- `AssSubtitleWriter` tạo phụ đề ASS theo thời điểm từng câu và các từ cần nhấn.
+- `VideoAssembler` ghép cảnh, chèn phụ đề, phối âm và mã hóa video.
+- `ffprobe` xác nhận tệp có cả hình lẫn tiếng và đo thời lượng; hệ thống so sánh thời lượng này với
+  dòng thời gian lời thoại.
 
 ## Mô hình triển khai
 
-Với hàng đợi bền vững, tách submission và execution. Producer lưu yêu cầu và đưa duy nhất `job_id`
-vào queue. Worker mở cùng state backend và artifact mount, sau đó gọi `execute(job_id)`.
+Khi dùng hàng đợi để xử lý bền vững, hãy tách bước đăng ký công việc khỏi bước tạo video. Ứng dụng
+gửi yêu cầu để lưu công việc rồi chỉ đưa `job_id` vào hàng đợi. Worker dùng chung kho trạng thái và
+thư mục artifact, sau đó gọi `execute(job_id)`.
 
-Mỗi worker cần cùng:
+Mọi tiến trình xử lý (worker) phải có cùng:
 
-- package Python và cài đặt sinh dữ liệu đã cố định tương thích;
-- credential provider và model đã chọn;
-- `DATABASE_URL` hoặc cấu hình state SQLite;
-- `ARTIFACT_DIR` chia sẻ, có quyền ghi;
-- FFmpeg, `ffprobe`, libass và font cho ngôn ngữ được chọn.
+- phiên bản package Python và các cài đặt tạo video đã cố định;
+- thông tin đăng nhập và mô hình AI của nhà cung cấp;
+- cấu hình trạng thái: `DATABASE_URL` hoặc đường dẫn đến tệp SQLite;
+- thư mục `ARTIFACT_DIR` dùng chung và có quyền ghi;
+- FFmpeg, `ffprobe`, libass và các phông chữ cần thiết.
 
-Topo triển khai là:
+Sơ đồ triển khai:
 
 ```mermaid
 flowchart LR
-    CLIENT["Producer API / orchestrator"] --> QUEUE["Queue ngoài hoặc orchestrator"]
-    CLIENT --> API["Creator submit"]
-    API --> STORE["PostgreSQL chia sẻ<br/>job record + checkpoint"]
-    API --> FS["Artifact mount chia sẻ"]
+    CLIENT["Ứng dụng gửi yêu cầu / bộ điều phối"] --> QUEUE["Hàng đợi công việc"]
+    CLIENT --> API["Creator lưu công việc"]
+    API --> STORE["PostgreSQL dùng chung<br/>trạng thái + checkpoint"]
+    API --> FS["Thư mục artifact dùng chung"]
     QUEUE --> W1["Worker 1<br/>execute(job_id)"]
     QUEUE --> W2["Worker 2<br/>execute(job_id)"]
     W1 --> STORE
     W2 --> STORE
     W1 --> FS
     W2 --> FS
-    W1 --> PROVIDERS["Provider LLM / TTS"]
+    W1 --> PROVIDERS["Nhà cung cấp AI / giọng nói"]
     W2 --> PROVIDERS
 ```
 
-Không dùng backend memory giữa nhiều process. Không đặt byte ảnh hoặc media sinh ra trong metadata
-queue. PostgreSQL điều phối worker và checkpoint; artifact mount chia sẻ mang toàn bộ dữ liệu lớn.
+Không dùng chế độ `memory` khi có nhiều tiến trình. Cũng không đưa dữ liệu ảnh hay video vào thông tin
+của hàng đợi. PostgreSQL điều phối trạng thái và checkpoint; các tệp lớn được lưu trong thư mục
+artifact dùng chung.
 
 ## Bản đồ mã nguồn
 
-| Vùng | Module chính |
+| Khu vực | Tệp chính |
 |---|---|
-| Facade package công khai | `leo_video_creator/__init__.py`, `video_pipeline/__init__.py` |
-| Adapter CLI và JSON | `video_pipeline/cli.py`, `main.py`, `create-video.sh` |
-| Facade request và lifecycle công khai | `video_pipeline/core_api.py` |
-| Thực thể job và định danh xác định | `video_pipeline/jobs.py` |
-| Composition root | `video_pipeline/runtime.py` |
-| Vòng đời job, khóa và kiểm tra kết quả | `video_pipeline/service.py`, `storage/` |
-| Workflow, phụ thuộc và receipt | `video_pipeline/pipeline.py` |
-| Schema kết quả sinh có cấu trúc | `video_pipeline/models.py` |
-| Prompt task và chiến lược validation | `video_pipeline/prompts.py` |
-| Provider, retry và cache TTS | `video_pipeline/ai/` |
-| Kiểm tra ngôn ngữ đọc, PCM audio và timing | `video_pipeline/text.py`, `video_pipeline/audio.py` |
-| Ảnh, typography và render cảnh | `video_pipeline/visuals.py` |
-| Phụ đề ASS và lắp ghép cuối | `video_pipeline/subtitles.py`, `video_pipeline/assembler.py` |
-| Thực thi FFmpeg và kiểm tra media | `video_pipeline/media.py` |
-| Giao file cuối nguyên tử | `video_pipeline/delivery.py` |
+| API công khai | `leo_video_creator/__init__.py`, `video_pipeline/__init__.py` |
+| CLI và đọc cấu hình JSON | `video_pipeline/cli.py`, `main.py`, `create-video.sh` |
+| Yêu cầu và các thao tác công khai | `video_pipeline/core_api.py` |
+| Mô hình công việc và cách tạo định danh | `video_pipeline/jobs.py` |
+| Ghép nối các thành phần khi khởi động | `video_pipeline/runtime.py` |
+| Vòng đời công việc, khóa và kiểm tra kết quả | `video_pipeline/service.py`, `storage/` |
+| Các giai đoạn xử lý và bản ghi kiểm tra | `video_pipeline/pipeline.py` |
+| Schema dữ liệu đầu ra | `video_pipeline/models.py` |
+| Yêu cầu gửi cho AI và quy tắc kiểm tra | `video_pipeline/prompts.py` |
+| Kết nối nhà cung cấp, thử lại và cache TTS | `video_pipeline/ai/` |
+| Kiểm tra ngôn ngữ, âm thanh PCM và thời gian | `video_pipeline/text.py`, `video_pipeline/audio.py` |
+| Ảnh, phông chữ và dựng cảnh | `video_pipeline/visuals.py` |
+| Phụ đề ASS và ghép video | `video_pipeline/subtitles.py`, `video_pipeline/assembler.py` |
+| Chạy FFmpeg và kiểm tra media | `video_pipeline/media.py` |
+| Chép tệp đầu ra an toàn | `video_pipeline/delivery.py` |
 
-Xem [Developer Notes](developer-notes.md) cho ví dụ request và tích hợp adapter. Xem [Content
-Types tiếng Việt](content-types-vi.md) cho hành vi chiến lược nội dung và các trường request.
+Xem [Ghi chú dành cho nhà phát triển](developer-notes.md) để biết cách gửi yêu cầu và tích hợp ứng
+dụng. Xem [Loại nội dung](content-types-vi.md) để chọn chiến lược biên tập và tìm hiểu các trường
+của yêu cầu.

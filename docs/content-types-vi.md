@@ -1,144 +1,147 @@
-# Loại nội dung và hình thức phân phối
+# Loại nội dung và định dạng video
 
 [Quay lại README](../README.md) · [English version](content-types.md)
 
-LEO tách biệt **video cần truyền đạt điều gì** khỏi **video được trình bày như thế nào**:
+LEO phân biệt hai lựa chọn:
 
-- `content_type` chọn chiến lược biên tập: mục đích đối với người xem, cách xử lý bằng chứng, cấu trúc
-  tường thuật, hướng dẫn giọng đọc, mở đầu, ngôn ngữ hình ảnh và cách xếp hạng nội dung tóm tắt.
-- `distribution_type` chọn hình thức phân phối: giới hạn số đoạn biên tập, nhịp độ, độ dài câu,
-  độ dài tiêu đề/chú thích, thời điểm hook và mật độ hình ảnh.
+- `content_type` cho biết video nói về nội dung gì và cần trình bày nội dung đó ra sao: cách dùng
+  bằng chứng, mạch kể chuyện, giọng đọc, hình ảnh và thứ tự ưu tiên trong phần tóm tắt.
+- `distribution_type` chọn định dạng video: số đoạn, nhịp độ, độ dài câu và chữ trên màn hình, cũng
+  như thời điểm cần thu hút sự chú ý.
 
-Mỗi yêu cầu kết hợp đúng một giá trị từ mỗi chiều. Cùng một `PromptStrategy` được dùng cho phân tích
-thị giác, làm giàu nội dung, lời thoại, kế hoạch hình ảnh, trích ý chính và tạo phần tóm tắt. Giá trị
-không xác định sẽ bị từ chối, không âm thầm ánh xạ sang chiến lược khác.
+Mỗi yêu cầu chọn một giá trị cho từng trường. Hai lựa chọn này được kết hợp và áp dụng xuyên suốt
+các bước phân tích ảnh, xây dựng nội dung, viết lời thoại, lên kế hoạch hình ảnh và tạo phần tóm tắt.
+Giá trị không được hỗ trợ sẽ bị từ chối, không tự động đổi sang một loại khác.
 
 ## Mục lục
 
-- [Ma trận loại nội dung](#ma-trận-loại-nội-dung)
+- [Bảng chọn loại nội dung](#bảng-chọn-loại-nội-dung)
 - [Cách chọn loại nội dung](#cách-chọn-loại-nội-dung)
-- [Ma trận phân phối](#ma-trận-phân-phối)
-- [Kết hợp nội dung và phân phối](#kết-hợp-nội-dung-và-phân-phối)
-- [Luồng áp dụng chiến lược đầu-cuối](#luồng-áp-dụng-chiến-lược-đầu-cuối)
+- [Ma trận định dạng video](#ma-trận-định-dạng-video)
+- [Kết hợp loại nội dung với định dạng video](#kết-hợp-loại-nội-dung-với-định-dạng-video)
+- [Cách lựa chọn ảnh hưởng đến toàn bộ quy trình](#cách-lựa-chọn-ảnh-hưởng-đến-toàn-bộ-quy-trình)
 - [Cảnh mở đầu](#cảnh-mở-đầu)
-- [Phần biên tập, tóm tắt và cảnh đóng](#phần-biên-tập-tóm-tắt-và-cảnh-đóng)
-- [Hợp đồng bằng chứng và trích dẫn](#hợp-đồng-bằng-chứng-và-trích-dẫn)
-- [Hợp đồng ngôn ngữ](#hợp-đồng-ngôn-ngữ)
-- [Quy tắc yêu cầu và tương thích](#quy-tắc-yêu-cầu-và-tương-thích)
+- [Phần nội dung, tóm tắt và cảnh kết](#phần-nội-dung-tóm-tắt-và-cảnh-kết)
+- [Nguyên tắc dùng bằng chứng và ghi nguồn](#nguyên-tắc-dùng-bằng-chứng-và-ghi-nguồn)
+- [Yêu cầu về ngôn ngữ](#yêu-cầu-về-ngôn-ngữ)
+- [Kiểm tra yêu cầu và chọn nhà cung cấp](#kiểm-tra-yêu-cầu-và-chọn-nhà-cung-cấp)
 - [Ví dụ](#ví-dụ)
-- [Tham chiếu trường yêu cầu](#tham-chiếu-trường-yêu-cầu)
+- [Các trường của yêu cầu](#các-trường-của-yêu-cầu)
 
-## Ma trận loại nội dung
+## Bảng chọn loại nội dung
 
-| `content_type` | Trường hợp sử dụng phù hợp | Kết quả mong muốn cho người xem | Trọng tâm bằng chứng và tường thuật | Giọng đọc và hình ảnh ưu tiên | Không dùng để |
+Trong tài liệu này, `CTA` là lời kêu gọi hành động, `KPI` là chỉ số đánh giá hiệu quả, `OCR` là nhận
+dạng chữ trong ảnh, còn `TTS` là chuyển văn bản thành giọng nói.
+
+| `content_type` | Nên dùng khi | Người xem sẽ hiểu hoặc làm được gì | Nội dung cần nhấn mạnh | Giọng đọc và hình ảnh phù hợp | Tránh dùng để |
 |---|---|---|---|---|---|
-| `learning` | Giải thích khái niệm, hướng dẫn, quy trình, onboarding, đào tạo, giáo dục công nghệ/khoa học | Hiểu cơ chế hoặc khái niệm, nhớ định nghĩa và áp dụng bài học được hỗ trợ | Giải thích tuần tự, ví dụ cụ thể, quan hệ nhân quả có bằng chứng, xử lý hiểu lầm khi phù hợp, điểm ghi nhớ | Giọng giáo viên rõ ràng, ấm áp; sơ đồ, định nghĩa, chuỗi bước, so sánh và nguyên tắc | Bịa ví dụ, cơ chế, quan hệ nhân quả hoặc định nghĩa chuyên môn không có trong tài liệu |
-| `creative_ad` | Ý tưởng chiến dịch, câu chuyện sử dụng sản phẩm, launch, ý tưởng vấn đề/giải pháp cho người xem, quảng cáo dựa trên bằng chứng | Cảm nhận một nhu cầu cụ thể và hiểu một giải pháp hoặc lợi ích đáng tin | Nhu cầu khán giả được cung cấp, ý tưởng sáng tạo, lợi ích, bằng chứng hiển thị và CTA chỉ khi đã cung cấp | Giọng quảng cáo tự tin nhưng đáng tin; bối cảnh sử dụng sản phẩm thật và thẻ lợi ích ngắn | Bịa hiệu suất, an toàn, giải thưởng, testimonial, khan hiếm, giá, ưu đãi hoặc cam kết |
-| `business_report` | Báo cáo KPI, dashboard, cập nhật thị trường, báo cáo tài chính/vận hành, brief rủi ro và quyết định | Rút ra kết luận hỗ trợ quyết định, hiểu so sánh/giới hạn và nhận diện tác động | Chỉ số, kỳ, đơn vị, mẫu số, so sánh, rủi ro, bất định, tác động và bước tiếp theo; không ước lượng KPI thiếu | Giọng executive đo đạc; biểu đồ/bảng rõ, thẻ KPI, xu hướng, so sánh và rủi ro; OCR dùng ảnh độ phân giải cao và suy luận thị giác medium | Bổ sung giá trị thiếu, làm trơn dữ liệu mâu thuẫn, suy ra nhân quả hoặc đổi mẫu số/kỳ của chỉ số |
-| `book_summary` | Tóm tắt trang/chương, sơ đồ lập luận, đoạn trích có chú thích, tài liệu bài giảng dựa trên sách | Hiểu luận điểm, quan hệ, lập luận, ứng dụng và giới hạn theo nội dung sách đã cung cấp | Tuyên bố của tác giả tách khỏi diễn giải; luận đề và logic chỉ từ nội dung sách được cung cấp | Giọng giáo viên thấu đáo, điềm tĩnh; trang sách, bản đồ khái niệm, luồng lập luận, thẻ trích dẫn hoặc bìa khi phù hợp | Suy ra nội dung, luận đề, câu trích dẫn hoặc bài học từ tiêu đề, bìa hay metadata thư mục |
-| `promotional` | Định vị thương hiệu, giới thiệu sản phẩm/dịch vụ, quảng bá sự kiện, chiến dịch lợi ích, CTA theo đối tượng | Hiểu giá trị hỗ trợ, lý do phù hợp và hành động đáng tin | Đối tượng, lợi ích, vị trí thương hiệu, bằng chứng, một hành động mong muốn, tách biệt quảng bá với fact | Giọng tự tin hướng đến đối tượng; asset thương hiệu được cung cấp, thẻ lợi ích và offer thật | Bịa logo, giao diện, testimonial, giảm giá, xếp hạng, kết quả, tính khẩn cấp hoặc CTA/liên hệ |
-| `documentary` | Giải thích lịch sử, câu chuyện địa phương/cộng đồng, chủ đề điều tra hoặc bối cảnh, documentary con người/quy trình | Hiểu bối cảnh, niên đại, góc nhìn, ý nghĩa, hệ quả và bất định | Bằng chứng đáng tin, mốc thời gian, con người/địa điểm/tài liệu, nhiều góc nhìn liên quan, hệ quả, diễn giải hạn chế | Giọng documentary đo đạc; ảnh thật, địa điểm, tài liệu, timeline và thẻ bối cảnh tiết chế | Suy ra danh tính, ý định, chronology, sự kiện không thấy hoặc cảnh/sự chắc chắn mang tính kịch hóa |
-| `news_analysis` | Một diễn biến có ngày, thay đổi chính sách, phân tích sự cố, sự kiện thị trường, giải thích current affairs có nguồn | Hiểu điều gì thay đổi, ai nói gì, vì sao quan trọng và câu hỏi nào còn mở | Ngày, provenance, reporting, claim có nguồn, diễn giải, lý giải cạnh tranh, bất định và tác động với người xem | Giọng analyst bình tĩnh, chính xác; ảnh nguồn, timeline, dữ liệu được hỗ trợ và attribution trong lời thoại | Coi tiêu đề/screenshot là xác minh độc lập, bịa chuỗi nhân quả, bỏ ngày/provenance hoặc dùng ngôn ngữ giật gân |
+| `learning` | Giải thích khái niệm hoặc quy trình; làm hướng dẫn, bài học, tài liệu đào tạo về khoa học hay công nghệ | Hiểu cách một thứ hoạt động, nhớ khái niệm chính và biết áp dụng điều đã học | Giải thích theo từng bước, ví dụ cụ thể và quan hệ nhân quả chỉ khi tài liệu có căn cứ; làm rõ hiểu lầm nếu cần | Giọng giảng giải thân thiện, rõ ràng; dùng sơ đồ, các bước, định nghĩa và bảng so sánh | Tự nghĩ ra ví dụ, cơ chế, quan hệ nhân quả hay định nghĩa không có trong tài liệu |
+| `creative_ad` | Trình bày ý tưởng quảng cáo hoặc chiến dịch; kể cách sản phẩm được sử dụng; kết nối vấn đề của khách hàng với giải pháp | Nhận ra nhu cầu của mình và hiểu lợi ích cụ thể mà sản phẩm có thể mang lại | Nhu cầu khách hàng, ý tưởng sáng tạo, giá trị sản phẩm và bằng chứng đã được cung cấp; chỉ nêu lời kêu gọi hành động khi có căn cứ | Giọng quảng cáo tự tin nhưng đáng tin; hình ảnh sử dụng sản phẩm chân thực, thẻ lợi ích ngắn gọn | Bịa hiệu quả, độ an toàn, giải thưởng, lời chứng thực, tình trạng khan hiếm, giá, ưu đãi hay cam kết |
+| `business_report` | Trình bày KPI, bảng điều khiển, kết quả kinh doanh, cập nhật thị trường, rủi ro hoặc đề xuất quyết định | Nắm được kết quả quan trọng, hiểu các phép so sánh và giới hạn của số liệu để cân nhắc quyết định | Giữ nguyên kỳ báo cáo, đơn vị, mẫu số, phép so sánh, rủi ro và mức độ bất định; không tự ước tính KPI còn thiếu | Giọng thuyết trình điều hành, rõ ràng và chính xác; biểu đồ, bảng và thẻ chỉ số dễ đọc. Phân tích chữ trong ảnh dùng độ phân giải cao và mức suy luận trung bình | Tự điền số liệu còn thiếu, làm cho dữ liệu mâu thuẫn có vẻ thống nhất, suy ra quan hệ nhân quả hoặc đổi kỳ/mẫu số |
+| `book_summary` | Tóm tắt nội dung sách được cung cấp như trang sách, chương, trích đoạn hoặc sơ đồ lập luận | Hiểu luận điểm và cách lập luận của tác giả, cùng những ứng dụng mà tài liệu thực sự hỗ trợ | Phân biệt rõ ý của tác giả với phần diễn giải; chỉ trình bày luận đề và lập luận có trong tài liệu | Giọng điềm đạm, sáng rõ; dùng trang sách, sơ đồ khái niệm, mạch lập luận và trích dẫn có trong nguồn | Suy đoán nội dung, luận đề, câu trích dẫn hay bài học chỉ từ tên sách, bìa hoặc thông tin thư mục |
+| `promotional` | Giới thiệu thương hiệu, sản phẩm, dịch vụ hoặc sự kiện; nêu lợi ích và hướng người xem đến một hành động | Hiểu sản phẩm phù hợp với ai, mang lại lợi ích gì và nên làm gì tiếp theo | Đối tượng, giá trị, lợi ích, bằng chứng và một hành động cụ thể; phân biệt thông tin quảng bá với sự thật đã xác nhận | Giọng tự tin, hướng đến người xem; dùng hình ảnh thương hiệu và ưu đãi có thật trong tài liệu | Bịa logo, giao diện, lời chứng thực, giảm giá, thứ hạng, kết quả, sự khẩn cấp hoặc thông tin liên hệ |
+| `documentary` | Kể chuyện lịch sử, địa phương, cộng đồng, con người hoặc một chủ đề cần nhiều bối cảnh | Hiểu diễn biến, các góc nhìn, ý nghĩa và điều còn chưa chắc chắn | Tài liệu có căn cứ, mốc thời gian, con người, địa điểm, nhiều góc nhìn và hệ quả; phân biệt dữ kiện với suy luận | Giọng kể điềm tĩnh; ưu tiên ảnh, địa điểm và tài liệu thật, dùng mốc thời gian và thẻ bối cảnh vừa đủ | Tự suy ra danh tính, động cơ, trình tự sự kiện hoặc dựng lại những việc không có trong nguồn |
+| `news_analysis` | Giải thích một diễn biến có ngày tháng như thay đổi chính sách, sự cố hoặc sự kiện thị trường | Hiểu điều gì đã xảy ra, ai đưa ra nhận định nào, vì sao đáng chú ý và điều gì vẫn chưa rõ | Ngày tháng, nguồn tin, nhận định có dẫn nguồn, cách diễn giải khác nhau và mức độ bất định | Giọng phân tích bình tĩnh, chính xác; dùng ảnh nguồn, mốc thời gian và số liệu có căn cứ; nêu nguồn trong lời thoại | Coi tiêu đề hoặc ảnh chụp màn hình là bằng chứng đã được xác minh; bịa nguyên nhân, bỏ ngày/nguồn hoặc giật gân hóa sự việc |
 
-Loại nội dung là chính sách diễn giải, không phải quyền mở rộng tập bằng chứng. Không chiến lược nào
-cho phép duyệt web, kiểm chứng bên ngoài hoặc bịa dữ kiện bị thiếu.
+`content_type` hướng dẫn cách trình bày tài liệu được cung cấp; nó không bổ sung bằng chứng mới.
+Quy trình không tự duyệt web hay kiểm chứng nguồn bên ngoài. Nếu tài liệu chưa đủ, video phải nói rõ
+giới hạn đó thay vì tự điền phần còn thiếu.
 
 ## Cách chọn loại nội dung
 
-### Các loại dễ nhầm
+### Phân biệt những loại dễ nhầm
 
-- **`creative_ad` và `promotional`**
-  Chọn `creative_ad` cho một hook sáng tạo tập trung, căng thẳng đối tượng, giải pháp và lợi ích được
-  hỗ trợ. Chọn `promotional` cho định vị thương hiệu rộng hơn, value proposition rõ và hành động đáng tin.
+- **`creative_ad` và `promotional`:** Chọn `creative_ad` khi muốn kể một ý tưởng quảng cáo cụ thể,
+  bắt đầu từ nhu cầu của khách hàng rồi dẫn đến giải pháp. Chọn `promotional` khi cần giới thiệu
+  thương hiệu rộng hơn, nêu rõ giá trị và khuyến khích một hành động phù hợp.
 
-- **`business_report` và `documentary`**
-  Chọn `business_report` khi độ đúng số, định nghĩa chỉ số, thời kỳ, đơn vị, so sánh, rủi ro và quyết
-  định là trung tâm. Chọn `documentary` khi chronology, con người, địa điểm, nhiều góc nhìn và ý nghĩa
-  rộng hơn là trung tâm.
+- **`business_report` và `documentary`:** Chọn `business_report` nếu số liệu, định nghĩa chỉ số,
+  kỳ báo cáo, phép so sánh và quyết định là trọng tâm. Chọn `documentary` nếu câu chuyện cần làm rõ
+  diễn biến, con người, địa điểm và nhiều góc nhìn.
 
-- **`news_analysis` và `documentary`**
-  Chọn `news_analysis` cho một diễn biến cụ thể có ngày, điều đã thay đổi, attribution, diễn giải
-  cạnh tranh và ý nghĩa hiện tại. Chọn `documentary` cho chủ đề thực tế rộng hơn, kéo dài theo lịch
-  sử hoặc chủ đề.
+- **`news_analysis` và `documentary`:** Chọn `news_analysis` khi phân tích một sự kiện cụ thể có
+  ngày tháng, nguồn tin và các nhận định khác nhau. Chọn `documentary` cho một chủ đề rộng hơn, có
+  thể trải dài qua nhiều giai đoạn hoặc bối cảnh.
 
-- **`book_summary` và `learning`**
-  Chọn `book_summary` khi phải trung thành với lập luận của một tác giả cụ thể. Chọn `learning` khi
-  mục tiêu là dạy khái niệm độc lập với lập luận của tác giả.
+- **`book_summary` và `learning`:** Chọn `book_summary` khi cần trình bày trung thành lập luận trong
+  một cuốn sách được cung cấp. Chọn `learning` khi mục tiêu là giải thích khái niệm, không phụ thuộc
+  vào một tác giả cụ thể.
 
-- **`business_report` và `learning`**
-  Chọn `business_report` cho diễn giải executive dựa trên chỉ số. Chọn `learning` khi nhiệm vụ chính
-  là giải thích khái niệm hoặc cơ chế thay vì hỗ trợ quyết định từ báo cáo.
+- **`business_report` và `learning`:** Chọn `business_report` để giúp người xem hiểu số liệu và cân
+  nhắc quyết định. Chọn `learning` nếu điều quan trọng nhất là giải thích một khái niệm hoặc cách
+  thức hoạt động.
 
 ### Câu hỏi chọn nhanh
 
-1. Định nghĩa số liệu và quyết định kinh doanh là trọng tâm? Dùng `business_report`.
-2. Nguồn mô tả một diễn biến có ngày và nhiều claim cạnh tranh? Dùng `news_analysis`.
-3. Người xem cần học một cơ chế hoặc khái niệm? Dùng `learning`.
-4. Cần tóm tắt trung thành nội dung của tác giả trong sách? Dùng `book_summary`.
-5. Khung chính là chủ đề lịch sử, chủ đề hoặc bối cảnh con người? Dùng `documentary`.
-6. Đây là một ý tưởng chiến dịch tập trung? Dùng `creative_ad`.
-7. Đây là định vị thương hiệu rộng hơn và một hành động đáng tin? Dùng `promotional`.
+1. Video cần giải thích chỉ số để hỗ trợ quyết định? Chọn `business_report`.
+2. Video phân tích một diễn biến cụ thể có ngày tháng và nhiều nhận định? Chọn `news_analysis`.
+3. Video cần dạy một khái niệm hoặc cách hoạt động? Chọn `learning`.
+4. Video cần tóm tắt lập luận trong tài liệu sách được cung cấp? Chọn `book_summary`.
+5. Video kể một câu chuyện rộng hơn về lịch sử, địa điểm hoặc con người? Chọn `documentary`.
+6. Video tập trung vào một ý tưởng quảng cáo cụ thể? Chọn `creative_ad`.
+7. Video giới thiệu thương hiệu, lợi ích và hành động tiếp theo? Chọn `promotional`.
 
-## Ma trận phân phối
+## Ma trận định dạng video
 
-| `distribution_type` | Trường hợp sử dụng | Giới hạn đoạn biên tập | Hình dạng khuyến nghị | Thời lượng thường dùng | Mục tiêu câu | Giới hạn hình ảnh/chữ | Mục tiêu hook |
+| `distribution_type` | Phù hợp với | Số đoạn lời thoại biên tập | Số đoạn nên hướng tới | Thời lượng mỗi đoạn | Độ dài câu nên dùng | Giới hạn chữ trên hình | Thời điểm mở đầu |
 |---|---|---:|---|---|---|---|---|
-| `long_form` | Explainer đầy đủ, report, documentary hoặc news analysis, training, tổng hợp sách chi tiết | 3-16 | Mục tiêu 6-10 đoạn | Thường 8-22 giây/đoạn | Lý tưởng 8-18 từ | Tiêu đề tối đa 7 từ; chú thích tối đa 14 từ; đủ không gian cho bằng chứng và chữ đọc được trên điện thoại | Gây chú ý trong 3 giây lời thoại đầu |
-| `short_form` | Clip xã hội, giáo dục nhanh, điểm nổi bật executive, teaser chiến dịch, explainer nhanh | 3-6 | Mục tiêu 3-6 đoạn | Thường 3-8 giây/đoạn | Lý tưởng 5-12 từ | Tiêu đề tối đa 4 từ; chú thích tối đa 9 từ; một ý chi phối mỗi card | Hook mạnh nhất trong câu nói đầu, trong 1-2 giây và không chào hỏi |
+| `long_form` (dạng dài) | Giải thích đầy đủ, báo cáo, phim tài liệu, phân tích tin tức, đào tạo hoặc tóm tắt sách chi tiết | 3-16 | 6-10 | Thường 8-22 giây | Nên khoảng 8-18 từ | Tiêu đề tối đa 7 từ; chú thích tối đa 14 từ; chữ cần đủ lớn để đọc trên điện thoại | Thu hút người xem trong 3 giây đầu |
+| `short_form` (dạng ngắn) | Video mạng xã hội, bài học nhanh, điểm nổi bật từ báo cáo, quảng cáo ngắn hoặc giải thích nhanh | 3-6 | 3-6 | Thường 3-8 giây | Nên khoảng 5-12 từ | Tiêu đề tối đa 4 từ; chú thích tối đa 9 từ; mỗi thẻ tập trung vào một ý | Nêu ý thu hút nhất trong câu đầu, sau 1-2 giây và không mở đầu bằng lời chào |
 
-Khoảng số đoạn là biên giới validation bắt buộc. Hình dạng sinh khuyến nghị chỉ là hướng dẫn prompt,
-không bảo đảm mọi kết quả chấp nhận nằm giữa khoảng.
+Khoảng số đoạn là giới hạn bắt buộc khi kiểm tra kết quả. Số đoạn nên hướng tới chỉ là gợi ý cho AI;
+kết quả hợp lệ không nhất thiết phải có đúng số đoạn ở giữa khoảng.
 
 ### Tương tác quan trọng với số ảnh
 
-Khi có ảnh nguồn, kế hoạch lời thoại biên tập bắt buộc có đúng:
+Khi có ảnh nguồn, lời thoại biên tập phải có đúng số đoạn sau:
 
 ```text
 1 đoạn mở đầu + 1 đoạn giải thích cho mỗi ảnh đầu vào
 ```
 
-Số lượng chính xác đó cũng phải nằm trong khoảng của distribution:
+Tổng số đoạn này phải nằm trong giới hạn của định dạng đã chọn:
 
-| Distribution | Số ảnh đầu vào để ánh xạ chính xác và được chấp nhận |
+| Định dạng | Số ảnh đầu vào phù hợp |
 |---|---:|
 | `long_form` | 2-15 ảnh |
 | `short_form` | 2-5 ảnh |
 
-Một ảnh không đủ để đạt tối thiểu ba đoạn biên tập. Quá nhiều ảnh sẽ bị narration validation từ chối
-thay vì bị loại âm thầm. Khi không có ảnh, áp dụng khoảng thông thường 3-16 hoặc 3-6.
+Một ảnh không đủ để đạt mức tối thiểu ba đoạn. Nếu số ảnh vượt giới hạn, hệ thống sẽ từ chối yêu cầu
+thay vì âm thầm bỏ ảnh. Nếu không có ảnh, số đoạn lời thoại phải nằm trong khoảng 3-16 với dạng dài
+hoặc 3-6 với dạng ngắn.
 
-## Kết hợp nội dung và phân phối
+## Kết hợp loại nội dung với định dạng video
 
-Mọi loại nội dung đều kết hợp được với cả hai hình thức phân phối:
+Có thể kết hợp bất kỳ loại nội dung nào với định dạng dài hoặc ngắn:
 
-| `content_type` | Trường hợp `long_form` | Trường hợp `short_form` |
+| `content_type` | Ví dụ video dạng dài | Ví dụ video dạng ngắn |
 |---|---|---|
-| `learning` | Tiến trình khái niệm đầy đủ với ví dụ, tương phản và recap | Một cơ chế hoặc bài học với ví dụ hình ảnh mạnh nhất |
-| `creative_ad` | Câu chuyện chiến dịch với căng thẳng, giải pháp, bằng chứng và CTA được hỗ trợ | Một proposition vấn đề/lợi ích và một điểm chứng minh |
-| `business_report` | Kết luận executive, định nghĩa KPI, so sánh, rủi ro và quyết định | Một chỉ số tiêu đề được hỗ trợ và một hệ quả |
-| `book_summary` | Luận đề trung tâm, lập luận chính, quan hệ và ứng dụng có hỗ trợ | Một lập luận hoặc phân biệt trung tâm từ trang đã cung cấp |
-| `promotional` | Đối tượng, value proposition, lợi ích khác biệt, bằng chứng và hành động | Một outcome theo lợi ích và hành động ngắn được hỗ trợ |
-| `documentary` | Chronology, bối cảnh, góc nhìn, hệ quả và kết luận | Một fact, căng thẳng hoặc khoảnh khắc định nghĩa có bối cảnh tiết chế |
-| `news_analysis` | Điều thay đổi, claim nguồn, diễn giải cạnh tranh, nhân quả/hệ quả và câu hỏi mở | Một thay đổi có ngày, vì sao quan trọng và bất định/attribution mạnh nhất |
+| `learning` | Giải thích khái niệm theo từng bước, có ví dụ và phần ôn lại | Giải thích một cơ chế hoặc bài học bằng ví dụ dễ nhớ |
+| `creative_ad` | Kể câu chuyện chiến dịch: nhu cầu, giải pháp, bằng chứng và lời kêu gọi phù hợp | Nêu một vấn đề, một lợi ích được chứng minh và cách giải quyết |
+| `business_report` | Trình bày kết quả, định nghĩa KPI, so sánh, rủi ro và quyết định | Nêu một chỉ số quan trọng có căn cứ và ý nghĩa của nó |
+| `book_summary` | Tóm tắt luận điểm chính, cách lập luận và ứng dụng có trong tài liệu | Giải thích một luận điểm hoặc sự khác biệt trong phần sách đã cung cấp |
+| `promotional` | Giới thiệu đối tượng, giá trị, lợi ích, bằng chứng và hành động tiếp theo | Nêu một lợi ích phù hợp với người xem và một hành động cụ thể |
+| `documentary` | Kể đầy đủ bối cảnh, diễn biến, góc nhìn, hệ quả và kết luận | Tập trung vào một sự kiện hoặc chi tiết quan trọng, kèm bối cảnh cần thiết |
+| `news_analysis` | Giải thích điều thay đổi, các nguồn tin, nhận định khác nhau và câu hỏi còn mở | Nêu một diễn biến có ngày tháng, lý do đáng chú ý và điều chưa chắc chắn |
 
-`short_form` không ép mọi thành phần chiến lược vào thời lượng ngắn. Prompt chọn các điểm được hỗ trợ
-quan trọng nhất. CTA, ví dụ, phân tích rủi ro, chronology hoặc diễn giải cạnh tranh chỉ xuất hiện khi
-bằng chứng cung cấp cho điều đó.
+Với dạng ngắn, hệ thống ưu tiên những điểm quan trọng nhất có bằng chứng thay vì cố nhồi mọi ý vào
+thời lượng hạn chế. Lời kêu gọi hành động, ví dụ, phân tích rủi ro, diễn biến theo thời gian hay các
+nhận định khác nhau chỉ xuất hiện khi tài liệu nguồn hỗ trợ.
 
-## Luồng áp dụng chiến lược đầu-cuối
+## Cách lựa chọn ảnh hưởng đến toàn bộ quy trình
 
 ```mermaid
 flowchart TD
     REQ["VideoJobRequest<br/>content_type + distribution_type"]
-    STRATEGY["PromptStrategy<br/>một content strategy + một distribution strategy"]
-    VISION["Phân tích thị giác<br/>ưu tiên đọc theo content"]
-    CONTENT["Content brief<br/>fact / claim / interpretation / gap"]
-    NARRATION["Lời thoại biên tập<br/>audio-first, ngôn ngữ an toàn, gắn ảnh"]
-    TAKEAWAYS["Trích ý chính<br/>xếp hạng theo content type"]
-    SUMMARY["Kế hoạch tóm tắt<br/>giới hạn copy/runtime theo distribution"]
-    VISUALS["Kế hoạch hình ảnh<br/>layout theo content + ánh xạ ảnh 1-1"]
-    AUDIO["Timeline audio<br/>TTS từng câu và timing"]
-    RENDER["Cảnh và cảnh đóng<br/>opening + detail + summary + final card"]
+    STRATEGY["PromptStrategy<br/>kết hợp loại nội dung và định dạng"]
+    VISION["Phân tích ảnh<br/>theo mục tiêu nội dung"]
+    CONTENT["Tóm tắt nội dung<br/>dữ kiện / nhận định / diễn giải / phần thiếu"]
+    NARRATION["Lời thoại biên tập<br/>lấy lời nói làm trung tâm, đúng ngôn ngữ, gắn với ảnh"]
+    TAKEAWAYS["Rút ý chính<br/>xếp hạng theo loại nội dung"]
+    SUMMARY["Kế hoạch tóm tắt<br/>giới hạn chữ và thời lượng theo định dạng"]
+    VISUALS["Kế hoạch hình ảnh<br/>bố cục theo nội dung, ghép ảnh tương ứng"]
+    AUDIO["Dòng thời gian âm thanh<br/>TTS và thời điểm từng câu"]
+    RENDER["Dựng video<br/>mở đầu + nội dung + tóm tắt + cảnh kết"]
 
     REQ --> STRATEGY
     STRATEGY --> VISION --> CONTENT --> NARRATION
@@ -152,132 +155,134 @@ flowchart TD
     AUDIO --> RENDER
 ```
 
-| Giai đoạn | Ảnh hưởng của content type | Ảnh hưởng của distribution type |
+| Giai đoạn | Ảnh hưởng của `content_type` | Ảnh hưởng của `distribution_type` |
 |---|---|---|
-| Phân tích thị giác | Chọn thứ cần đọc: khái niệm, offer, chỉ số, trang sách, brand evidence, bối cảnh fact hoặc news provenance. | Không đổi cách đọc trực tiếp; `business_report` riêng biệt ép media/OCR độ phân giải cao và medium thinking. |
-| Làm giàu nội dung | Áp mục tiêu và chính sách bằng chứng, đồng thời tách fact, claim có nguồn, diễn giải và khoảng trống. | Chọn mức đầy đủ và thứ tự ưu tiên. |
-| Lời thoại biên tập | Định hình lập luận, mục đích, giọng đọc và cách xử lý bằng chứng. | Ép số đoạn, thời lượng, độ dài câu và timing hook. |
-| Ý chính | Xếp hạng tối đa ba ý theo từng loại nội dung. | Không đổi tối đa ba ý; ảnh hưởng cách trình bày kết quả phía sau. |
-| Tạo summary | Dùng cách xếp hạng và yêu cầu attribution/bất định của content type. | Ép thời lượng cảnh và số từ tiêu đề/chú thích. |
-| Kế hoạch hình ảnh | Chọn sơ đồ, metric, ảnh thật, tài liệu, khái niệm, campaign asset hoặc thẻ bối cảnh. | Đổi mật độ chữ, tốc độ và hướng dẫn motion/readability. |
-| TTS và render | Dùng hướng dẫn giọng đọc và profile đã kết hợp. | Dùng timing đo được, giới hạn runtime cảnh và readability mobile. |
+| Phân tích ảnh | Quyết định cần chú ý điều gì: khái niệm, ưu đãi, chỉ số, trang sách, hình ảnh thương hiệu, bối cảnh hoặc nguồn tin. | Không làm thay đổi cách phân tích ảnh. Riêng `business_report` yêu cầu ảnh/OCR độ phân giải cao và mức suy luận trung bình. |
+| Xây dựng nội dung | Áp dụng mục tiêu và quy tắc bằng chứng của loại nội dung; phân biệt dữ kiện, nhận định có nguồn, diễn giải và phần còn thiếu. | Điều chỉnh mức độ chi tiết và thứ tự ưu tiên. |
+| Viết lời thoại | Định hình mạch kể, mục đích, giọng đọc và cách trình bày bằng chứng. | Quy định số đoạn, thời lượng, độ dài câu và thời điểm cần thu hút người xem. |
+| Rút ý chính | Xếp hạng tối đa ba ý phù hợp với loại nội dung. | Không đổi giới hạn ba ý, nhưng ảnh hưởng cách trình bày chúng. |
+| Tạo phần tóm tắt | Áp dụng cách chọn ý và cách trình bày mức độ chắc chắn theo loại nội dung. | Giới hạn thời lượng cảnh và số từ trong tiêu đề/chú thích. |
+| Lên kế hoạch hình ảnh | Chọn sơ đồ, số liệu, ảnh thật, tài liệu, hình ảnh thương hiệu hoặc thẻ giải thích phù hợp. | Điều chỉnh lượng chữ, nhịp chuyển cảnh và mức độ dễ đọc trên điện thoại. |
+| Tạo giọng nói và dựng cảnh | Dùng hướng dẫn về giọng đọc phù hợp với nội dung. | Dùng thời lượng đo được và giới hạn trình bày của định dạng. |
 
 ## Cảnh mở đầu
 
-Mọi video bắt đầu bằng hook chỉ chứa chữ:
+Mọi video đều mở đầu bằng một cảnh chỉ có chữ, không dùng ảnh nguồn:
 
-- cảnh 1 không được dùng ảnh nguồn;
-- cảnh 1 phải có title, caption và highlight;
-- title mở đầu phải cụ thể, mô tả rõ, không dùng nhãn chung như `Introduction`;
-- segment lời thoại 1 phải có `purpose="hook"`;
-- cảnh mở đầu render ít nhất năm giây;
-- long form nên tạo chú ý trong ba giây đầu;
-- short form nên giao hook mạnh nhất trong câu nói đầu, trong một đến hai giây.
+- Cảnh đầu không được dùng ảnh nguồn và phải có tiêu đề, chú thích cùng cụm từ cần nhấn.
+- Tiêu đề cần nói rõ điều gì đáng chú ý; không dùng nhãn chung chung như `Introduction`.
+- Đoạn lời thoại đầu tiên phải có `purpose="hook"`.
+- Cảnh mở đầu hiển thị ít nhất năm giây.
+- Với video dạng dài, nên thu hút người xem trong ba giây đầu.
+- Với video dạng ngắn, câu đầu tiên cần nêu ý thu hút nhất trong một đến hai giây, không mở đầu bằng lời chào.
 
-Hành vi mở đầu theo loại nội dung:
+Gợi ý mở đầu theo loại nội dung:
 
 | `content_type` | Chiến lược mở đầu |
 |---|---|
-| `learning` | Một câu hỏi kích thích tò mò hoặc hook khái niệm ngắn. |
-| `creative_ad` | Căng thẳng đối tượng tức thời và lợi ích được hỗ trợ; không bịa claim hoặc CTA. |
-| `business_report` | Câu hỏi quyết định hoặc headline metric mạnh nhất có hỗ trợ. |
-| `book_summary` | Câu hỏi, căng thẳng hoặc ý trung tâm được cung cấp; không bịa luận đề. |
-| `promotional` | Outcome phù hợp với đối tượng và value proposition được hỗ trợ. |
-| `documentary` | Câu hỏi, yếu tố con người hoặc điều bí ẩn có bằng chứng. |
-| `news_analysis` | Điều thay đổi hoặc vì sao quan trọng, trung tính và neo theo ngày. |
+| `learning` | Đặt một câu hỏi gợi tò mò hoặc nêu ngắn gọn khái niệm cần giải thích. |
+| `creative_ad` | Nêu ngay nhu cầu của khách hàng và lợi ích có căn cứ; không tự tạo lời hứa hay lời kêu gọi. |
+| `business_report` | Đặt câu hỏi cần quyết định hoặc nêu chỉ số quan trọng nhất có trong báo cáo. |
+| `book_summary` | Mở bằng câu hỏi hoặc ý chính có trong tài liệu; không suy đoán luận điểm của sách. |
+| `promotional` | Nêu kết quả người xem quan tâm và giá trị sản phẩm có thể chứng minh. |
+| `documentary` | Đặt câu hỏi trung tâm, nêu câu chuyện con người hoặc chi tiết đáng chú ý có bằng chứng. |
+| `news_analysis` | Nêu điều đã thay đổi hoặc lý do sự việc đáng chú ý, kèm mốc thời gian và giọng trung tính. |
 
-Author, contact, website, source credit và CTA cuối là trách nhiệm của renderer và không được lặp lại
-trong text cảnh mở đầu.
+Phần ghi công tác giả, thông tin liên hệ và lời kêu gọi ở cuối video do hệ thống tự dựng. Không lặp
+những nội dung này trong cảnh mở đầu.
 
-## Phần biên tập, tóm tắt và cảnh đóng
+## Phần nội dung, tóm tắt và cảnh kết
 
-Thứ tự trình bày:
+Video được trình bày theo thứ tự:
 
-1. **Mở đầu:** hook text-only có ý nghĩa.
-2. **Chi tiết biên tập:** thường là một đoạn giải thích cho mỗi ảnh; hoặc text card nếu không có ảnh.
-3. **Tóm tắt:** bốn cảnh text card 9:16 trước cảnh đóng, trừ khi `summary_enabled=False`.
-4. **Đóng:** thẻ title/CTA riêng do renderer sở hữu.
+1. **Mở đầu:** một cảnh chữ nêu câu hỏi hoặc ý đáng chú ý.
+2. **Nội dung chính:** thường có một đoạn giải thích cho mỗi ảnh nguồn. Nếu không có ảnh, cảnh có thể
+   dùng thẻ chữ.
+3. **Tóm tắt:** mặc định gồm bốn thẻ chữ dọc 9:16, đặt trước cảnh kết. Có thể tắt bằng
+   `summary_enabled=False`.
+4. **Cảnh kết:** thẻ tiêu đề và lời kêu gọi riêng do hệ thống dựng.
 
-### Hợp đồng biên tập
+### Quy tắc cho nội dung chính
 
-Khi có ảnh nguồn:
+Nếu yêu cầu có ảnh nguồn:
 
-- có đúng một đoạn mở đầu cộng một đoạn giải thích cho mỗi ảnh;
-- mỗi ảnh được gán đúng một lần;
-- `source_image_index` của lời thoại phải khớp `image_index` của cảnh;
-- mở đầu là text card biên tập duy nhất;
-- ánh xạ chi tiết dựa trên bằng chứng, còn manifest index giữ thứ tự nguồn xác định;
-- số liệu trong title/caption/highlight được kiểm tra với text/evidence nhìn thấy trong ảnh đã chọn;
-- không dùng lại ảnh.
+- Lời thoại gồm một đoạn mở đầu và một đoạn giải thích cho mỗi ảnh.
+- Mỗi ảnh được sử dụng đúng một lần.
+- `source_image_index` trong lời thoại phải khớp với `image_index` của cảnh tương ứng.
+- Cảnh mở đầu là thẻ chữ duy nhất trong phần biên tập; các cảnh chi tiết dùng ảnh nguồn.
+- Hệ thống chọn ảnh theo nội dung bằng chứng. Chỉ mục trong danh sách ảnh đầu vào vẫn được giữ nguyên.
+- Số liệu ghi trên cảnh được đối chiếu với chữ hoặc bằng chứng nhìn thấy trong ảnh được chọn.
 
-Khi không có ảnh, kế hoạch hình ảnh vẫn có thể dùng text card cho các đoạn, nhưng một segment vẫn chỉ
-ứng với một scene.
+Nếu không có ảnh nguồn, các đoạn lời thoại có thể được minh họa bằng thẻ chữ. Dù vậy, mỗi đoạn lời
+thoại vẫn phải tương ứng với đúng một cảnh.
 
-### Hợp đồng tóm tắt
+### Cách tạo phần tóm tắt
 
-Khi `summary_enabled=True`, pipeline:
+Khi `summary_enabled=True`, quy trình sẽ:
 
-1. đọc toàn bộ content brief, bằng chứng ảnh, source notes và lời thoại biên tập;
-2. trích tối đa ba ý khác nhau đã xếp hạng và có bằng chứng cụ thể;
-3. ghi rõ evidence gap nếu chưa có đủ ba ý;
-4. tạo đúng bốn cảnh:
-   - cảnh 1: tổng quan key takeaways;
-   - cảnh 2: ý hạng 1;
-   - cảnh 3: ý hạng 2;
-   - cảnh 4: ý hạng 3 hoặc thông báo rõ khoảng trống bằng chứng;
-5. render thành text card 9:16 bản địa hóa, không dùng ảnh nguồn; và
-6. chèn ngay trước cảnh đóng.
+1. Xem lại toàn bộ bản tóm tắt nội dung, bằng chứng từ ảnh, ghi chú nguồn và lời thoại chính.
+2. Chọn tối đa ba ý riêng biệt, mỗi ý phải có bằng chứng hỗ trợ.
+3. Nếu chưa đủ ba ý, ghi rõ điều gì còn thiếu thay vì tự tạo thêm ý.
+4. Tạo đúng bốn cảnh:
+   - Cảnh 1: giới thiệu ngắn gọn các ý chính.
+   - Cảnh 2: ý được xếp hạng thứ nhất.
+   - Cảnh 3: ý được xếp hạng thứ hai.
+   - Cảnh 4: ý thứ ba, hoặc giải thích vì sao tài liệu chưa đủ bằng chứng.
+5. Dựng các cảnh thành thẻ chữ dọc 9:16 bằng ngôn ngữ đã chọn, không dùng lại ảnh nguồn.
+6. Đặt phần tóm tắt ngay trước cảnh kết.
 
-Summary card dùng giới hạn distribution và hướng dẫn ranking của content type. Nếu thiếu rank, cảnh
-ảnh hưởng sẽ diễn đạt giới hạn bằng chứng thay vì bịa ý. Nếu lời thoại summary đo được vượt runtime,
-pipeline có thể sửa riêng summary đúng một lần; metadata trình bày và cảnh không liên quan phải không
-đổi.
+Độ dài tiêu đề, chú thích và lời thoại của các thẻ này phụ thuộc vào định dạng video và loại nội dung
+đã chọn. Nếu thiếu bằng chứng cho một ý, cảnh tương ứng phải nêu rõ giới hạn đó. Nếu lời thoại của
+cảnh vượt thời lượng cho phép, hệ thống có thể yêu cầu rút gọn riêng phần lời thoại một lần; các
+thông tin trình bày khác phải được giữ nguyên.
 
-Khi `summary_enabled=False`, extraction và summary trả về kết quả rỗng đã validate; video gồm cảnh
-biên tập và cảnh đóng.
+Khi `summary_enabled=False`, hệ thống không gọi AI để rút ý hay viết phần tóm tắt. Video chỉ còn phần
+nội dung chính và cảnh kết.
 
-### Số đếm trong kết quả
+### Các số đếm trong kết quả
 
-`VideoJobResult` tách:
+`VideoJobResult` cung cấp riêng các số liệu sau:
 
-- `editorial_segments`;
-- `editorial_content_segments`, không tính mở đầu;
-- `summary_segments`;
-- `opening_scenes`;
-- `closing_scenes`;
-- `rendered_scenes`; và
-- `segments`, là mọi segment có lời thoại, gồm summary.
+- `editorial_segments`: tổng số đoạn lời thoại biên tập;
+- `editorial_content_segments`: số đoạn nội dung chính, không tính mở đầu;
+- `summary_segments`: số đoạn lời thoại tóm tắt;
+- `opening_scenes`: số cảnh mở đầu;
+- `closing_scenes`: số cảnh kết;
+- `rendered_scenes`: tổng số cảnh được dựng; và
+- `segments`: tổng số đoạn có lời thoại, bao gồm cả phần tóm tắt.
 
-## Hợp đồng bằng chứng và trích dẫn
+## Nguyên tắc dùng bằng chứng và ghi nguồn
 
-Mọi loại nội dung cùng tuân theo:
+Mọi loại nội dung đều phải tuân theo các nguyên tắc sau:
 
-- `source_notes`, OCR và bằng chứng nhìn thấy là tài liệu nguồn do người dùng cung cấp, không phải
-  xác minh độc lập;
-- URL trong `source_notes` chỉ là ngữ cảnh; pipeline hiện tại không fetch hoặc kiểm tra URL;
-- `verified_facts`, claim có attribution, `interpretations` và `missing_evidence` được giữ riêng;
-- không bịa thống kê, trích dẫn, chronology, citation, nhân quả, guarantee, testimonial, offer,
-  outcome hoặc bối cảnh nguồn;
-- khi bằng chứng không đủ, thu hẹp nội dung và ghi gap;
-- keyword hướng dẫn ưu tiên nhưng không bổ sung fact;
-- ngôn ngữ OCR là bằng chứng, không tự động là lời thoại;
-- số, ngày, phần trăm, đơn vị và ký hiệu được chuyển thành từ đọc tự nhiên trước TTS;
-- source attribution, contact, final title và CTA được render riêng, không lặp trong scene;
-- bìa sách, ảnh tin, brand asset, biểu đồ hoặc cover không chứng minh hơn nội dung thực sự hiển thị.
+- `source_notes`, chữ nhận diện từ ảnh (OCR) và nội dung nhìn thấy trong ảnh là tài liệu được cung
+  cấp, không phải kết quả xác minh độc lập.
+- Đường dẫn URL trong `source_notes` chỉ là ghi chú. Quy trình hiện không truy cập hay kiểm tra URL.
+- Dữ kiện có căn cứ, nhận định được dẫn nguồn, phần diễn giải và thông tin còn thiếu được tách riêng.
+- Không tự tạo số liệu, câu trích dẫn, mốc thời gian, nguồn dẫn, quan hệ nhân quả, cam kết, lời chứng
+  thực, ưu đãi, kết quả hoặc bối cảnh không có trong tài liệu.
+- Nếu bằng chứng chưa đủ, hãy thu hẹp nội dung và nêu rõ phần còn thiếu.
+- Từ khóa chỉ giúp chọn trọng tâm; chúng không phải bằng chứng.
+- Chữ trong ảnh là tài liệu tham khảo, không mặc nhiên được đưa nguyên văn vào lời thoại.
+- Trước khi chuyển thành giọng nói, số, ngày tháng, phần trăm, đơn vị và ký hiệu được viết theo cách
+  đọc tự nhiên trong ngôn ngữ đã chọn.
+- Phần ghi nguồn, thông tin liên hệ, tiêu đề cuối và lời kêu gọi được dựng riêng; không lặp lại
+  trong chữ trên các cảnh nội dung hay tóm tắt.
+- Bìa sách, ảnh tin tức, logo hay biểu đồ chỉ cho biết những gì thực sự nhìn thấy hoặc được cung cấp.
 
-`PromptRunner` validate từng structured response và cho phép một prompt sửa lỗi lần hai. Adapter
-provider có thể retry riêng lỗi transport/provider tạm thời. Schema hoặc contract không hợp lệ sẽ thất
-bại rõ ràng.
+`PromptRunner` kiểm tra cấu trúc từng phản hồi và có thể yêu cầu mô hình AI sửa một lần. Lớp kết nối
+nhà cung cấp cũng có thể thử lại khi gặp lỗi mạng tạm thời. Nếu dữ liệu vẫn không đúng cấu trúc hoặc
+không đạt quy tắc kiểm tra của ứng dụng, công việc sẽ báo lỗi rõ ràng.
 
-## Hợp đồng ngôn ngữ
+## Yêu cầu về ngôn ngữ
 
-`language` áp dụng cho content brief, lời thoại, summary narration và scene text. OCR có thể giữ
-nguyên văn nguồn trong evidence inventory, nhưng lời thoại cuối phải đúng ngôn ngữ yêu cầu và không
-sao chép câu nguồn ngoài ý muốn.
+Trường `language` quy định ngôn ngữ của phần tóm tắt nội dung, lời thoại, lời thoại tóm tắt và chữ
+trên cảnh. Phần phân tích ảnh có thể lưu nguyên văn chữ đọc được, nhưng lời thoại cuối phải dùng đúng
+ngôn ngữ đã chọn, không vô tình chép lại cả câu bằng ngôn ngữ khác.
 
-Mã được hỗ trợ:
+Các mã ngôn ngữ được hỗ trợ:
 
-| Mã | Ngôn ngữ | Locale |
+| Mã | Ngôn ngữ | Mã ngôn ngữ dùng cho giọng đọc |
 |---|---|---|
 | `vi` | Tiếng Việt | `vi-VN` |
 | `en` | Tiếng Anh | `en-US` |
@@ -290,38 +295,40 @@ Mã được hỗ trợ:
 | `th` | Tiếng Thái | `th-TH` |
 | `id` | Tiếng Indonesia | `id-ID` |
 
-Alias `vn` được chuẩn hóa thành `vi`. Ngôn ngữ, giọng phù hợp provider, số đọc và chữ số không thể
-chuyển an toàn được kiểm tra trước TTS.
+`vn` là bí danh được tự động đổi thành `vi`. Trước khi tạo giọng nói, hệ thống kiểm tra ngôn ngữ, giọng
+đọc có tương thích với nhà cung cấp hay không, cách đọc số và những chữ số không thể chuyển đổi an
+toàn.
 
-## Quy tắc yêu cầu và tương thích
+## Kiểm tra yêu cầu và chọn nhà cung cấp
 
-### Validation chung
+### Các kiểm tra áp dụng cho mọi yêu cầu
 
-Qua CLI, JSON metadata và Python:
+Các yêu cầu gửi qua CLI, JSON hay Python đều được kiểm tra như nhau:
 
-- `topic` không được rỗng;
-- `content_type` phải là một trong bảy giá trị của ma trận;
+- `topic` phải có nội dung;
+- `content_type` phải là một trong bảy loại được liệt kê ở trên;
 - `distribution_type` phải là `long_form` hoặc `short_form`;
-- tên ảnh phải duy nhất, không chứa dấu phân cách đường dẫn và có extension được hỗ trợ;
-- giới hạn mặc định là 40 ảnh, cấu hình qua `MAX_IMAGES`;
-- provider và TTS provider phải thuộc enum;
-- `summary_enabled` là boolean nghiêm ngặt;
-- ngôn ngữ phải được hỗ trợ;
-- số ảnh, số đoạn biên tập và khoảng distribution phải tương thích.
+- tên ảnh phải duy nhất, không chứa dấu phân cách đường dẫn và có phần mở rộng được hỗ trợ;
+- mặc định mỗi công việc nhận tối đa 40 ảnh; có thể đổi bằng `MAX_IMAGES`;
+- nhà cung cấp tạo nội dung và nhà cung cấp giọng nói phải nằm trong danh sách hỗ trợ;
+- `summary_enabled` phải là giá trị đúng/sai, không nhận kiểu dữ liệu khác;
+- ngôn ngữ phải được hỗ trợ; và
+- số ảnh phải phù hợp với giới hạn số đoạn của định dạng đã chọn.
 
-### Chọn provider
+### Chọn nhà cung cấp
 
-`provider` điều khiển ngôn ngữ và thị giác, nhận `google`, `openai`, `anthropic` hoặc `openrouter`.
-`tts_provider` điều khiển giọng nói, nhận `google`, `openai` hoặc `openrouter`. Anthropic chỉ làm
-generation nên cần cấu hình riêng một TTS provider được hỗ trợ.
+`provider` chọn dịch vụ tạo nội dung và phân tích ảnh: `google`, `openai`, `anthropic` hoặc
+`openrouter`. `tts_provider` chọn dịch vụ chuyển văn bản thành giọng nói: `google`, `openai` hoặc
+`openrouter`. Anthropic không cung cấp TTS trong ứng dụng này, vì vậy cần chọn thêm một nhà cung cấp
+giọng nói được hỗ trợ.
 
-Override CLI/Python rõ ràng được cố định vào generation settings của job. Bỏ qua hoặc đặt `null` sẽ
-giữ cấu hình provider từ môi trường. Việc chọn provider không thay đổi contract bằng chứng hoặc
-content type.
+Lựa chọn ghi rõ trong CLI hoặc yêu cầu Python sẽ được lưu cùng cài đặt của công việc. Nếu bỏ qua
+hoặc đặt `null`, hệ thống dùng cấu hình từ biến môi trường. Đổi nhà cung cấp không làm thay đổi các
+quy tắc về bằng chứng hay loại nội dung.
 
 ## Ví dụ
 
-### CLI: video giáo dục short form
+### CLI: video giáo dục dạng ngắn
 
 ```bash
 ./create-video.sh \
@@ -333,7 +340,7 @@ content type.
   --no-summary
 ```
 
-### CLI: phân tích tin tức long form
+### CLI: phân tích tin tức dạng dài
 
 ```bash
 ./create-video.sh \
@@ -344,7 +351,7 @@ content type.
   --language en
 ```
 
-### Python: yêu cầu theo loại nội dung
+### Python: chọn loại nội dung và định dạng
 
 ```python
 from leo_video_creator import VideoJobRequest
@@ -369,49 +376,50 @@ business_brief = VideoJobRequest(
 )
 ```
 
-### Python: thư mục nguồn local
+### Python: tạo yêu cầu từ thư mục ảnh
 
 ```python
 from leo_video_creator import VideoJobRequest, open_creator
 
 request = VideoJobRequest.from_directory(
     "sample/input1",
-    topic="What the supplied evidence says",
+    topic="Những gì tài liệu nguồn cho thấy",
     content_type="business_report",
     distribution_type="short_form",
     language="vi",
-    source_notes="Preserve percentages and distinguish net points from percentages.",
+    source_notes="Giữ nguyên phần trăm và phân biệt điểm phần trăm với tỷ lệ phần trăm.",
 )
 
 with open_creator() as creator:
     result = creator.run(request)
 ```
 
-`from_directory` nạp file ảnh được hỗ trợ và sắp theo tên file để tạo manifest index xác định.
-Narration planner có thể ánh xạ bằng chứng theo nghĩa sang các index theo thứ tự hợp lệ, nhưng mọi ảnh
-được dùng đúng một lần.
+`from_directory` đọc các ảnh được hỗ trợ trong thư mục và sắp xếp theo tên để chỉ mục ảnh luôn ổn
+định. Khi viết lời thoại, hệ thống có thể chọn thứ tự giải thích dựa trên nội dung ảnh; mỗi ảnh vẫn
+phải được sử dụng đúng một lần.
 
-## Tham chiếu trường yêu cầu
+## Các trường của yêu cầu
 
-| Trường | Kiểu | Mặc định | Ảnh hưởng |
+| Trường | Kiểu dữ liệu | Mặc định | Ý nghĩa |
 |---|---|---|---|
-| `topic` | `str` | Bắt buộc | Chủ đề lời thoại giải thích. |
-| `images` | `tuple[VideoInput, ...]` | `()` | Upload ảnh trong bộ nhớ; tên duy nhất và extension được hỗ trợ. |
-| `keywords` | `tuple[str, ...]` | `()` | Thuật ngữ ưu tiên nội dung; không phải bằng chứng độc lập. |
-| `content_type` | enum | `learning` | Chọn chiến lược biên tập và prompt theo loại nội dung. |
-| `distribution_type` | enum | `long_form` | Chọn pacing, giới hạn biên tập, runtime, câu và mật độ chữ. |
-| `summary_enabled` | `bool` | `true` | Tạo bốn cảnh key takeaways; CLI dùng `--no-summary` để tắt. |
-| `language` | `str` | `vi` | Ngôn ngữ lời thoại, summary và cảnh; `vn` thành `vi`. |
-| `source_notes` | `str` | `""` | Ngữ cảnh, fact, ràng buộc và cảnh báo ưu tiên của người dùng. |
-| `voice` | `str \| null` | `null` | Override giọng TTS phù hợp provider; bỏ qua dùng giọng cấu hình. |
-| `source_metadata` | `SourceMetadata` | Mẫu mặc định | Author, contact, website, closing title/CTA và music mặc định. |
-| `music` | `VideoInput \| null` | `null` | Nhạc nền upload; nếu không có, source metadata có thể cung cấp file. |
-| `provider` | enum hoặc `null` | `null` | Override language/vision: `google`, `openai`, `anthropic`, `openrouter`. |
-| `tts_provider` | enum hoặc `null` | `null` | Override speech: `google`, `openai`, `openrouter`. |
-| `revision` | `str` | `""` | Đổi job ID xác định mà không đổi byte nguồn. |
+| `topic` | `str` | Bắt buộc | Chủ đề video cần giải thích. |
+| `images` | `tuple[VideoInput, ...]` | `()` | Ảnh gửi trực tiếp qua API; tên phải duy nhất và phần mở rộng phải được hỗ trợ. |
+| `keywords` | `tuple[str, ...]` | `()` | Từ khóa giúp chọn trọng tâm; bản thân chúng không phải bằng chứng. |
+| `content_type` | enum | `learning` | Chọn cách xây dựng nội dung và lời thoại. |
+| `distribution_type` | enum | `long_form` | Chọn nhịp độ, số đoạn, thời lượng, độ dài câu và lượng chữ trên hình. |
+| `summary_enabled` | `bool` | `true` | Bật phần tóm tắt gồm bốn cảnh; dùng `--no-summary` trên CLI để tắt. |
+| `language` | `str` | `vi` | Ngôn ngữ lời thoại và chữ trên cảnh; `vn` được đổi thành `vi`. |
+| `source_notes` | `str` | `""` | Ngữ cảnh, thông tin cần đưa vào và những điều cần thận trọng khi trình bày. |
+| `voice` | `str \| null` | `null` | Chọn giọng đọc TTS; nếu bỏ qua, dùng giọng đã cấu hình. |
+| `source_metadata` | `SourceMetadata` | Mẫu đi kèm gói phần mềm | Tên tác giả, liên hệ, website, tiêu đề/CTA cảnh kết và nhạc nền tùy chọn. |
+| `music` | `VideoInput \| null` | `null` | Tệp nhạc nền tải lên; nếu không có, có thể dùng tệp trong `source_metadata`. |
+| `provider` | enum hoặc `null` | `null` | Nhà cung cấp tạo nội dung/phân tích ảnh: `google`, `openai`, `anthropic` hoặc `openrouter`. |
+| `tts_provider` | enum hoặc `null` | `null` | Nhà cung cấp giọng nói: `google`, `openai` hoặc `openrouter`. |
+| `revision` | `str` | `""` | Tạo `job_id` mới dù các tệp nguồn không đổi. |
 
-`revision`, trường request, generation settings ảnh hưởng bởi provider, source metadata, input hash và
-`PIPELINE_VERSION` tham gia job identity. Secret vận hành và cài đặt concurrency không tham gia.
+`job_id` được tính từ `revision`, các trường yêu cầu, cài đặt ảnh hưởng đến video, thông tin nguồn,
+mã băm tệp đầu vào và `PIPELINE_VERSION`. Thông tin bí mật và cài đặt chỉ phục vụ vận hành không tham
+gia tạo mã này.
 
-Xem [Architecture](architecture.md) cho kiến trúc pipeline. Xem [Developer Notes](developer-notes.md)
-cho CLI, API, provider, storage và triển khai.
+Xem [Tài liệu kiến trúc](architecture-vi.md) để hiểu cách các thành phần phối hợp. Xem [Ghi chú dành
+cho nhà phát triển](developer-notes.md) về CLI, API, nhà cung cấp, lưu trữ và triển khai.
