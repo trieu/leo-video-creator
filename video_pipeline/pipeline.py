@@ -3,6 +3,7 @@
 State holds only the job ID and the finished node names; every output lives in the artifact store.
 Nodes skip only when their dependency and output fingerprints still match.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -12,14 +13,17 @@ import operator
 import tempfile
 import time
 import uuid
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, TypeVar
 
 from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
+from langgraph.graph.state import CompiledStateGraph
+from pydantic import BaseModel
 from typing_extensions import TypedDict
 
 from storage import ArtifactStore
@@ -58,50 +62,36 @@ from .prompts import (
 from .subtitles import AssSubtitleWriter
 from .visuals import FontProvider, FrameComposer, ImageLibrary, SceneRenderer
 
-log = logging.getLogger(__name__)
+log: logging.Logger = logging.getLogger(__name__)
+ResultT = TypeVar("ResultT", bound=BaseModel)
+
+STAGE_ARTIFACTS: dict[str, str] = {
+    "analyze_images": "vision.json",
+    "enrich_content": "content.json",
+    "verify_content": "verified_content.json",
+    "write_narration": "narration_plan.json",
+    "extract_takeaways": "takeaways.json",
+    "generate_summary": "summary_plan.json",
+    "plan_visuals": "visual_plan.json",
+    "create_audio": "audio/narration.json",
+    "render_scenes": "render/complete.json",
+    "assemble": "result.json",
+}
 
 
 class State(TypedDict, total=False):
     """LangGraph state for one video job."""
+
     job_id: str
     done: Annotated[list[str], operator.add]
 
 
-class VideoPipeline:
-    """Coordinates persisted, resumable video generation stages."""
-    # node name -> artifact that proves it finished (always written last by the node)
-    ARTIFACTS = {
-        "analyze_images": "vision.json",
-        "enrich_content": "content.json",
-        "verify_content": "verified_content.json",
-        "write_narration": "narration_plan.json",
-        "extract_takeaways": "takeaways.json",
-        "generate_summary": "summary_plan.json",
-        "plan_visuals": "visual_plan.json",
-        "create_audio": "audio/narration.json",
-        "render_scenes": "render/complete.json",
-        "assemble": "result.json",
-    }
-    PHASE_LABELS = {
-        "analyze_images": "Analyze source images",
-        "enrich_content": "Enrich content",
-        "verify_content": "Verify content evidence",
-        "write_narration": "Write narration",
-        "extract_takeaways": "Extract key takeaways",
-        "generate_summary": "Generate summary scenes",
-        "plan_visuals": "Plan visuals",
-        "create_audio": "Create narration audio",
-        "render_scenes": "Render scenes",
-        "assemble": "Assemble final video",
-    }
+class ArtifactLedger:
+    """Owns artifact keys and integrity receipts for one pipeline job."""
 
-    def __init__(self, spec: JobSpec, settings: Settings, llm: LLMProvider, speech: TTSProvider,
-                 store: ArtifactStore, ffmpeg: FFmpeg | None = None):
-        self.spec, self.settings, self.llm, self.speech = spec, settings, llm, speech
-        self.store, self.ffmpeg = store, ffmpeg or FFmpeg(
-            max_workers=settings.render_workers,
-            cpu_limit=settings.render_cpu_threads,
-        )
+    def __init__(self, spec: JobSpec, store: ArtifactStore) -> None:
+        self.spec = spec
+        self.store = store
 
     def key(self, name: str) -> str:
         return f"jobs/{self.spec.job_id}/{name}"
@@ -153,12 +143,10 @@ class VideoPipeline:
 
     def spec_fingerprint(self) -> str:
         payload = self.spec.model_dump(mode="json")
-        return hashlib.sha256(
-            json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()
-        ).hexdigest()
+        return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
     def output_keys(self, node: str) -> list[str]:
-        marker = self.key(self.ARTIFACTS[node])
+        marker = self.key(STAGE_ARTIFACTS[node])
         if node == "create_audio":
             return [marker, self.key("audio/narration_full.wav"), self.key("audio/narration_full.mp3")]
         if node == "render_scenes":
@@ -172,11 +160,14 @@ class VideoPipeline:
         return [marker]
 
     def record_complete(self, node: str) -> None:
-        self.store.put_json(self.receipt_key(node), {
-            "spec": self.spec_fingerprint(),
-            "dependencies": self.fingerprints(self.dependency_keys(node)),
-            "outputs": self.fingerprints(self.output_keys(node)),
-        })
+        self.store.put_json(
+            self.receipt_key(node),
+            {
+                "spec": self.spec_fingerprint(),
+                "dependencies": self.fingerprints(self.dependency_keys(node)),
+                "outputs": self.fingerprints(self.output_keys(node)),
+            },
+        )
 
     def receipts_match(self, node: str) -> bool:
         receipt_key = self.receipt_key(node)
@@ -190,8 +181,7 @@ class VideoPipeline:
             and receipt.get("dependencies") == self.fingerprints(expected_dependencies)
             and set(expected_outputs) == set(self.output_keys(node))
             and all(self.store.exists(key) for key in expected_outputs)
-            and all(self.store.sha256(key) == digest
-                    for key, digest in expected_outputs.items())
+            and all(self.store.sha256(key) == digest for key, digest in expected_outputs.items())
         )
 
     def invalidate(self, node: str) -> None:
@@ -213,6 +203,100 @@ class VideoPipeline:
             return False
         return True
 
+    def receipt_is_invalid(self, node: str) -> bool:
+        receipt = self.receipt_key(node)
+        marker = self.key(STAGE_ARTIFACTS[node])
+        return self.store.exists(receipt) or self.store.exists(marker)
+
+
+class PromptExecutor:
+    """Runs prompt tasks and persists usage even when a provider call fails."""
+
+    def __init__(self, llm: LLMProvider, ledger: ArtifactLedger) -> None:
+        self.llm = llm
+        self.ledger = ledger
+
+    def run(self, node: str, task: PromptTask[ResultT]) -> ResultT:
+        usage: list[dict] = []
+        try:
+            return PromptRunner(self.llm, usage).run(task)
+        finally:
+            if usage:
+                self.ledger.store.put_json(
+                    self.ledger.key(f"usage/{node}-{uuid.uuid4().hex}.json"),
+                    usage,
+                )
+
+
+class VideoPipeline:
+    """Coordinates persisted, resumable video generation stages."""
+
+    # The marker is always written last so it proves a stage's artifacts are complete.
+    ARTIFACTS: dict[str, str] = STAGE_ARTIFACTS
+    PHASE_LABELS: dict[str, str] = {
+        "analyze_images": "Analyze source images",
+        "enrich_content": "Enrich content",
+        "verify_content": "Verify content evidence",
+        "write_narration": "Write narration",
+        "extract_takeaways": "Extract key takeaways",
+        "generate_summary": "Generate summary scenes",
+        "plan_visuals": "Plan visuals",
+        "create_audio": "Create narration audio",
+        "render_scenes": "Render scenes",
+        "assemble": "Assemble final video",
+    }
+
+    def __init__(
+        self,
+        spec: JobSpec,
+        settings: Settings,
+        llm: LLMProvider,
+        speech: TTSProvider,
+        store: ArtifactStore,
+        ffmpeg: FFmpeg | None = None,
+    ) -> None:
+        self.spec = spec
+        self.settings = settings
+        self.llm = llm
+        self.speech = speech
+        self.store = store
+        self.ffmpeg = ffmpeg or FFmpeg(
+            max_workers=settings.render_workers,
+            cpu_limit=settings.render_cpu_threads,
+        )
+        self.ledger = ArtifactLedger(spec, store)
+        self.prompts = PromptExecutor(llm, self.ledger)
+
+    def key(self, name: str) -> str:
+        return self.ledger.key(name)
+
+    def receipt_key(self, node: str) -> str:
+        return self.ledger.receipt_key(node)
+
+    def dependency_keys(self, node: str) -> list[str]:
+        return self.ledger.dependency_keys(node)
+
+    def fingerprints(self, keys: list[str]) -> dict[str, str]:
+        return self.ledger.fingerprints(keys)
+
+    def spec_fingerprint(self) -> str:
+        return self.ledger.spec_fingerprint()
+
+    def output_keys(self, node: str) -> list[str]:
+        return self.ledger.output_keys(node)
+
+    def record_complete(self, node: str) -> None:
+        self.ledger.record_complete(node)
+
+    def receipts_match(self, node: str) -> bool:
+        return self.ledger.receipts_match(node)
+
+    def invalidate(self, node: str) -> None:
+        self.ledger.invalidate(node)
+
+    def done(self, node: str) -> bool:
+        return self.ledger.done(node)
+
     @contextmanager
     def workdir(self) -> Generator[Path, None, None]:
         with tempfile.TemporaryDirectory(prefix="video-") as tmp:  # scratch only
@@ -228,16 +312,11 @@ class VideoPipeline:
             self.store.get_file(key, source / item.name)
         return ImageLibrary(self.settings).load(source, work / "preprocessed")
 
-    def load(self, node: str, schema):
+    def load(self, node: str, schema: type[ResultT]) -> ResultT:
         return schema.model_validate(self.store.get_json(self.key(self.ARTIFACTS[node])))
 
     def ask(self, node: str, task: PromptTask) -> None:
-        usage: list[dict] = []
-        try:
-            result = PromptRunner(self.llm, usage).run(task)
-        finally:  # billed calls are recorded even when the node fails
-            if usage:
-                self.store.put_json(self.key(f"usage/{node}-{uuid.uuid4().hex}.json"), usage)
+        result = self.prompts.run(node, task)
         self.store.put_json(self.key(self.ARTIFACTS[node]), result.model_dump(mode="json"))
         log.info("%s: %s: artifact ready", self.spec.job_id, self.PHASE_LABELS.get(node, node))
 
@@ -248,18 +327,14 @@ class VideoPipeline:
                 self.ask("analyze_images", VisionPrompt(self.spec, self.settings, assets))
                 return
 
-            usage: list[dict] = []
             results: list[VisionResult] = []
-            try:
-                for asset in assets:
-                    task = VisionPrompt(self.spec, self.settings, [asset])
-                    results.append(PromptRunner(self.llm, usage).run(task))
-            finally:
-                if usage:
-                    self.store.put_json(
-                        self.key(f"usage/analyze_images-{uuid.uuid4().hex}.json"),
-                        usage,
+            for asset in assets:
+                results.append(
+                    self.prompts.run(
+                        "analyze_images",
+                        VisionPrompt(self.spec, self.settings, [asset]),
                     )
+                )
 
             result = VisionResult(
                 image_facts=[
@@ -268,9 +343,7 @@ class VideoPipeline:
                     for fact in vision.image_facts
                 ],
                 overall_visual_context=" ".join(
-                    vision.overall_visual_context.strip()
-                    for vision in results
-                    if vision.overall_visual_context.strip()
+                    vision.overall_visual_context.strip() for vision in results if vision.overall_visual_context.strip()
                 ),
             )
             self.store.put_json(
@@ -288,12 +361,15 @@ class VideoPipeline:
         self.ask("enrich_content", ContentPrompt(self.spec, self.settings, vision))
 
     def verify_content(self) -> None:
-        self.ask("verify_content", ContentVerificationPrompt(
-            self.spec,
-            self.settings,
-            self.load("enrich_content", ContentResult),
-            self.load("analyze_images", VisionResult),
-        ))
+        self.ask(
+            "verify_content",
+            ContentVerificationPrompt(
+                self.spec,
+                self.settings,
+                self.load("enrich_content", ContentResult),
+                self.load("analyze_images", VisionResult),
+            ),
+        )
 
     def write_narration(self) -> None:
         content = self.load("verify_content", ContentResult)
@@ -301,28 +377,41 @@ class VideoPipeline:
         self.ask("write_narration", NarrationPrompt(self.spec, self.settings, content, vision))
 
     def extract_takeaways(self) -> None:
-        self.ask("extract_takeaways", KeyTakeawayExtractor(
-            self.spec,
-            self.settings,
-            self.load("verify_content", ContentResult),
-            self.load("analyze_images", VisionResult),
-            self.load("write_narration", NarrationPlan),
-        ))
+        self.ask(
+            "extract_takeaways",
+            KeyTakeawayExtractor(
+                self.spec,
+                self.settings,
+                self.load("verify_content", ContentResult),
+                self.load("analyze_images", VisionResult),
+                self.load("write_narration", NarrationPlan),
+            ),
+        )
 
     def generate_summary(self) -> None:
-        self.ask("generate_summary", SummarySceneGenerator(
-            self.spec,
-            self.settings,
-            self.load("extract_takeaways", KeyTakeawayResult),
-            self.load("verify_content", ContentResult),
-            self.load("write_narration", NarrationPlan),
-        ))
+        self.ask(
+            "generate_summary",
+            SummarySceneGenerator(
+                self.spec,
+                self.settings,
+                self.load("extract_takeaways", KeyTakeawayResult),
+                self.load("verify_content", ContentResult),
+                self.load("write_narration", NarrationPlan),
+            ),
+        )
 
     def plan_visuals(self) -> None:
         with self.workdir() as work:
-            self.ask("plan_visuals", VisualPlanPrompt(
-                self.spec, self.settings, self.load("write_narration", NarrationPlan),
-                self.load("analyze_images", VisionResult), self.images(work)))
+            self.ask(
+                "plan_visuals",
+                VisualPlanPrompt(
+                    self.spec,
+                    self.settings,
+                    self.load("write_narration", NarrationPlan),
+                    self.load("analyze_images", VisionResult),
+                    self.images(work),
+                ),
+            )
 
     def presentation_plans(self) -> tuple[NarrationPlan, VisualPlan]:
         """Merge the independent summary immediately before the separate closing renderer."""
@@ -382,12 +471,22 @@ class VideoPipeline:
                 self.store.put_file(self.key("audio/narration_full.wav"), narration.path)
                 self.store.put_file(self.key("audio/narration_full.mp3"), mp3)
                 break
-        self.store.put_json(self.key(self.ARTIFACTS["create_audio"]), {
-            "duration": narration.duration,
-            "segments": [{"segment_id": s.segment_id, "start": s.start, "duration": s.duration,
-                          "emphasis_words": list(s.emphasis_words),
-                          "sentences": [{"text": c.text, "start": c.start, "duration": c.duration}
-                                        for c in s.sentences]} for s in narration.segments]})
+        self.store.put_json(
+            self.key(self.ARTIFACTS["create_audio"]),
+            {
+                "duration": narration.duration,
+                "segments": [
+                    {
+                        "segment_id": s.segment_id,
+                        "start": s.start,
+                        "duration": s.duration,
+                        "emphasis_words": list(s.emphasis_words),
+                        "sentences": [{"text": c.text, "start": c.start, "duration": c.duration} for c in s.sentences],
+                    }
+                    for s in narration.segments
+                ],
+            },
+        )
 
     def _repair_summary_runtime(
         self,
@@ -404,15 +503,7 @@ class VideoPipeline:
             summary,
             conflicts,
         )
-        usage: list[dict] = []
-        try:
-            repaired = PromptRunner(self.llm, usage).run(task)
-        finally:
-            if usage:
-                self.store.put_json(
-                    self.key(f"usage/summary_runtime_repair-{uuid.uuid4().hex}.json"),
-                    usage,
-                )
+        repaired = self.prompts.run("summary_runtime_repair", task)
         self.store.put_json(
             self.key(self.ARTIFACTS["generate_summary"]),
             repaired.model_dump(mode="json"),
@@ -427,10 +518,17 @@ class VideoPipeline:
 
     def narration(self, wav: Path) -> Narration:
         data = self.store.get_json(self.key(self.ARTIFACTS["create_audio"]))
-        segments = tuple(SegmentAudio(
-            s["segment_id"], wav, s["start"], s["duration"],
-            tuple(SentenceClip(**c) for c in s["sentences"]), tuple(s["emphasis_words"]))
-            for s in data["segments"])
+        segments = tuple(
+            SegmentAudio(
+                s["segment_id"],
+                wav,
+                s["start"],
+                s["duration"],
+                tuple(SentenceClip(**c) for c in s["sentences"]),
+                tuple(s["emphasis_words"]),
+            )
+            for s in data["segments"]
+        )
         return Narration(segments, wav, data["duration"])
 
     def render_scenes(self) -> None:
@@ -444,10 +542,7 @@ class VideoPipeline:
         with self.workdir() as work:
             images = self.images(work)
             vision = self.load("analyze_images", VisionResult)
-            classifications: dict[int, ImageContentType] = {
-                fact.i: fact.content_type
-                for fact in vision.image_facts
-            }
+            classifications: dict[int, ImageContentType] = {fact.i: fact.content_type for fact in vision.image_facts}
             images = [
                 ImageAsset(
                     image.index,
@@ -469,7 +564,12 @@ class VideoPipeline:
                 log.info("%s: rendering scene %d/%d", self.spec.job_id, i, len(narration.segments))
                 render_key = keys[-1]
 
-                def render_scene(*, index=i, planned=segment, key=render_key):
+                def render_scene(
+                    *,
+                    index: int = i,
+                    planned: SegmentAudio = segment,
+                    key: str = render_key,
+                ) -> str:
                     path = renderer.render(
                         scenes[planned.segment_id],
                         images,
@@ -523,7 +623,8 @@ class VideoPipeline:
                 music = self.store.get_file(music_key, work / "music" / name)
             subtitles = AssSubtitleWriter(s).write(narration.segments, work / "subtitles.ass")
             video = VideoAssembler(s, self.ffmpeg).assemble(
-                scenes, subtitles, wav, narration.duration, work / "video.mp4", music)
+                scenes, subtitles, wav, narration.duration, work / "video.mp4", music
+            )
             actual = self.ffmpeg.validate_video(video, narration.duration)
             self.store.put_file(self.key("video.mp4"), video)
             self.store.put_file(self.key("subtitles.ass"), subtitles)
@@ -533,19 +634,24 @@ class VideoPipeline:
         summary = self.load("generate_summary", SummaryPlan)
         editorial_segments = len(editorial.segments)
         summary_segments = len(summary.scenes)
-        self.store.put_json(self.key(self.ARTIFACTS["assemble"]), {
-            "video": self.key("video.mp4"), "voiceover": self.key("audio/narration_full.mp3"),
-            "segments": len(narration.segments),
-            "editorial_segments": editorial_segments,
-            "editorial_content_segments": max(0, editorial_segments - 1),
-            "summary_segments": summary_segments,
-            "opening_scenes": 1,
-            "closing_scenes": 1,
-            "rendered_scenes": editorial_segments + summary_segments + 1,
-            "duration": narration.duration,
-            "av_delta_seconds": actual - narration.duration})
+        self.store.put_json(
+            self.key(self.ARTIFACTS["assemble"]),
+            {
+                "video": self.key("video.mp4"),
+                "voiceover": self.key("audio/narration_full.mp3"),
+                "segments": len(narration.segments),
+                "editorial_segments": editorial_segments,
+                "editorial_content_segments": max(0, editorial_segments - 1),
+                "summary_segments": summary_segments,
+                "opening_scenes": 1,
+                "closing_scenes": 1,
+                "rendered_scenes": editorial_segments + summary_segments + 1,
+                "duration": narration.duration,
+                "av_delta_seconds": actual - narration.duration,
+            },
+        )
 
-    def _node(self, name: str):
+    def _node(self, name: str) -> Callable[[State], State]:
         def node(state: State) -> State:
             del state
             index = list(self.ARTIFACTS).index(name) + 1
@@ -563,22 +669,22 @@ class VideoPipeline:
                     getattr(self, name)()
                 except Exception:
                     elapsed = time.monotonic() - started
-                    log.exception("%s: [%d/%d] %s failed after %.1fs",
-                                  self.spec.job_id, index, total, label, elapsed)
+                    log.exception("%s: [%d/%d] %s failed after %.1fs", self.spec.job_id, index, total, label, elapsed)
                     raise
                 elapsed = time.monotonic() - started
-                log.info("%s: [%d/%d] %s completed in %.1fs",
-                         self.spec.job_id, index, total, label, elapsed)
+                log.info("%s: [%d/%d] %s completed in %.1fs", self.spec.job_id, index, total, label, elapsed)
                 self.record_complete(name)
             return {"done": [name]}
+
         return node
 
     def receipt_is_invalid(self, node: str) -> bool:
-        receipt = self.receipt_key(node)
-        marker = self.key(self.ARTIFACTS[node])
-        return self.store.exists(receipt) or self.store.exists(marker)
+        return self.ledger.receipt_is_invalid(node)
 
-    def build_graph(self, checkpointer=None):
+    def build_graph(
+        self,
+        checkpointer: BaseCheckpointSaver | None = None,
+    ) -> CompiledStateGraph:
         graph = StateGraph(State)
         names = list(self.ARTIFACTS)
         for name in names:
@@ -594,19 +700,19 @@ class VideoPipeline:
         next_node = next_nodes[0]
         if next_node not in names:
             return False
-        return all(node in finished for node in names[:names.index(next_node)])
+        return all(node in finished for node in names[: names.index(next_node)])
 
-    def run(self, checkpointer) -> dict:
+    def run(self, checkpointer: BaseCheckpointSaver) -> dict:
         """Start, or resume from the last checkpoint of this job."""
-        log.info("%s: processing started (topic=%r, language=%s)",
-                 self.spec.job_id, self.spec.topic, self.spec.language)
+        log.info(
+            "%s: processing started (topic=%r, language=%s)", self.spec.job_id, self.spec.topic, self.spec.language
+        )
         graph = self.build_graph(checkpointer)
         config: RunnableConfig = {"configurable": {"thread_id": self.spec.job_id}}
         snapshot = graph.get_state(config)
         finished = snapshot.values.get("done", [])
         resume = self._can_resume(tuple(snapshot.next), finished)
-        log.info("%s: resume=%s, recorded phases=%d",
-                 self.spec.job_id, resume, len(finished))
+        log.info("%s: resume=%s, recorded phases=%d", self.spec.job_id, resume, len(finished))
         if snapshot.values and not resume:  # finished or stale thread: artifacts still prevent rework
             checkpointer.delete_thread(self.spec.job_id)
         # "sync": the checkpoint is on disk before the next node starts.
@@ -615,10 +721,13 @@ class VideoPipeline:
             graph.invoke(None if resume else {"job_id": self.spec.job_id}, config, durability="sync")
             result = self.store.get_json(self.key(self.ARTIFACTS["assemble"]))
         except Exception:
-            log.exception("%s: processing failed after %.1fs",
-                          self.spec.job_id, time.monotonic() - started)
+            log.exception("%s: processing failed after %.1fs", self.spec.job_id, time.monotonic() - started)
             raise
-        log.info("%s: processing completed in %.1fs (duration=%.1fs, segments=%d)",
-                 self.spec.job_id, time.monotonic() - started,
-                 result.get("duration", 0), result.get("segments", 0))
+        log.info(
+            "%s: processing completed in %.1fs (duration=%.1fs, segments=%d)",
+            self.spec.job_id,
+            time.monotonic() - started,
+            result.get("duration", 0),
+            result.get("segments", 0),
+        )
         return result

@@ -4,6 +4,8 @@ import threading
 
 import pytest
 
+from video_pipeline.assembler import VideoAssembler
+from video_pipeline.config import Settings
 from video_pipeline.media import FFmpeg, FFmpegError
 
 
@@ -102,3 +104,55 @@ def test_ffmpeg_run_applies_cpu_thread_limit(monkeypatch):
     command = commands[0]
     assert command[command.index("-filter_threads") + 1] == "3"
     assert command[command.index("-threads") + 1] == "3"
+
+
+class _TransitionFFmpeg:
+    def __init__(self):
+        self.command = None
+
+    def duration(self, path):
+        return {"one.mp4": 1.0, "two.mp4": 0.5}[path.name]
+
+    def run(self, command, **kwargs):
+        self.command = command
+
+
+def test_assembler_crossfades_without_shortening_scene_timeline(tmp_path):
+    render_dir = tmp_path / "render"
+    render_dir.mkdir()
+    subtitles = tmp_path / "subtitles.ass"
+    ffmpeg = _TransitionFFmpeg()
+    scenes = [render_dir / "one.mp4", render_dir / "two.mp4"]
+
+    VideoAssembler(
+        Settings(fps=10, scene_transition_seconds=0.3),
+        ffmpeg,
+    ).assemble(scenes, subtitles, tmp_path / "voice.wav", 1.1, tmp_path / "video.mp4")
+
+    graph = ffmpeg.command[ffmpeg.command.index("-filter_complex") + 1]
+    assert "xfade=transition=fade:duration=0.300000:offset=0.700000" in graph
+    assert "tpad=stop_mode=clone:stop=3" in graph
+    assert "[2:a]volume=1.0" in graph
+
+
+def test_assembler_can_disable_transitions_for_direct_concat(tmp_path):
+    render_dir = tmp_path / "render"
+    render_dir.mkdir()
+    ffmpeg = _TransitionFFmpeg()
+
+    VideoAssembler(
+        Settings(scene_transition_seconds=0),
+        ffmpeg,
+    ).assemble(
+        [render_dir / "one.mp4", render_dir / "two.mp4"],
+        tmp_path / "subtitles.ass",
+        tmp_path / "voice.wav",
+        1.1,
+        tmp_path / "video.mp4",
+    )
+
+    assert "-f" in ffmpeg.command
+    assert "concat" in ffmpeg.command
+    graph = ffmpeg.command[ffmpeg.command.index("-filter_complex") + 1]
+    assert "xfade=" not in graph
+    assert "[1:a]volume=1.0" in graph

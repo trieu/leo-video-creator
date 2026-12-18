@@ -19,13 +19,23 @@ from .media import FFmpeg
 from .models import ImageAsset, ImageContentType, VisualScene
 from .text import wrap
 
-log = logging.getLogger(__name__)
+log: logging.Logger = logging.getLogger(__name__)
 CARD_TOP, CARD_BOTTOM = (18, 22, 30), (32, 42, 62)
 # A character every usable font for that language must have.
-GLYPH_SAMPLES = {"ja": "あ", "ko": "한", "zh": "中", "th": "ก", "vi": "ệ"}
+GLYPH_SAMPLES: dict[str, str] = {
+    "ja": "あ",
+    "ko": "한",
+    "zh": "中",
+    "th": "ก",
+    "vi": "ệ",
+}
+
+TextColor = str | tuple[int, int, int] | tuple[int, int, int, int]
+TextBlock = tuple[list[str], ImageFont.FreeTypeFont, TextColor]
+CardLayout = tuple[list[TextBlock], int, int, float]
 
 
-def natural_key(path: Path):
+def natural_key(path: Path) -> list[int | str]:
     return [int(x) if x.isdigit() else x.lower() for x in re.split(r"(\d+)", path.name)]
 
 
@@ -37,27 +47,52 @@ def open_upright(path: Path) -> Image.Image:
 
 class ImageLibrary:
     """Loads and normalizes source images for scene rendering."""
-    def __init__(self, settings: Settings):
+
+    def __init__(self, settings: Settings) -> None:
         self.settings = settings
 
     def load(self, input_dir: Path, work_dir: Path) -> list[ImageAsset]:
-        if not input_dir.is_dir():
-            raise FileNotFoundError(f"Input directory not found: {input_dir}")
-        files = sorted((p for p in input_dir.iterdir()
-                        if p.is_file() and p.suffix.lower() in SUPPORTED_EXTENSIONS), key=natural_key)
-        if len(files) > self.settings.max_images:
-            raise ValueError(f"Image count {len(files)} exceeds MAX_IMAGES={self.settings.max_images}")
+        files = self._source_files(input_dir)
         work_dir.mkdir(parents=True, exist_ok=True)
-        assets = []
-        for i, source in enumerate(files):
-            image = open_upright(source)
-            image.thumbnail((self.settings.image_max_edge,) * 2, Image.Resampling.LANCZOS)
-            target = work_dir / f"image_{i:03d}.jpg"
-            image.save(target, "JPEG", quality=90, optimize=True)
-            assets.append(ImageAsset(i, source.name, source.resolve(), target.resolve(), *image.size))
+        assets = [
+            self._normalize(source, index, work_dir)
+            for index, source in enumerate(files)
+        ]
         if not assets:
             log.warning("No images supplied: visuals will be concept cards only")
         return assets
+
+    def _source_files(self, input_dir: Path) -> list[Path]:
+        if not input_dir.is_dir():
+            raise FileNotFoundError(f"Input directory not found: {input_dir}")
+        files = sorted(
+            (
+                path
+                for path in input_dir.iterdir()
+                if path.is_file() and path.suffix.lower() in SUPPORTED_EXTENSIONS
+            ),
+            key=natural_key,
+        )
+        if len(files) > self.settings.max_images:
+            raise ValueError(f"Image count {len(files)} exceeds MAX_IMAGES={self.settings.max_images}")
+        return files
+
+    def _normalize(self, source: Path, index: int, work_dir: Path) -> ImageAsset:
+        image = open_upright(source)
+        image.thumbnail(
+            (self.settings.image_max_edge, self.settings.image_max_edge),
+            Image.Resampling.LANCZOS,
+        )
+        target = work_dir / f"image_{index:03d}.jpg"
+        image.save(target, "JPEG", quality=90, optimize=True)
+        return ImageAsset(
+            index,
+            source.name,
+            source.resolve(),
+            target.resolve(),
+            image.width,
+            image.height,
+        )
 
 
 @dataclass(frozen=True)
@@ -122,12 +157,15 @@ FIT_STRATEGIES: dict[ImageContentType, ImageFitStrategy] = {
 
 
 class FontProvider:
-    """Resolves a language-appropriate font or a configured font file."""
-    """Pick a font that actually has glyphs for the narration language."""
+    """Pick a font that can draw the configured narration language."""
 
-    _CJK_INDEX = {"ja": 0, "ko": 1, "zh": 2}  # face order inside NotoSansCJK-*.ttc
+    _CJK_INDEX: dict[str, int] = {
+        "ja": 0,
+        "ko": 1,
+        "zh": 2,
+    }  # face order inside NotoSansCJK-*.ttc
 
-    def __init__(self, language: str, override: str = ""):
+    def __init__(self, language: str, override: str = "") -> None:
         self.language, self.override = language, override
 
     def candidates(self, bold: bool) -> list[tuple[str, int]]:
@@ -155,7 +193,7 @@ class FontProvider:
                              capture_output=True, text=True).stdout.split("\n")
         return [(out[0], int(out[1]))] if len(out) == 2 and out[0] else []
 
-    def supports(self, font) -> bool:
+    def supports(self, font: ImageFont.FreeTypeFont) -> bool:
         sample = GLYPH_SAMPLES.get(self.language)
         if not sample:
             return True
@@ -163,7 +201,7 @@ class FontProvider:
         glyph = font.getmask(sample)
         return (glyph.size, bytes(glyph)) != (missing.size, bytes(missing))
 
-    def get(self, size: int, bold: bool = True):
+    def get(self, size: int, bold: bool = True) -> ImageFont.FreeTypeFont:
         for source in (self.candidates(bold), self.system_match()):
             for path, index in source:
                 if Path(path).exists():
@@ -174,10 +212,133 @@ class FontProvider:
                            "Install a Noto font for it or set CARD_FONT_PATH.")
 
 
+class Typography:
+    """Wraps, fits, and draws text while keeping font selection in one place."""
+
+    def __init__(self, fonts: FontProvider) -> None:
+        self.fonts = fonts
+
+    @staticmethod
+    def lines(
+        draw: ImageDraw.ImageDraw,
+        text: str,
+        font: ImageFont.FreeTypeFont,
+        max_width: int,
+        limit: int,
+    ) -> list[str]:
+        lines = wrap(text, max_width, lambda value: draw.textlength(value, font=font))
+        if len(lines) > limit:
+            lines = lines[:limit]
+            lines[-1] = lines[-1].rstrip(".,;:") + "…"
+        return lines
+
+    @staticmethod
+    def block(
+        draw: ImageDraw.ImageDraw,
+        lines: Sequence[str],
+        font: ImageFont.FreeTypeFont,
+        x: int,
+        y: int,
+        fill: TextColor,
+        leading: float = 1.25,
+    ) -> int:
+        for line in lines:
+            draw.text(
+                (x, y),
+                line,
+                font=font,
+                fill=fill,
+                stroke_width=2,
+                stroke_fill=(0, 0, 0, 180),
+            )
+            y += int(font.size * leading)
+        return y
+
+    def fit_lines(
+        self,
+        draw: ImageDraw.ImageDraw,
+        text: str,
+        max_width: int,
+        max_lines: int,
+        max_height: int,
+        initial_size: int,
+        min_size: int,
+        *,
+        bold: bool,
+        leading: float,
+    ) -> tuple[list[str], ImageFont.FreeTypeFont]:
+        size = max(initial_size, min_size)
+        while size >= min_size:
+            font = self.fonts.get(size, bold)
+            lines = wrap(
+                text,
+                max_width,
+                lambda value, current_font=font: draw.textlength(value, font=current_font),
+            )
+            height = len(lines) * int(font.size * leading)
+            if len(lines) <= max_lines and height <= max_height:
+                return lines, font
+            if size == min_size:
+                break
+            size = max(min_size, size - 2)
+        raise ValueError(
+            "Closing scene text cannot fit the safe area; shorten the final title or call to action"
+        )
+
+    def card_layout(
+        self,
+        draw: ImageDraw.ImageDraw,
+        scene: VisualScene,
+        max_width: int,
+        available_height: int,
+        unit: int,
+    ) -> CardLayout:
+        specs = (
+            (scene.highlight, 0.032, True, (255, 210, 110, 255)),
+            (scene.title, 0.048, True, "white"),
+            (scene.caption, 0.028, False, (205, 215, 225, 255)),
+        )
+        scale = 1.0
+        while True:
+            blocks = []
+            for text, size, bold, color in specs:
+                font = self.fonts.get(max(8, int(unit * size * scale)), bold)
+                lines = wrap(
+                    text,
+                    max_width,
+                    lambda value, current_font=font: draw.textlength(
+                        value,
+                        font=current_font,
+                    ),
+                )
+                if lines:
+                    blocks.append((lines, font, color))
+            gap = max(8, int(unit * 0.022 * scale))
+            height = self._blocks_height(blocks, gap)
+            if height <= available_height:
+                return blocks, gap, height, scale
+            if scale <= 0.3:
+                raise ValueError(
+                    "Scene text cannot fit the title-card safe area; "
+                    "shorten the title, highlight, or caption"
+                )
+            scale = max(0.3, scale - 0.05)
+
+    @staticmethod
+    def _blocks_height(blocks: Sequence[TextBlock], gap: int) -> int:
+        line_height = [
+            len(lines) * max(1, int(font.size * 1.2))
+            for lines, font, _ in blocks
+        ]
+        return sum(line_height) + max(0, len(blocks) - 1) * gap
+
+
 class FrameComposer:
     """Composes source imagery, typography, overlays, and transitions."""
-    def __init__(self, settings: Settings, fonts: FontProvider):
+
+    def __init__(self, settings: Settings, fonts: FontProvider) -> None:
         self.settings, self.fonts = settings, fonts
+        self.typography = Typography(fonts)
         self.size = (settings.width, settings.height)
 
     def detail_layout(self, content_type: ImageContentType) -> DetailLayout:
@@ -241,22 +402,31 @@ class FrameComposer:
         gradient.putpixel((0, 1), CARD_BOTTOM)
         return gradient.resize(self.size, Image.Resampling.BILINEAR)
 
-    def _lines(self, draw, text, font, max_width, limit) -> list[str]:
-        lines = wrap(text, max_width, lambda t: draw.textlength(t, font=font))
-        if len(lines) > limit:
-            lines = lines[:limit]
-            lines[-1] = lines[-1].rstrip(".,;:") + "…"
-        return lines
+    def _lines(
+        self,
+        draw: ImageDraw.ImageDraw,
+        text: str,
+        font: ImageFont.FreeTypeFont,
+        max_width: int,
+        limit: int,
+    ) -> list[str]:
+        return self.typography.lines(draw, text, font, max_width, limit)
 
-    def _block(self, draw, lines: Sequence[str], font, x: int, y: int, fill, leading: float = 1.25) -> int:
-        for line in lines:
-            draw.text((x, y), line, font=font, fill=fill, stroke_width=2, stroke_fill=(0, 0, 0, 180))
-            y += int(font.size * leading)
-        return y
+    def _block(
+        self,
+        draw: ImageDraw.ImageDraw,
+        lines: Sequence[str],
+        font: ImageFont.FreeTypeFont,
+        x: int,
+        y: int,
+        fill: TextColor,
+        leading: float = 1.25,
+    ) -> int:
+        return self.typography.block(draw, lines, font, x, y, fill, leading)
 
     def _fit_closing_lines(
         self,
-        draw,
+        draw: ImageDraw.ImageDraw,
         text: str,
         max_width: int,
         max_lines: int,
@@ -266,54 +436,28 @@ class FrameComposer:
         *,
         bold: bool,
         leading: float,
-    ) -> tuple[list[str], object]:
-        size = max(initial_size, min_size)
-        while size >= min_size:
-            font = self.fonts.get(size, bold)
-            lines = wrap(text, max_width, lambda value, current_font=font:
-                         draw.textlength(value, font=current_font))
-            height = len(lines) * int(font.size * leading)
-            if len(lines) <= max_lines and height <= max_height:
-                return lines, font
-            if size == min_size:
-                break
-            size = max(min_size, size - 2)
-        raise ValueError(
-            "Closing scene text cannot fit the safe area; shorten the final title or call to action"
+    ) -> tuple[list[str], ImageFont.FreeTypeFont]:
+        return self.typography.fit_lines(
+            draw,
+            text,
+            max_width,
+            max_lines,
+            max_height,
+            initial_size,
+            min_size,
+            bold=bold,
+            leading=leading,
         )
 
-    def _card_layout(self, draw, scene: VisualScene, max_width: int, available_height: int,
-                     unit: int):
-        specs = (
-            (scene.highlight, 0.032, True, (255, 210, 110, 255)),
-            (scene.title, 0.048, True, "white"),
-            (scene.caption, 0.028, False, (205, 215, 225, 255)),
-        )
-        scale = 1.0
-        while True:
-            blocks = []
-            for text, size, bold, color in specs:
-                font = self.fonts.get(max(8, int(unit * size * scale)), bold)
-
-                def measure(value, current_font=font):
-                    return draw.textlength(value, font=current_font)
-
-                lines = wrap(text, max_width, measure)
-                if lines:
-                    blocks.append((lines, font, color))
-            gap = max(8, int(unit * 0.022 * scale))
-            line_height = [
-                len(lines) * max(1, int(font.size * 1.2))
-                for lines, font, _ in blocks
-            ]
-            height = sum(line_height) + max(0, len(blocks) - 1) * gap
-            if height <= available_height:
-                return blocks, gap, height, scale
-            if scale <= 0.3:
-                raise ValueError(
-                    "Scene text cannot fit the title-card safe area; shorten the title, highlight, or caption"
-                )
-            scale = max(0.3, scale - 0.05)
+    def _card_layout(
+        self,
+        draw: ImageDraw.ImageDraw,
+        scene: VisualScene,
+        max_width: int,
+        available_height: int,
+        unit: int,
+    ) -> CardLayout:
+        return self.typography.card_layout(draw, scene, max_width, available_height, unit)
 
     def title_overlay(self, scene: VisualScene) -> Image.Image:
         w, h = self.size
@@ -506,7 +650,7 @@ class Motion:
         return f"zoompan=z='{z}':x='{x}':y='{y}':d={frames}:s={width}x{height}:fps={fps}"
 
 
-MOTIONS = {
+MOTIONS: dict[str, Motion] = {
     "static": Motion(),
     "zoom_in": Motion(zoom="1+0.08*{p}"),
     "zoom_out": Motion(zoom="1.08-0.08*{p}"),
@@ -515,16 +659,73 @@ MOTIONS = {
 }
 
 
+@dataclass(frozen=True)
+class SceneComposition:
+    """Still layers and motion needed to render one video scene."""
+
+    background: Image.Image
+    overlay: Image.Image
+    motion: Motion | None
+
+
 class SceneRenderer:
     """Renders narration scenes and the closing call-to-action scene."""
-    def __init__(self, settings: Settings, composer: FrameComposer, ffmpeg: FFmpeg,
-                 source_metadata: SourceMetadata):
+
+    def __init__(
+        self,
+        settings: Settings,
+        composer: FrameComposer,
+        ffmpeg: FFmpeg,
+        source_metadata: SourceMetadata,
+    ) -> None:
         self.settings, self.composer, self.ffmpeg = settings, composer, ffmpeg
         self.source_metadata = source_metadata
 
-    def render(self, scene: VisualScene, images: Sequence[ImageAsset], frames: int,
-               index: int, render_dir: Path) -> Path:
-        s = self.settings
+    def render(
+        self,
+        scene: VisualScene,
+        images: Sequence[ImageAsset],
+        frames: int,
+        index: int,
+        render_dir: Path,
+    ) -> Path:
+        composition = self._compose(scene, images, index)
+        return self._encode(
+            composition,
+            frames,
+            index,
+            render_dir,
+            label=f"render scene {index}",
+            fade_overlay=True,
+        )
+
+    def render_closing(
+        self,
+        frames: int,
+        generated_at: datetime,
+        index: int,
+        render_dir: Path,
+    ) -> Path:
+        composition = SceneComposition(
+            self.composer.card_background(),
+            self.composer.closing_overlay(self.source_metadata, generated_at),
+            motion=None,
+        )
+        return self._encode(
+            composition,
+            frames,
+            index,
+            render_dir,
+            label=f"render closing scene {index}",
+            fade_overlay=False,
+        )
+
+    def _compose(
+        self,
+        scene: VisualScene,
+        images: Sequence[ImageAsset],
+        index: int,
+    ) -> SceneComposition:
         if scene.visual_type == "image":
             if scene.image_index is None:
                 raise ValueError("Image visuals require image_index")
@@ -544,40 +745,83 @@ class SceneRenderer:
             overlay, motion = self.composer.card_overlay(scene), MOTIONS["static"]
         if index == 1:
             overlay = self.composer.opening_credit(overlay, self.source_metadata)
-        bg_path = render_dir / f"background_{index:03d}.png"
-        overlay_path = render_dir / f"overlay_{index:03d}.png"
-        background.save(bg_path, compress_level=1)
-        overlay.save(overlay_path, compress_level=1)
+        return SceneComposition(background, overlay, motion)
+
+    def _encode(
+        self,
+        composition: SceneComposition,
+        frames: int,
+        index: int,
+        render_dir: Path,
+        *,
+        label: str,
+        fade_overlay: bool,
+    ) -> Path:
+        bg_path, overlay_path = self._save_layers(composition, index, render_dir)
         output = render_dir / f"visual_{index:03d}.mp4"
-        fade = f",fade=t=in:st=0:d={s.overlay_fade}:alpha=1" if s.overlay_fade > 0 else ""
-        graph = (f"[0:v]{motion.filter(frames, s.width, s.height, s.fps)},setsar=1[bg];"
-                 f"[1:v]format=rgba{fade}[fg];"
-                 "[bg][fg]overlay=0:0:format=auto,format=yuv420p[v]")
-        self.ffmpeg.run([
-            "-i", str(bg_path), "-loop", "1", "-framerate", str(s.fps), "-i", str(overlay_path),
-            "-filter_complex", graph, "-map", "[v]", "-frames:v", str(frames), "-an",
-            # Near-lossless intermediate: the final pass does the only lossy delivery encode.
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-r", str(s.fps), str(output)],
-            label=f"render scene {index}")
+        self.ffmpeg.run(
+            [
+                "-i",
+                str(bg_path),
+                "-loop",
+                "1",
+                "-framerate",
+                str(self.settings.fps),
+                "-i",
+                str(overlay_path),
+                "-filter_complex",
+                self._filter_graph(composition, frames, fade_overlay=fade_overlay),
+                "-map",
+                "[v]",
+                "-frames:v",
+                str(frames),
+                "-an",
+                # Near-lossless intermediate: the final pass does the only lossy delivery encode.
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "12",
+                "-r",
+                str(self.settings.fps),
+                str(output),
+            ],
+            label=label,
+        )
         return output
 
-    def render_closing(self, frames: int, generated_at: datetime, index: int,
-                       render_dir: Path) -> Path:
-        s = self.settings
-        background = self.composer.card_background()
-        overlay = self.composer.closing_overlay(self.source_metadata, generated_at)
+    @staticmethod
+    def _save_layers(
+        composition: SceneComposition,
+        index: int,
+        render_dir: Path,
+    ) -> tuple[Path, Path]:
         bg_path = render_dir / f"background_{index:03d}.png"
         overlay_path = render_dir / f"overlay_{index:03d}.png"
-        output = render_dir / f"visual_{index:03d}.mp4"
-        background.save(bg_path, compress_level=1)
-        overlay.save(overlay_path, compress_level=1)
-        self.ffmpeg.run([
-            "-i", str(bg_path), "-loop", "1", "-framerate", str(s.fps), "-i", str(overlay_path),
-            "-filter_complex",
-            f"[0:v]scale={s.width}:{s.height},setsar=1[bg];"
-            "[1:v]format=rgba[fg];[bg][fg]overlay=0:0:format=auto,format=yuv420p[v]",
-            "-map", "[v]", "-frames:v", str(frames), "-an",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "12",
-            "-r", str(s.fps), str(output),
-        ], label=f"render closing scene {index}")
-        return output
+        composition.background.save(bg_path, compress_level=1)
+        composition.overlay.save(overlay_path, compress_level=1)
+        return bg_path, overlay_path
+
+    def _filter_graph(
+        self,
+        composition: SceneComposition,
+        frames: int,
+        *,
+        fade_overlay: bool,
+    ) -> str:
+        s = self.settings
+        if composition.motion is None:
+            background = f"scale={s.width}:{s.height},setsar=1"
+        else:
+            background = (
+                f"{composition.motion.filter(frames, s.width, s.height, s.fps)},setsar=1"
+            )
+        fade = ""
+        if fade_overlay and s.overlay_fade > 0:
+            fade = f",fade=t=in:st=0:d={s.overlay_fade}:alpha=1"
+        return (
+            f"[0:v]{background}[bg];"
+            f"[1:v]format=rgba{fade}[fg];"
+            "[bg][fg]overlay=0:0:format=auto,format=yuv420p[v]"
+        )

@@ -191,6 +191,7 @@ The result avoids cropped labels, chart edges, title/image collisions, and subti
 - Loudness-normalizes the voiceover before delivery.
 - Supports optional background music with trimming, looping, fades, and side-chain ducking.
 - Renders bounded parallel scene jobs with per-worker CPU/thread limits.
+- Crossfades scene boundaries without changing narration, subtitles, or total video duration.
 - Encodes the final MP4 as H.264/AAC with `faststart`.
 - Validates audio, frame count, stream duration, sample rate, and final A/V delta with FFmpeg and
   `ffprobe`.

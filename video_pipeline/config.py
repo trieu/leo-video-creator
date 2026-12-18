@@ -1,6 +1,7 @@
 """Runtime settings, request validation, language and profile tables."""
 from __future__ import annotations
 
+import math
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field, fields
@@ -156,6 +157,7 @@ class Settings:
     card_font_path: str = ""
     supersample: int = 2
     overlay_fade: float = 0.35
+    scene_transition_seconds: float = 0.35
     video_preset: str = "medium"
     video_crf: int = 18
     render_workers: int = 0          # 0 = automatic, bounded by available CPU
@@ -176,11 +178,14 @@ class Settings:
         if (self.fps < 1 or self.supersample < 1 or self.tts_concurrency < 1
                 or self.max_retries < 1 or self.anthropic_max_tokens < 1
                 or self.final_scene_seconds <= 0
+                or not math.isfinite(self.scene_transition_seconds)
+                or self.scene_transition_seconds < 0
                 or self.render_workers < 0 or self.render_cpu_threads < 0):
             raise ValueError(
                 "fps, supersample, tts_concurrency, max_retries and anthropic_max_tokens "
                 "must be >= 1; "
-                "final_scene_seconds must be > 0; render concurrency limits must be >= 0"
+                "final_scene_seconds must be > 0; scene_transition_seconds and "
+                "render concurrency limits must be >= 0"
             )
         for level in (self.gemini_thinking_level, self.narration_thinking_level):
             if level not in THINKING_LEVELS:

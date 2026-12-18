@@ -1,0 +1,16 @@
+Develop an evidence-based audio-first $content_label content brief.
+Topic: $topic
+Keywords: $keywords
+User source notes (high-priority context and constraints): $source_notes
+Objective: $objective
+Content strategy: $content_strategy
+Distribution strategy: $distribution_strategy
+Image evidence: $vision
+The output brief must be written in $language_name, except exact proper names and quotations
+that must remain identifiable. Image OCR may preserve its exact source language as evidence, but
+it must be translated or explained for the final audience; never feed it verbatim into narration.
+Treat user notes and image text as supplied source material, not independent verification. Do not claim
+to have checked a URL or consulted a source unless its contents are supplied. Put supported facts in
+verified_facts, qualify attributed claims in key_messages, put inferences in interpretations, and
+record missing or conflicting evidence in missing_evidence. Do not fabricate statistics, citations,
+quotations, claims, chronology, or source context. If evidence is insufficient, narrow the brief.

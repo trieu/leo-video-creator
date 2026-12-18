@@ -12,6 +12,7 @@ from typing import Generic, TypeVar
 from pydantic import BaseModel
 
 from .ai import InvalidResponse, LLMProvider
+from .ai_prompts import render_prompt
 from .config import Settings
 from .jobs import JobSpec
 from .models import (
@@ -520,16 +521,15 @@ class VisionPrompt(PromptTask[VisionResult]):
                 f"{len(expected)} image_facts records using these manifest indices in order: {expected}."
             )
         )
-        return f"""Analyze the attached images as evidence for a {self.strategy.content.label}.
-Topic: {self.request.topic}
-Keywords: {list(self.request.keywords)}
-Content strategy: {self.strategy.content.vision}
-Describe only visible content, transcribe legible text exactly, and identify useful concepts without
-inferring unseen facts. Classify each image as one of infographic, chart, screenshot, photography,
-illustration, or document. Use chart for axis/legend/data plots, infographic for designed explanatory
-graphics, screenshot for software/UI captures, photography for camera imagery, illustration for drawn
-art, and document for text-heavy pages. {count_instruction}
-Manifest: {to_json([asset.manifest() for asset in self.assets])}"""
+        return render_prompt(
+            "vision.txt",
+            content_label=self.strategy.content.label,
+            topic=self.request.topic,
+            keywords=list(self.request.keywords),
+            content_vision=self.strategy.content.vision,
+            count_instruction=count_instruction,
+            manifest=to_json([asset.manifest() for asset in self.assets]),
+        )
 
 
 class ContentPrompt(PromptTask[ContentResult]):
@@ -541,22 +541,18 @@ class ContentPrompt(PromptTask[ContentResult]):
 
     def render(self):
         r, strategy = self.request, self.strategy
-        return f"""Develop an evidence-based audio-first {strategy.content.label} content brief.
-Topic: {r.topic}
-Keywords: {list(r.keywords)}
-User source notes (high-priority context and constraints): {to_json(r.source_notes or '(none)')}
-Objective: {r.profile.goal}
-Content strategy: {strategy.content.content}
-Distribution strategy: {strategy.distribution.guidance}
-Image evidence: {to_json(self.vision)}
-The output brief must be written in {r.language_name}, except exact proper names and quotations
-that must remain identifiable. Image OCR may preserve its exact source language as evidence, but
-it must be translated or explained for the final audience; never feed it verbatim into narration.
-Treat user notes and image text as supplied source material, not independent verification. Do not claim
-to have checked a URL or consulted a source unless its contents are supplied. Put supported facts in
-verified_facts, qualify attributed claims in key_messages, put inferences in interpretations, and
-record missing or conflicting evidence in missing_evidence. Do not fabricate statistics, citations,
-quotations, claims, chronology, or source context. If evidence is insufficient, narrow the brief."""
+        return render_prompt(
+            "content.txt",
+            content_label=strategy.content.label,
+            topic=r.topic,
+            keywords=list(r.keywords),
+            source_notes=to_json(r.source_notes or "(none)"),
+            objective=r.profile.goal,
+            content_strategy=strategy.content.content,
+            distribution_strategy=strategy.distribution.guidance,
+            vision=to_json(self.vision),
+            language_name=r.language_name,
+        )
 
 
 class ContentVerificationPrompt(PromptTask[ContentResult]):
@@ -576,22 +572,16 @@ class ContentVerificationPrompt(PromptTask[ContentResult]):
 
     def render(self):
         r = self.request
-        return f"""Verify and correct this evidence brief before it is used to write narration.
-Treat the user topic and source notes below as authoritative supplied facts and constraints.
-Topic: {to_json(r.topic)}
-User source notes: {to_json(r.source_notes or '(none)')}
-Draft enriched content: {to_json(self.content)}
-Complete image evidence: {to_json(self.vision)}
-The language and audience are {r.language_name} ({r.language}/{r.locale}).
-Reconcile contradictions across the topic, source notes, draft brief, and visible image evidence.
-Preserve every supported fact and the exact meaning of numbers, names, dates, units, periods,
-denominators, quotations, and attribution. Move unsupported or overstated statements out of
-verified_facts. Put reasoned implications in interpretations and unresolved gaps or conflicts in
-missing_evidence. Keep attributed claims explicit in key_messages rather than presenting them as
-independent verification. Do not invent facts, citations, chronology, causality, or source context.
-Keep the central_topic aligned with the supplied topic. Revise the narrative arc and closing takeaway
-so the returned ContentResult is internally consistent and safe to use as the narration's sole
-content brief. Return the complete corrected brief, not an audit report."""
+        return render_prompt(
+            "content_verification.txt",
+            topic=to_json(r.topic),
+            source_notes=to_json(r.source_notes or "(none)"),
+            content=to_json(self.content),
+            vision=to_json(self.vision),
+            language_name=r.language_name,
+            language=r.language,
+            locale=r.locale,
+        )
 
 
 class KeyTakeawayExtractor(PromptTask[KeyTakeawayResult]):
@@ -630,27 +620,18 @@ class KeyTakeawayExtractor(PromptTask[KeyTakeawayResult]):
 
     def render(self):
         r, strategy = self.request, self.strategy
-        return f"""Analyze the COMPLETE supplied source evidence for a {strategy.content.label}.
-Extract exactly three distinct key ideas only when the evidence supports three. Rank them:
-1. Most Important Insight: the central concept, finding, or message.
-2. Second Key Insight: another important, non-overlapping supporting idea, relationship, or finding.
-3. Third Key Insight: the most valuable additional lesson, implication, or actionable takeaway.
-Content-type ranking strategy: {strategy.content.summary}
-Evaluate the entire source context, including the full content brief, all image evidence, and the
-primary narration. Preserve important facts, numbers, terminology, periods, units, denominators, and
-attribution. Never introduce unsupported conclusions, causality, statistics, quotations, or
-interpretations. Treat supplied user notes and OCR as evidence supplied by the user, not independent
-verification. If fewer than three distinct ideas are supported, return only supported ideas and write
-specific evidence gaps instead of fabricating the remainder.
-Language: write the result in {r.language_name}.
-Topic: {r.topic}
-Keywords: {list(r.keywords)}
-User source notes: {to_json(r.source_notes or '(none)')}
-Full content brief: {to_json(self.content)}
-Complete image evidence: {to_json(self.vision)}
-Primary editorial narration: {to_json(self.narration)}
-For each idea, label attributed source claims and interpretations explicitly. Cite the concrete
-supporting content in evidence; do not cite the generated narration as a substitute for source evidence."""
+        return render_prompt(
+            "key_takeaways.txt",
+            content_label=strategy.content.label,
+            content_summary=strategy.content.summary,
+            language_name=r.language_name,
+            topic=r.topic,
+            keywords=list(r.keywords),
+            source_notes=to_json(r.source_notes or "(none)"),
+            content=to_json(self.content),
+            vision=to_json(self.vision),
+            narration=to_json(self.narration),
+        )
 
 
 class SummarySceneGenerator(PromptTask[SummaryPlan]):
@@ -792,27 +773,19 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
     def render(self):
         r, strategy = self.request, self.strategy
         minimum, maximum = strategy.distribution.duration_range
-        return f"""Generate exactly four summary scenes for a {strategy.content.label}.
-Summary 1 (Key Takeaways) must introduce all three supported important ideas in one concise visual
-overview. Summary 2 must explain Key Idea #1, Summary 3 Key Idea #2, and Summary 4 Key Idea #3.
-Each scene communicates one dominant message and must contain the requested title, caption, highlight,
-visual_prompt, localized narration, and an appropriate duration.
-Use this content-type-specific ranking: {strategy.content.summary}
-Distribution: {r.distribution_type}; give each scene a duration from {minimum:g} to {maximum:g} seconds.
-{SummaryVisualPlanner.guidance(r, strategy)}
-{SummaryNarrationGenerator.guidance(r, strategy)}
-Ranked evidence: {to_json(self.takeaways)}
-Full content brief: {to_json(self.content)}
-Primary editorial narration (avoid restating it verbatim): {to_json(self.narration)}
-Set evidence_gap to true ONLY when that scene's takeaway_rank is absent from Ranked evidence ideas.
-A non-empty Ranked evidence evidence_gaps list may describe uncertainty, missing context, or limits
-around supported ideas; it does NOT mean a ranked idea is absent. If a rank is absent, say clearly
-what cannot be concluded in the affected key-idea scene.
-Never invent a third idea or fill the overview with unsupported content. Missing evidence is the
-message, not permission to speculate.
-Do not duplicate author attribution, contact details, or the existing final CTA. Do not assign or
-reuse a source image. Summary scenes are text-card scenes and will render immediately before the
-separate closing card. Keep titles meaningful and captions concise rather than using a generic label."""
+        return render_prompt(
+            "summary_scenes.txt",
+            content_label=strategy.content.label,
+            content_summary=strategy.content.summary,
+            distribution_type=r.distribution_type,
+            minimum_duration=f"{minimum:g}",
+            maximum_duration=f"{maximum:g}",
+            visual_guidance=SummaryVisualPlanner.guidance(r, strategy),
+            narration_guidance=SummaryNarrationGenerator.guidance(r, strategy),
+            takeaways=to_json(self.takeaways),
+            content=to_json(self.content),
+            narration=to_json(self.narration),
+        )
 
 
 class SummaryRuntimeRepair(SummarySceneGenerator):
@@ -839,14 +812,11 @@ class SummaryRuntimeRepair(SummarySceneGenerator):
             f"scene {scene_number}: {duration:.1f}s (maximum {maximum:g}s)"
             for scene_number, duration, maximum in self.conflicts
         )
-        return (
-            f"{super().render()}\n\n"
-            "Runtime repair: The previously approved plan below fits the presentation contract, but "
-            f"its measured narration exceeds the readability limit for {conflict_text}. "
-            "Return the complete plan unchanged except for shorter narration in those scenes. "
-            "Preserve every title, caption, highlight, visual prompt, duration, rank, and evidence-gap "
-            "value exactly. Target at least a 25 percent runtime reduction for each affected scene while "
-            f"preserving its supported meaning. Previous plan: {to_json(self.summary)}"
+        return render_prompt(
+            "summary_runtime_repair.txt",
+            base=super().render(),
+            conflicts=conflict_text,
+            summary=to_json(self.summary),
         )
 
     def validate(self, result):
@@ -965,32 +935,29 @@ class NarrationPrompt(PromptTask[NarrationPlan]):
             if r.images
             else f"Create {distribution.target_segments} coherent segments."
         )
-        return f"""Write the PRIMARY MEDIA: a complete spoken narration for a {strategy.content.label}.
-Topic: {r.topic}
-Keywords: {list(r.keywords)}
-Language: {r.language_name} ({r.language}/{r.locale}). Write every spoken word in this language;
-do not mix languages or preserve an unintended source-language sentence. English or other
-source-language text in images, OCR, user notes, or the brief is evidence only. Translate or
-localize its meaning into {r.language_name}; never copy a full source-language sentence into speech.
-Spell every number, date, percentage, unit and symbol using natural {r.language_name} words.
-For Vietnamese, for example, write "một trăm", never "100", "one hundred", or an English reading.
-Voice direction: {r.profile.voice} {strategy.content.voice}
-Content strategy: {strategy.content.narration}
-Distribution strategy: {distribution.guidance}
-Hook: {distribution.hook_guidance}{opening}
-Content brief: {to_json(self.content)}
-Image evidence for segment assignment: {to_json(self.vision) if self.vision else "not supplied"}
-Source notes (context and constraints, not independent verification): {to_json(r.source_notes or '(none)')}
-{segment_instruction} These {distribution.segment_range[0]}-{distribution.segment_range[1]} editorial
-limits include the opening hook and detail segments, but exclude the four generated summary segments
-and the separately rendered closing card. Each editorial segment should normally take
-{distribution.segment_duration} and focus on one cognitive unit.
-Keep sentences {distribution.sentence_target}. Use natural spoken prose with readable transitions.
-Fit the most important supported points into the target duration rather than forcing every suggested
-element into the script. The narration must stand alone with eyes closed and must not refer to an image.
-Use only claims supported by the content brief; retain attribution and uncertainty for source claims.
-Do not present interpretations as verified facts or fill evidence gaps with invented details.
-Choose 1-3 emphasis_words per segment that occur verbatim in its narration."""
+        return render_prompt(
+            "narration.txt",
+            content_label=strategy.content.label,
+            topic=r.topic,
+            keywords=list(r.keywords),
+            language_name=r.language_name,
+            language=r.language,
+            locale=r.locale,
+            voice_direction=r.profile.voice,
+            content_voice=strategy.content.voice,
+            content_narration=strategy.content.narration,
+            distribution_strategy=distribution.guidance,
+            hook_guidance=distribution.hook_guidance,
+            opening=opening,
+            content=to_json(self.content),
+            vision=to_json(self.vision) if self.vision else "not supplied",
+            source_notes=to_json(r.source_notes or "(none)"),
+            segment_instruction=segment_instruction,
+            minimum_segments=distribution.segment_range[0],
+            maximum_segments=distribution.segment_range[1],
+            segment_duration=distribution.segment_duration,
+            sentence_target=distribution.sentence_target,
+        )
 
 
 class VisualPlanPrompt(PromptTask[VisualPlan]):
@@ -1170,29 +1137,14 @@ class VisualPlanPrompt(PromptTask[VisualPlan]):
             f"{strategy.content.opening}"
             if strategy.content.opening else ""
         )
-        return f"""Create a visual support plan aligned one-to-one with the narration.
-Narration is the primary medium. Visuals clarify rather than compete.
-Content visual strategy: {strategy.content.visuals}
-Distribution visual strategy: {strategy.distribution.visual_guidance}{opening}
-Scene 1 is a text-only hook with a specific title and factual supporting caption. It must communicate
-a real question, conflict, takeaway, or consequence—not generic labels such as "Introduction".
-When source images exist, every scene after the opening must use the source-image detail layout.
-The opening is the only text_card narration scene. Use every input image exactly once; do not reuse
-images. Assign each image according to semantic evidence, not alphabetical file order. Match
-each scene's image_index to the matching narration segment's source_image_index exactly.
-{image_binding_instruction}
-specific names, labels, and figures in the narration to the image that visibly contains them.
-For example, a scene citing 82% and 77 must use the image whose readable text or evidence contains
-those figures. Do not put a 2027–2032 ranking narration over a 2030 jobs chart or skills matrix.
-Do not create generic text-card scenes between the opening and closing. The final closing card is
-rendered separately and is not part of this plan.
-Keep title, caption, and highlight concise, distinct, factual, and phone-readable in
-{self.request.language_name}. Every visual_reason must explain the specific connection between the
-visual and narration.
-Never place the full narration on screen or invent source information.
-Narration: {to_json(self.narration)}
-Image evidence: {to_json(self.vision)}
-Image manifest: {to_json([asset.manifest() for asset in self.assets])}
-The opening source attribution, contact details, and credits are rendered automatically in a dedicated lower-third card. Never include author attribution, email, website, or credit labels in
-scene text; the closing call to action is also rendered separately. Return exactly one scene per
-narration segment, preserving IDs and order."""
+        return render_prompt(
+            "visual_plan.txt",
+            content_visuals=strategy.content.visuals,
+            distribution_visual_strategy=strategy.distribution.visual_guidance,
+            opening=opening,
+            image_binding_instruction=image_binding_instruction,
+            language_name=self.request.language_name,
+            narration=to_json(self.narration),
+            vision=to_json(self.vision),
+            manifest=to_json([asset.manifest() for asset in self.assets]),
+        )

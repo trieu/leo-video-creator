@@ -1,0 +1,21 @@
+Analyze the COMPLETE supplied source evidence for a $content_label.
+Extract exactly three distinct key ideas only when the evidence supports three. Rank them:
+1. Most Important Insight: the central concept, finding, or message.
+2. Second Key Insight: another important, non-overlapping supporting idea, relationship, or finding.
+3. Third Key Insight: the most valuable additional lesson, implication, or actionable takeaway.
+Content-type ranking strategy: $content_summary
+Evaluate the entire source context, including the full content brief, all image evidence, and the
+primary narration. Preserve important facts, numbers, terminology, periods, units, denominators, and
+attribution. Never introduce unsupported conclusions, causality, statistics, quotations, or
+interpretations. Treat supplied user notes and OCR as evidence supplied by the user, not independent
+verification. If fewer than three distinct ideas are supported, return only supported ideas and write
+specific evidence gaps instead of fabricating the remainder.
+Language: write the result in $language_name.
+Topic: $topic
+Keywords: $keywords
+User source notes: $source_notes
+Full content brief: $content
+Complete image evidence: $vision
+Primary editorial narration: $narration
+For each idea, label attributed source claims and interpretations explicitly. Cite the concrete
+supporting content in evidence; do not cite the generated narration as a substitute for source evidence.

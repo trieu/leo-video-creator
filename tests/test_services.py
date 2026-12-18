@@ -818,10 +818,11 @@ class _Asset:
 def test_settings_from_env():
     s = Settings.from_env({"VIDEO_WIDTH": "720", "GOOGLE_CLOUD_PROJECT": "p", "GEMINI_API_KEY": "gemini-key",
                            "GEMINI_TEXT_MODEL_ID": "gemini-3.5-flash-lite", "SCENE_TAIL_SECONDS": "0.5",
-                           "GEMINI_THINKING_LEVEL": "high", "TTS_CONCURRENCY": "1"})
+                           "SCENE_TRANSITION_SECONDS": "0.6", "GEMINI_THINKING_LEVEL": "high",
+                           "TTS_CONCURRENCY": "1"})
     assert (s.width, s.project_id, s.gemini_api_key, s.gemini_text_model_id,
-            s.scene_tail, s.gemini_thinking_level, s.tts_concurrency) == (
-                720, "p", "gemini-key", "gemini-3.5-flash-lite", 0.5, "HIGH", 1)
+            s.scene_tail, s.scene_transition_seconds, s.gemini_thinking_level, s.tts_concurrency) == (
+                720, "p", "gemini-key", "gemini-3.5-flash-lite", 0.5, 0.6, "HIGH", 1)
 
 
 def test_card_font_affects_generation_identity():
@@ -834,7 +835,11 @@ def test_gemini_cloud_tts_default():
     assert s.tts_model == "gemini-3.1-flash-tts-preview"
 
 
-@pytest.mark.parametrize("env", [{"VIDEO_WIDTH": "1081"}, {"GEMINI_THINKING_LEVEL": "MAX"}])
+@pytest.mark.parametrize("env", [
+    {"VIDEO_WIDTH": "1081"},
+    {"GEMINI_THINKING_LEVEL": "MAX"},
+    {"SCENE_TRANSITION_SECONDS": "nan"},
+])
 def test_settings_reject_bad_values(env):
     with pytest.raises(ValueError):
         Settings.from_env(env)

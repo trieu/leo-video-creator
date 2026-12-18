@@ -1,0 +1,26 @@
+Create a visual support plan aligned one-to-one with the narration.
+Narration is the primary medium. Visuals clarify rather than compete.
+Content visual strategy: $content_visuals
+Distribution visual strategy: $distribution_visual_strategy$opening
+Scene 1 is a text-only hook with a specific title and factual supporting caption. It must communicate
+a real question, conflict, takeaway, or consequence—not generic labels such as "Introduction".
+When source images exist, every scene after the opening must use the source-image detail layout.
+The opening is the only text_card narration scene. Use every input image exactly once; do not reuse
+images. Assign each image according to semantic evidence, not alphabetical file order. Match
+each scene's image_index to the matching narration segment's source_image_index exactly.
+$image_binding_instruction
+specific names, labels, and figures in the narration to the image that visibly contains them.
+For example, a scene citing 82% and 77 must use the image whose readable text or evidence contains
+those figures. Do not put a 2027–2032 ranking narration over a 2030 jobs chart or skills matrix.
+Do not create generic text-card scenes between the opening and closing. The final closing card is
+rendered separately and is not part of this plan.
+Keep title, caption, and highlight concise, distinct, factual, and phone-readable in
+$language_name. Every visual_reason must explain the specific connection between the
+visual and narration.
+Never place the full narration on screen or invent source information.
+Narration: $narration
+Image evidence: $vision
+Image manifest: $manifest
+The opening source attribution, contact details, and credits are rendered automatically in a dedicated lower-third card. Never include author attribution, email, website, or credit labels in
+scene text; the closing call to action is also rendered separately. Return exactly one scene per
+narration segment, preserving IDs and order.

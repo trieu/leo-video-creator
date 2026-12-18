@@ -1,5 +1,6 @@
 import re
 from dataclasses import fields
+from importlib import resources
 from pathlib import Path
 
 import leo_video_creator
@@ -45,6 +46,29 @@ def test_packaged_source_metadata_resource_is_valid():
     assert values["author"]
     assert values["email"]
     assert values["website"]
+
+
+def test_packaged_ai_prompt_templates_are_available():
+    package = resources.files("video_pipeline.ai_prompts")
+    expected = {
+        "content.txt",
+        "content_verification.txt",
+        "key_takeaways.txt",
+        "narration.txt",
+        "summary_runtime_repair.txt",
+        "summary_scenes.txt",
+        "vision.txt",
+        "visual_plan.txt",
+    }
+
+    assert expected <= {
+        item.name
+        for item in package.iterdir()
+        if item.is_file()
+    }
+    assert package.joinpath("vision.txt").read_text(encoding="utf-8").startswith(
+        "Analyze the attached images"
+    )
 
 
 def test_real_quick_start_sample_is_complete():

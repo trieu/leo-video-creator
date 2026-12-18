@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "leo-video-creator"
-version = "0.2.6"
+version = "0.2.7"
 description = "LEO Video Creator: an audio-first, fact-grounded AI video creation pipeline"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -68,16 +68,22 @@ leo-video-creator = "video_pipeline.cli:main"
 leo-create-video = "video_pipeline.cli:main"
 
 [tool.setuptools]
-include-package-data = true
+include-package-data = false
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["video_pipeline*", "storage*", "leo_video_creator*"]
-exclude = ["tests*", "build*", "docs*", "orchestration*", "sample*"]
+include = [
+    "leo_video_creator",
+    "storage",
+    "video_pipeline",
+    "video_pipeline.ai",
+    "video_pipeline.ai_prompts",
+]
+namespaces = false
 
 [tool.setuptools.package-data]
 leo_video_creator = ["resources/*.json", "py.typed"]
-video_pipeline = ["py.typed"]
+video_pipeline = ["py.typed", "ai_prompts/*.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

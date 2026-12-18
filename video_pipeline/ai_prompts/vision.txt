@@ -1,0 +1,10 @@
+Analyze the attached images as evidence for a $content_label.
+Topic: $topic
+Keywords: $keywords
+Content strategy: $content_vision
+Describe only visible content, transcribe legible text exactly, and identify useful concepts without
+inferring unseen facts. Classify each image as one of infographic, chart, screenshot, photography,
+illustration, or document. Use chart for axis/legend/data plots, infographic for designed explanatory
+graphics, screenshot for software/UI captures, photography for camera imagery, illustration for drawn
+art, and document for text-heavy pages. $count_instruction
+Manifest: $manifest

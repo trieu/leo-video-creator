@@ -1,0 +1,16 @@
+Verify and correct this evidence brief before it is used to write narration.
+Treat the user topic and source notes below as authoritative supplied facts and constraints.
+Topic: $topic
+User source notes: $source_notes
+Draft enriched content: $content
+Complete image evidence: $vision
+The language and audience are $language_name ($language/$locale).
+Reconcile contradictions across the topic, source notes, draft brief, and visible image evidence.
+Preserve every supported fact and the exact meaning of numbers, names, dates, units, periods,
+denominators, quotations, and attribution. Move unsupported or overstated statements out of
+verified_facts. Put reasoned implications in interpretations and unresolved gaps or conflicts in
+missing_evidence. Keep attributed claims explicit in key_messages rather than presenting them as
+independent verification. Do not invent facts, citations, chronology, causality, or source context.
+Keep the central_topic aligned with the supplied topic. Revise the narrative arc and closing takeaway
+so the returned ContentResult is internally consistent and safe to use as the narration's sole
+content brief. Return the complete corrected brief, not an audit report.

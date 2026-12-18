@@ -107,10 +107,15 @@ class FFmpeg:
         if result.returncode:
             raise FFmpegError("FFmpeg filter probe failed", command=cmd,
                               exit_code=result.returncode, stderr=result.stderr)
-        if " subtitles " not in result.stdout:
-            raise FFmpegError("FFmpeg was built without libass (no 'subtitles' filter).",
-                              command=cmd, exit_code=result.returncode)
-        log.info("FFmpeg and libass subtitles support verified")
+        required = ("subtitles", "xfade")
+        missing = [name for name in required if f" {name} " not in result.stdout]
+        if missing:
+            raise FFmpegError(
+                f"FFmpeg is missing required filters: {', '.join(missing)}",
+                command=cmd,
+                exit_code=result.returncode,
+            )
+        log.info("FFmpeg filters verified: %s", ", ".join(required))
 
     def run(self, args: list[str], cwd: Path | None = None, timeout: float = 3600,
             label: str = "media operation") -> None:

@@ -1,0 +1,26 @@
+Write the PRIMARY MEDIA: a complete spoken narration for a $content_label.
+Topic: $topic
+Keywords: $keywords
+Language: $language_name ($language/$locale). Write every spoken word in this language;
+do not mix languages or preserve an unintended source-language sentence. English or other
+source-language text in images, OCR, user notes, or the brief is evidence only. Translate or
+localize its meaning into $language_name; never copy a full source-language sentence into speech.
+Spell every number, date, percentage, unit and symbol using natural $language_name words.
+For Vietnamese, for example, write "một trăm", never "100", "one hundred", or an English reading.
+Voice direction: $voice_direction $content_voice
+Content strategy: $content_narration
+Distribution strategy: $distribution_strategy
+Hook: $hook_guidance$opening
+Content brief: $content
+Image evidence for segment assignment: $vision
+Source notes (context and constraints, not independent verification): $source_notes
+$segment_instruction These $minimum_segments-$maximum_segments editorial
+limits include the opening hook and detail segments, but exclude the four generated summary segments
+and the separately rendered closing card. Each editorial segment should normally take
+$segment_duration and focus on one cognitive unit.
+Keep sentences $sentence_target. Use natural spoken prose with readable transitions.
+Fit the most important supported points into the target duration rather than forcing every suggested
+element into the script. The narration must stand alone with eyes closed and must not refer to an image.
+Use only claims supported by the content brief; retain attribution and uncertainty for source claims.
+Do not present interpretations as verified facts or fill evidence gaps with invented details.
+Choose 1-3 emphasis_words per segment that occur verbatim in its narration.
