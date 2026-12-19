@@ -9,11 +9,13 @@ thoughts. Leave evidence_note empty. Scene 1 narration must contain exactly four
 order: the intro subtitle, then bullet one, bullet two, and bullet three. This preserves sentence-
 level subtitle synchronization and must not introduce another idea.
 
-Scene 2 is titled with the localized One-line recap header. Its caption and narration must contain
-only the single most important supported insight: ranked takeaway 1. Use one concise sentence for
-the caption. Reinforce that central message with minimal text; do not combine unrelated ideas or
-introduce another claim. Keep highlight aligned with ranked takeaway 1. When no ranked takeaway is
-supported, use the evidence limitation as the recap and set evidence_gap to true.
+Scene 2 is titled with the localized One-line recap header. Generate intro as one concise
+localized attention question relevant to the video and ending in a question mark. The question must
+not reveal or duplicate the answer, closing title, or CTA. Use the exact ranked takeaway 1 highlight
+as caption: it is the answer. Narration must contain exactly those two sentences in visual order:
+the attention question, then the takeaway 1 answer. Keep highlight aligned with ranked takeaway 1.
+Do not combine unrelated ideas or introduce another claim.
+Keep Scene 1 intro, every bullet, Scene 2 question, and Scene 2 answer at 20 words or fewer.
 
 Rank takeaways by significance, not source order. Preserve facts, metrics, dates, periods, units,
 denominators, attribution, and uncertainty exactly. Reject invented statistics, causality,

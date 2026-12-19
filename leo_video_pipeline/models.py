@@ -107,7 +107,11 @@ class SummaryScene(Schema):
     """One of two mobile-first summary scenes."""
     scene_number: int = Field(description="Summary scene number 1 or 2")
     title: str
-    intro: str = Field(description="Localized sentence introducing the three key ideas")
+    intro: str = Field(
+        description=(
+            "Scene 1 introductory sentence, or scene 2 attention question ending in a question mark"
+        )
+    )
     caption: str
     highlight: str
     visual_prompt: str
@@ -257,7 +261,11 @@ def summary_narration_plan(
                 if scene.scene_number == 1
                 else scene.caption
             ),
-            highlight=scene.highlight,
+            highlight=(
+                scene.highlight
+                if scene.scene_number == 1
+                else scene.intro
+            ),
             motion="static",
             visual_reason=scene.visual_prompt,
         )

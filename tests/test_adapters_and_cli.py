@@ -146,6 +146,35 @@ def test_cli_reads_inputs(tmp_path):
     assert "voice" not in fields
 
 
+def test_cli_result_includes_usage_and_model_metadata(tmp_path):
+    from leo_video_pipeline.cli import CliApplication
+    from leo_video_pipeline.core_api import VideoJobResult
+
+    result = VideoJobResult(
+        job_id="vid-test",
+        video="artifact/video.mp4",
+        voiceover="artifact/voice.mp3",
+        segments=5,
+        duration=10.0,
+        av_delta_seconds=0.0,
+        total_tokens=1234,
+        actual_text_model="gemini-test",
+        actual_tts_model="tts-test",
+        total_cost=0.012345,
+    )
+    payload = CliApplication._output_payload(
+        "vid-test",
+        result,
+        tmp_path / "video.mp4",
+        tmp_path / "voice.mp3",
+    )
+
+    assert payload["total_tokens"] == 1234
+    assert payload["actual_text_model"] == "gemini-test"
+    assert payload["actual_tts_model"] == "tts-test"
+    assert payload["total_cost"] == 0.012345
+
+
 def test_cli_accepts_vn_and_normalizes_to_vi(tmp_path):
     (tmp_path / "a.png").write_bytes(b"png")
     args = build_parser().parse_args([

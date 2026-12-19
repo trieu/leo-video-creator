@@ -224,12 +224,20 @@ class CliApplication:
             job_id, result = self._execute(creator, args)
             atomic_deliver(service.store, result.video, output)
             atomic_deliver(service.store, result.voiceover, voiceover)
-        return {
-            "job_id": job_id,
-            "video": str(output),
-            "segments": result.segments,
-            "duration": result.duration,
-        }
+        return self._output_payload(job_id, result, output, voiceover)
+
+    @staticmethod
+    def _output_payload(
+        job_id: str,
+        result: VideoJobResult,
+        output: Path,
+        voiceover: Path,
+    ) -> dict:
+        payload = result.model_dump(mode="json")
+        payload["job_id"] = job_id
+        payload["video"] = str(output)
+        payload["voiceover"] = str(voiceover)
+        return payload
 
     @staticmethod
     def _configure_runtime(args: argparse.Namespace) -> None:

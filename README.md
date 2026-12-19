@@ -45,50 +45,58 @@ LEO makes those concerns first-class pipeline contracts rather than prompt sugge
 
 ## Features
 
-### Two-scene key takeaways, by default
+### ✨ Two-scene Key Takeaways
 
-LEO analyzes the **complete content brief, source notes, image evidence, and editorial narration** after the main content is written. It identifies up to three distinct ideas ranked by importance and builds **exactly two summary scenes**:
+LEO analyzes the **complete content brief, source notes, image evidence, and editorial
+narration**, then produces **exactly three supported ideas** in two summary scenes:
 
-1. `Key Takeaways` — a header followed by up to three distinct bullet points highlighting the most important supported findings, insights, lessons, or implications.
-2. `One-line recap` — a single concise sentence capturing the most important insight from the entire content. It reinforces the central message without introducing a new idea.
+1. **Key Takeaways** — localized title, introductory subtitle, and exactly three concise,
+   ranked bullets.
+2. **One-line recap** — one attention question followed by the highest-ranked idea as the
+   answer.
 
-Summary behavior is evidence-first and content-aware:
+**Evidence-first behavior**
 
-- Learning, advertising, reporting, books, promotion, documentaries, and news use dedicated ranking guidance to identify relevant takeaways.
-- The available takeaways are ranked by importance, based on the complete content and available evidence.
-- The one-line recap expresses only the single most important idea. It must not combine multiple insights or introduce unsupported claims.
-- Facts, metrics, periods, units, denominators, attribution, and uncertainty are preserved.
-- Unsupported statistics, causality, quotes, and interpretations are rejected.
-- When fewer than three distinct ideas are supported, the available takeaways are presented and missing points explicitly indicate an evidence gap instead of fabricating content.
-- Summary scenes are designed for 9:16 mobile viewing, with short headlines, readable captions, strong visual hierarchy, safe-zone spacing, localized narration, and synchronized subtitles.
-- The `Key Takeaways` scene uses a clear, readable layout with as many distinct supported bullets as are available, up to three. The `One-line recap` scene emphasizes one central message with minimal text.
-- Summary scenes never reuse source images and never duplicate the author, contact details, or closing CTA.
-- Both summary scenes are inserted immediately before the unchanged final-scene renderer.
-- Use `--no-summary` or `summary_enabled=False` to render only the editorial sequence and closing scene.
+- Uses content-type-specific ranking guidance.
+- Preserves facts, metrics, units, periods, attribution, and uncertainty.
+- Rejects duplicate ideas, unsupported claims, invented citations, and fabricated statistics.
+- Generates the introductory subtitle and narration in the configured video language.
+- Synchronizes narration sentence-by-sentence with the intro and all three bullets.
+- Uses the same question-and-answer copy for the recap visual, narration, and bottom subtitles.
+- Keeps narration captions separate from the visual Key Takeaways content.
+- Refuses to fabricate a third idea when the evidence cannot support exactly three.
 
-**Expected scene structure:**
+**Mobile-first presentation**
+
+- Designed for 9:16 viewing with safe margins and clear hierarchy.
+- Does not reuse source images or duplicate author, contact, or closing-CTA content.
+- Inserts both scenes immediately before the unchanged closing scene.
+- Disable with `--no-summary` or `summary_enabled=False`.
+
+**Scene structure**
 
 ```text
 Main Editorial Content
         |
         v
 Key Takeaways
-  • Supported takeaway 1
-  • Supported takeaway 2 (when available)
-  • Supported takeaway 3 (when available)
-  Evidence gap note when fewer than three are supported
+  Introductory subtitle
+  • Takeaway 1
+  • Takeaway 2
+  • Takeaway 3
         |
         v
 One-line recap
-  The single most important insight.
+  Attention question
+  Highest-ranked answer
         |
         v
-Unchanged Final Scene
+Unchanged Closing Scene
 ```
 
-**Scene count: exactly 2 summary scenes**, regardless of content type.
+> Summary count is always **2 scenes**, regardless of content type.
 
-### Evidence-grounded generation
+### 🔎 Evidence-grounded generation
 
 - Analyzes `.jpg`, `.jpeg`, `.png`, `.webp`, `.bmp`, `.tif`, `.tiff`, and `.avif` inputs.
 - Analyzes every source image independently, then merges records by original manifest index so a
@@ -101,13 +109,12 @@ Unchanged Final Scene
 - Rejects unsupported claims, invented chronology, fabricated statistics, and mismatched image
   assignments.
 
-### Audio-first storytelling
+### 🎙️ Audio-first storytelling
 
 - Narration is generated and validated before visual planning.
 - Supports long-form explanations and short-form social content.
 - Editorial segment limits remain separate from summary and closing presentation scenes.
-- Long-form summary titles allow up to 11 words and each visible bullet/recap up to 28 words.
-  Short-form titles allow up to 8 words and each bullet/recap up to 18 words.
+- Summary intro, bullets, attention question, and recap answer are each limited to 20 words.
 - Seven built-in content strategies:
   - `learning`
   - `creative_ad`
@@ -119,15 +126,15 @@ Unchanged Final Scene
 - Opens with a meaningful text hook, assigns exactly one narration explanation to each input
   image, adds two evidence-grounded summary scenes by default, and renders a separate
   closing CTA card.
-- Binds every narration segment to a `source_image_index`, so audio, subtitles, and visuals explain
-  the same evidence.
+- Binds image-backed narration to a `source_image_index`, so audio, subtitles, and visuals explain
+  the same evidence. Additional image-free explanation scenes render as text cards.
 - Extracts exactly three highest-value ideas from the complete content brief and evidence inventory,
   and rejects the summary rather than inventing unsupported takeaways.
 - Returns explicit `editorial_segments`, `editorial_content_segments`, `summary_segments`,
   opening/closing counts, `rendered_scenes`, total duration, recorded token total, actual text/TTS
   model IDs, and total recorded model cost. Cost is `null` when provider cost data is incomplete.
 
-### Language-safe narration
+### 🌍 Language-safe narration
 
 - Supported codes: `vi` (Vietnamese), `en` (English), `ja` (Japanese), `ko` (Korean),
   `zh` (Chinese), `fr` (French), `de` (German), `es` (Spanish), `th` (Thai), and `id`
@@ -141,7 +148,9 @@ Unchanged Final Scene
 - Example: `82%` becomes `tám mươi hai phần trăm`; `2027–2032` is rendered as a natural
   Vietnamese spoken range.
 
-### Provider-neutral AI
+### 🔌 Provider-neutral AI
+
+Mix a text/vision provider with a compatible speech provider for flexible deployment.
 
 Language and vision generation:
 
@@ -160,8 +169,7 @@ Speech generation:
 | OpenAI TTS | Configurable model and voice |
 | OpenRouter TTS | Raw PCM normalization, Qwen and catalog voice support |
 
-Generation and speech providers can be mixed. Anthropic is generation-only, so configure
-`TTS_PROVIDER` explicitly.
+> Anthropic is generation-only, so configure `TTS_PROVIDER` explicitly when selecting it.
 
 Provider precedence is explicit:
 
@@ -178,9 +186,9 @@ overrides follows `.env`; `--provider` and `--tts-provider` still override it pe
 - Transient transport/provider failures are retried, while invalid response and contract errors fail
   explicitly.
 
-### Content-aware visual rendering
+### 🖼️ Content-aware visual rendering
 
-Every image is classified before rendering:
+Each source image is classified before layout is chosen:
 
 - `infographic`
 - `chart`
@@ -198,7 +206,9 @@ Photography may use controlled `cover` cropping. Detail scenes use separate safe
 
 The result avoids cropped labels, chart edges, title/image collisions, and subtitle overlap.
 
-### Production-ready audio and video assembly
+### 🎬 Production-ready audio and video assembly
+
+The media layer is synchronized, validated, and delivery-safe:
 
 - Renders sentence-level TTS with bounded concurrency and a content-addressed speech cache.
 - Builds a sample-accurate global narration timeline with subtitle synchronization.
@@ -214,7 +224,7 @@ The result avoids cropped labels, chart edges, title/image collisions, and subti
   `ffprobe`.
 - Delivers the generated MP4 and MP3 atomically so partial files are not published.
 
-### Synchronized subtitles
+### 📝 Synchronized subtitles
 
 - Generated directly from the same sentence clips used for TTS timing.
 - Burned in with ASS subtitles through FFmpeg/libass.
@@ -224,30 +234,55 @@ The result avoids cropped labels, chart edges, title/image collisions, and subti
 - Balances multi-line subtitle cards and highlights configured emphasis words.
 - Uses ASS escaping and target-language-aware word display widths.
 
-### Durable and resumable jobs
+### ♻️ Durable and resumable jobs
 
-The pipeline uses LangGraph checkpoints and SHA-256 integrity receipts:
+Every job runs through a fixed, ordered ten-stage workflow:
 
 1. analyze source images;
-2. enrich evidence;
-3. write narration;
-4. extract ranked key takeaways;
-5. generate two summary scenes;
-6. plan editorial visuals;
-7. create narration audio;
-8. render editorial and summary scenes;
-9. assemble and validate the final video.
+2. enrich the evidence brief;
+3. verify and correct the brief;
+4. write narration;
+5. extract exactly three ranked key takeaways;
+6. generate the summary scenes;
+7. plan editorial visuals;
+8. create narration audio;
+9. render editorial, summary, and closing scenes;
+10. assemble and validate the final video.
 
-Completed stages resume without repeating paid provider calls. Failed requests can be requeued.
-Per-job locks prevent two workers from executing the same job concurrently.
+Durability has three complementary layers:
 
-Storage backends:
+- **Job records** persist the immutable request, status, attempt count, error, and completed result.
+- **LangGraph checkpoints** record the active stage. Checkpoints are durably flushed before the
+  next stage starts, so a failed or restarted worker can resume at the recorded node.
+- **SHA-256 stage receipts** bind each completed stage to its job specification, dependency
+  artifacts, and output artifacts. Missing, changed, or corrupt artifacts invalidate that stage
+  before execution continues.
 
-- in-memory for tests and local workflows;
-- SQLite for development and single-host deployments;
-- PostgreSQL for shared workers.
+Recovery is incremental rather than “start over”:
 
-### Fault-tolerant, deterministic workflows
+- valid completed AI stages are skipped, so paid generation calls are not repeated;
+- TTS clips are cached independently by provider, model, voice, locale, style, and sentence;
+- rendered scene files are retained, so a rendering failure resumes at the missing scene;
+- a missing or stale checkpoint falls back to receipt validation and reruns only work whose
+  artifacts are not valid;
+- an identical job request resolves to the same job ID and reuses a valid completed result;
+- attempts on the same job are serialized by a per-job lock, returning a busy response to a
+  concurrent worker instead of executing duplicate work.
+
+Provider failures are recorded by the job store and the job can be executed again. A retry reuses
+all valid upstream artifacts and reruns only the failed or invalidated work. Because SQLite and the
+local artifact store are filesystem-backed, preserve their database and artifact directories
+together when moving or restoring a deployment.
+
+Choose storage according to deployment scope:
+
+- **in-memory** for tests and ephemeral local processes; no restart durability;
+- **SQLite** for development and single-host workers; uses separate durable job, checkpoint, and
+  per-job lock databases;
+- **PostgreSQL** for shared or multi-host workers; keep the artifact store durable and shared as
+  well.
+
+### 🛡️ Fault-tolerant, deterministic workflows
 
 - Identical validated requests reuse the same deterministic job ID.
 - Job identity covers source hashes, request fields, generation settings, metadata, and pipeline
@@ -261,7 +296,7 @@ Storage backends:
 - Closing timestamps, receipts, result metadata, and usage records are persisted with the artifacts.
 - Result metadata exposes narration duration and A/V synchronization delta for monitoring.
 
-### Package-quality public API
+### 📦 Package-quality public API
 
 - Stable `leo_video_creator` import surface with PEP 561 typing markers.
 - Immutable Pydantic request and result models.
@@ -280,7 +315,7 @@ Storage backends:
 - Source metadata keeps author, contact, website, final title, CTA, and optional default music in
   the reproducible job specification.
 
-### Automation and deployment integrations
+### 🤖 Automation and deployment integrations
 
 - Run one process locally, submit/execute through FastAPI, or enqueue workers with an orchestrator.
 - The repository includes Dagster and Airflow adapter examples.

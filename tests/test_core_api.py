@@ -16,6 +16,7 @@ from leo_video_pipeline.core_api import (
     VideoJobResult,
     open_creator,
 )
+from leo_video_pipeline.jobs import JobSpec
 from storage import LocalArtifactStore
 
 
@@ -179,6 +180,35 @@ def test_creator_delivers_artifacts_and_returns_resolved_paths(tmp_path, env, mo
     assert delivered.actual_text_model == ""
     assert delivered.actual_tts_model == ""
     assert delivered.total_cost is None
+
+
+def test_service_hydrates_usage_metadata_for_legacy_result(env):
+    record, _ = env.submit()
+    result = {
+        "video": f"jobs/{record.job_id}/video.mp4",
+        "voiceover": f"jobs/{record.job_id}/audio/narration_full.mp3",
+        "segments": 5,
+        "duration": 10.0,
+        "av_delta_seconds": 0.0,
+    }
+    env.store.put_json(f"jobs/{record.job_id}/usage.json", [
+        {
+            "node": "narration",
+            "model": "actual-text-model",
+            "total_tokens": 42,
+            "cost": 0.01,
+        },
+    ])
+
+    hydrated = env.service()._with_result_usage(
+        JobSpec.model_validate(record.spec),
+        result,
+    )
+
+    assert hydrated["total_tokens"] == 42
+    assert hydrated["actual_text_model"] == "actual-text-model"
+    assert hydrated["actual_tts_model"] == env.settings.tts_model
+    assert hydrated["total_cost"] == 0.01
 
 
 def test_open_creator_applies_settings_overrides_before_composition(monkeypatch):

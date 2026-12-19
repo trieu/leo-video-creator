@@ -156,7 +156,14 @@ def test_finished_job_regenerates_when_voiceover_is_missing(env, monkeypatch):
         lambda spec: SimpleNamespace(run=lambda checkpointer: calls.append(spec.job_id) or result),
     )
 
-    assert service.execute(record.job_id) == result
+    recovered = service.execute(record.job_id)
+    assert recovered == {
+        **result,
+        "total_tokens": 0,
+        "actual_text_model": "",
+        "actual_tts_model": "gemini-3.1-flash-tts-preview",
+        "total_cost": None,
+    }
     assert calls == [record.job_id]
 
 

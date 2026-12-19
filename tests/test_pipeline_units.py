@@ -141,6 +141,31 @@ def test_analyze_images_without_assets_records_one_empty_request(
     assert asked[0][2] == 0
 
 
+def test_generate_summary_regenerates_stale_overlong_takeaways(
+    pipeline_factory,
+):
+    pipeline, _ = pipeline_factory()
+    editorial = responses()
+    stale = editorial[KeyTakeawayResult].model_copy(deep=True)
+    stale.ideas[0].highlight = " ".join(["meaningful"] * 21)
+    for node, value in (
+        ("analyze_images", editorial[VisionResult]),
+        ("verify_content", editorial[ContentResult]),
+        ("write_narration", pipeline_module.NarrationPlan.model_validate(
+            editorial[pipeline_module.NarrationPlan].model_dump()
+        )),
+        ("extract_takeaways", stale),
+    ):
+        put_stage(pipeline, node, value)
+
+    pipeline.generate_summary()
+
+    regenerated = pipeline.load("extract_takeaways", KeyTakeawayResult)
+    assert regenerated.ideas[0].highlight == editorial[KeyTakeawayResult].ideas[0].highlight
+    assert pipeline.load("generate_summary", SummaryPlan).enabled
+    assert pipeline.receipts_match("extract_takeaways")
+
+
 def test_create_audio_preserves_long_summary_narration_without_repair(
     pipeline_factory, monkeypatch
 ):
@@ -229,6 +254,7 @@ def test_deterministic_summary_fallback_preserves_recap_meaning(
     )
 
     assert repaired.scenes[1].narration == (
+        "What is the strongest benefit of unified customer context? "
         "Unified customer context improves decisions."
     )
 
@@ -253,7 +279,7 @@ def test_deterministic_summary_fallback_preserves_recap_meaning(
                     "cost": 0.002,
                 },
             ],
-            27,
+            26,
             0.003,
         ),
         (
@@ -275,6 +301,10 @@ def test_usage_totals_are_accurate_and_honest(
         expected_tokens,
         expected_cost,
     )
+
+
+def test_usage_totals_do_not_claim_cost_without_usage():
+    assert pipeline_module.VideoPipeline._usage_totals([]) == (0, None)
 
 
 def test_runtime_repair_persists_summary_and_refreshes_receipt(

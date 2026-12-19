@@ -16,7 +16,8 @@ than fabricating the remainder or repeating an idea in different words.
 Language: write every field in fluent $language_name. Translate English prose into natural local
 wording, but keep established technical terms, product names, report titles, and concise source
 terminology when they are clearer to human readers. Each highlight must be a complete, self-contained
-idea of about 5-12 words—not a keyword, label, equation, or sentence fragment.
+idea of about 5-12 words and never more than 20 words—not a keyword, label, equation, or sentence
+fragment.
 Topic: $topic
 Keywords: $keywords
 User source notes: $source_notes

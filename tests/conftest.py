@@ -154,11 +154,14 @@ def responses() -> dict:
             SummaryScene(
                 scene_number=2,
                 title="One-line recap",
-                intro="",
+                intro="What is the strongest benefit of unified customer context?",
                 caption="Unified customer context improves decisions.",
                 highlight="Unified customer context improves decisions",
                 visual_prompt="A single dominant statement centered in a clean 9:16 composition.",
-                narration="Unified customer context improves decisions.",
+                narration=(
+                    "What is the strongest benefit of unified customer context? "
+                    "Unified customer context improves decisions."
+                ),
                 duration=8.0,
                 takeaway_rank=1,
                 evidence_gap=False,

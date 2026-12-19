@@ -408,14 +408,35 @@ class VideoPipeline:
         )
 
     def generate_summary(self) -> None:
+        content = self.load("verify_content", ContentResult)
+        narration = self.load("write_narration", NarrationPlan)
+        takeaways = self.load("extract_takeaways", KeyTakeawayResult)
+        extractor = KeyTakeawayExtractor(
+            self.spec,
+            self.settings,
+            content,
+            self.load("analyze_images", VisionResult),
+            narration,
+        )
+        try:
+            extractor.validate(takeaways)
+        except ValueError as error:
+            log.warning(
+                "%s: regenerating invalid takeaway artifact before summary generation: %s",
+                self.spec.job_id,
+                error,
+            )
+            self.ask("extract_takeaways", extractor)
+            self.record_complete("extract_takeaways")
+            takeaways = self.load("extract_takeaways", KeyTakeawayResult)
         self.ask(
             "generate_summary",
             SummarySceneGenerator(
                 self.spec,
                 self.settings,
-                self.load("extract_takeaways", KeyTakeawayResult),
-                self.load("verify_content", ContentResult),
-                self.load("write_narration", NarrationPlan),
+                takeaways,
+                content,
+                narration,
             ),
         )
 
@@ -528,7 +549,14 @@ class VideoPipeline:
         if 2 in conflicted:
             scene = repaired.scenes[1]
             punctuation = "。" if self.spec.language in {"ja", "zh"} else "."
-            scene.narration = ranked[0].highlight.strip().rstrip(".:。：") + punctuation
+            if not scene.intro.strip():
+                raise RuntimeError("Summary recap fallback requires an attention question")
+            scene.narration = " ".join(
+                (
+                    scene.intro.strip(),
+                    ranked[0].highlight.strip().rstrip(".:。：") + punctuation,
+                )
+            )
 
         self.store.put_json(
             self.key(self.ARTIFACTS["generate_summary"]),
@@ -708,7 +736,6 @@ class VideoPipeline:
                 values = (
                     record.get("prompt_tokens"),
                     record.get("output_tokens"),
-                    record.get("thought_tokens"),
                 )
                 tokens = sum(
                     int(value)
@@ -726,7 +753,11 @@ class VideoPipeline:
                 raise ValueError("Usage costs must be non-negative numbers or null")
             else:
                 costs.append(float(cost))
-        total_cost = None if any(cost < 0 for cost in costs) else round(sum(costs), 8)
+        total_cost = (
+            None
+            if not usage or any(cost < 0 for cost in costs)
+            else round(sum(costs), 8)
+        )
         return total_tokens, total_cost
 
     def _node(self, name: str) -> Callable[[State], State]:

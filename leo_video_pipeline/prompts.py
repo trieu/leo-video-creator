@@ -31,6 +31,7 @@ from .text import bullet_lines, localize_spoken_numbers, split_sentences, valida
 
 log = logging.getLogger(__name__)
 R = TypeVar("R", bound=BaseModel)
+SUMMARY_TEXT_WORD_LIMIT = 20
 
 SUMMARY_OVERVIEW_TITLES = {
     "de": "Kernaussagen",
@@ -117,8 +118,8 @@ def _supports(base: str, evidence: str, *, minimum: int = 2) -> bool:
 
 
 def _same_displayed_meaning(spoken: str, displayed: str) -> bool:
-    spoken = spoken.rstrip(":.!?。！？").strip().casefold()
-    displayed = displayed.rstrip(":.!?。！？").strip().casefold()
+    spoken = _displayed_text(spoken)
+    displayed = _displayed_text(displayed)
     if spoken == displayed:
         return True
     displayed_terms = _meaningful_terms(displayed)
@@ -127,6 +128,19 @@ def _same_displayed_meaning(spoken: str, displayed: str) -> bool:
         displayed,
         minimum=min(2, len(displayed_terms)),
     )
+
+
+def _displayed_text(text: str) -> str:
+    return text.rstrip(":.!?。！？").strip().casefold()
+
+
+def _with_sentence_terminal(text: str, language: str) -> str:
+    value = text.strip()
+    if not value:
+        return value
+    if value.endswith((".", "。", "!", "！", "?", "？")):
+        return value
+    return value + ("。" if language in {"ja", "zh"} else ".")
 
 
 def _normalize_generated_language(value: str, request: JobSpec) -> str:
@@ -464,7 +478,7 @@ class SummaryVisualPlanner:
     def guidance(request: JobSpec, strategy: PromptStrategy) -> str:
         distribution = strategy.distribution
         title_limit = f"at most {distribution.title_limit + 4}"
-        caption_limit = f"at most {distribution.caption_limit * 2}"
+        caption_limit = f"at most {SUMMARY_TEXT_WORD_LIMIT}"
         overview_title = SUMMARY_OVERVIEW_TITLES[request.language]
         recap_title = SUMMARY_RECAP_TITLES[request.language]
         return (
@@ -484,7 +498,9 @@ class SummaryVisualPlanner:
             "all bullets use one left-aligned text column. "
             "Each bullet is a complete, human-readable idea, normally 5-12 words. "
             f"Scene 2 uses the exact localized header {recap_title!r}, "
-            "with one prominent sentence and minimal supporting text."
+            "with one concise attention question above the exact highest-ranked idea as its answer. "
+            "Show the question as the highlighted line and the answer as the main caption. Keep the "
+            f"intro, question, answer, and every bullet at no more than {SUMMARY_TEXT_WORD_LIMIT} words."
         )
 
 
@@ -502,7 +518,9 @@ class SummaryNarrationGenerator:
             "editorial narration. Scene 1 narration must contain exactly four sentences in visual "
             "order: the introductory subtitle first, then each bullet sentence. The narration intro "
             'must preserve the complete meaning of "In summary, there are three important ideas to '
-            'remember." and use the same language and meaning as the displayed introductory subtitle.'
+            'remember." and use the same language and meaning as the displayed introductory subtitle. '
+            "Scene 2 narration must contain exactly two sentences in visual order: the attention "
+            "question, then the highest-ranked takeaway as the answer."
         )
 
     @staticmethod
@@ -794,6 +812,12 @@ class KeyTakeawayExtractor(PromptTask[KeyTakeawayResult]):
                 raise ValueError(f"Key takeaway {idea.rank} has no supporting evidence")
             if not idea.title.strip() or not idea.explanation.strip() or not idea.highlight.strip():
                 raise ValueError(f"Key takeaway {idea.rank} is incomplete")
+            highlight_words = len(idea.highlight.split())
+            if highlight_words > SUMMARY_TEXT_WORD_LIMIT:
+                raise ValueError(
+                    f"Key takeaway {idea.rank} highlight exceeds the word limit: "
+                    f"{highlight_words} words (maximum {SUMMARY_TEXT_WORD_LIMIT})"
+                )
             self._validate_visible_text(idea.title, f"takeaway {idea.rank} title")
             self._validate_visible_text(idea.highlight, f"takeaway {idea.rank} highlight")
             self._validate_visible_text(idea.explanation, f"takeaway {idea.rank} explanation")
@@ -902,9 +926,6 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
                     repaired = True
         if len(result.scenes) == 2:
             recap = result.scenes[1]
-            if recap.intro:
-                recap.intro = ""
-                repaired = True
             if recap.title.strip() != recap_title:
                 recap.title = recap_title
                 repaired = True
@@ -912,22 +933,19 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
             if strongest and recap.highlight.strip() != strongest:
                 recap.highlight = strongest
                 repaired = True
-            if strongest and len(recap.caption.split()) > self.strategy.distribution.caption_limit * 2:
+            if strongest and _displayed_text(recap.caption) != _displayed_text(strongest):
                 recap.caption = strongest
                 repaired = True
-            if strongest and not _supports(
-                recap.caption,
-                strongest,
-                minimum=1,
-            ):
-                recap.caption = strongest
-                repaired = True
-            if strongest and not _supports(
-                recap.narration,
-                strongest,
-                minimum=1,
-            ):
-                recap.narration = strongest
+            if strongest and recap.intro.strip():
+                canonical_recap_narration = " ".join(
+                    (
+                        _with_sentence_terminal(recap.intro, self.request.language),
+                        _with_sentence_terminal(strongest, self.request.language),
+                    )
+                )
+                if recap.narration != canonical_recap_narration:
+                    recap.narration = canonical_recap_narration
+                    repaired = True
                 repaired = True
             recap.takeaway_rank = 1 if strongest else None
             recap.evidence_gap = strongest is None
@@ -967,8 +985,10 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
             overview.highlight = overview_title
         if recap.title.strip() != recap_title:
             recap.title = recap_title
-        if recap.intro:
-            recap.intro = ""
+        if not recap.intro.strip():
+            raise ValueError("One-line recap has no attention question")
+        if len(split_sentences(recap.intro)) != 1 or not recap.intro.rstrip().endswith(("?", "？")):
+            raise ValueError("One-line recap intro must be exactly one question")
         expected_bullets = [
             ideas_by_rank[rank].highlight.strip()
             for rank in range(1, len(ideas_by_rank) + 1)
@@ -1003,12 +1023,20 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
             raise ValueError("One-line recap must contain exactly one concise sentence")
         if not recap.narration.strip():
             raise ValueError("Summary scene 2 has empty narration")
-        recap_caption_words = len(recap.caption.split())
-        recap_caption_limit = distribution.caption_limit * 2
-        if recap_caption_words > recap_caption_limit:
+        recap_narration = split_sentences(recap.narration)
+        if len(recap_narration) != 2 or any(
+            spoken.rstrip(":.!?。！？").strip().casefold()
+            != displayed.rstrip(":.!?。！？").strip().casefold()
+            for spoken, displayed in zip(recap_narration, (recap.intro, recap.caption))
+        ):
             raise ValueError(
-                f"Summary scene 2 caption exceeds the {self.request.distribution_type} word limit: "
-                f"{recap_caption_words} words (maximum {recap_caption_limit})"
+                "One-line recap narration must follow the attention question and answer in visual order"
+            )
+        recap_caption_words = len(recap.caption.split())
+        if recap_caption_words > SUMMARY_TEXT_WORD_LIMIT:
+            raise ValueError(
+                "Summary scene 2 caption exceeds the word limit: "
+                f"{recap_caption_words} words (maximum {SUMMARY_TEXT_WORD_LIMIT})"
             )
         if expected_bullets:
             if recap.takeaway_rank not in (None, 1):
@@ -1016,18 +1044,8 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
             recap.takeaway_rank = 1
             recap.evidence_gap = False
             strongest = ideas_by_rank[1]
-            if not _supports(
-                recap.caption,
-                f"{strongest.title} {strongest.highlight} {strongest.explanation}",
-                minimum=1,
-            ):
-                raise ValueError("One-line recap does not reflect the highest-ranked supported takeaway")
-            if not _supports(
-                recap.narration,
-                f"{strongest.title} {strongest.highlight} {strongest.explanation}",
-                minimum=1,
-            ):
-                raise ValueError("One-line recap narration drifts from the highest-ranked supported takeaway")
+            if _displayed_text(recap.caption) != _displayed_text(strongest.highlight):
+                raise ValueError("One-line recap answer must be the highest-ranked takeaway")
             recap.highlight = strongest.highlight
         else:
             recap.takeaway_rank = None
@@ -1035,15 +1053,17 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
         overview.takeaway_rank = None
         overview.evidence_gap = len(expected_bullets) < 3
         for scene in result.scenes:
-            caption_limit = distribution.caption_limit * 2
-            visible_bullets = expected_bullets if scene.scene_number == 1 else [scene.caption]
-            caption_words = max((len(item.split()) for item in visible_bullets), default=0)
-            valid_caption = caption_words <= caption_limit
+            visible_items = (
+                [scene.intro, *expected_bullets]
+                if scene.scene_number == 1
+                else [scene.intro, scene.caption]
+            )
+            caption_words = max((len(item.split()) for item in visible_items), default=0)
+            valid_caption = caption_words <= SUMMARY_TEXT_WORD_LIMIT
             if not valid_caption:
                 raise ValueError(
-                    f"Summary scene {scene.scene_number} caption exceeds the "
-                    f"{self.request.distribution_type} word limit: "
-                    f"{caption_words} words (maximum {caption_limit})"
+                    f"Summary scene {scene.scene_number} visible text exceeds the word limit: "
+                    f"{caption_words} words (maximum {SUMMARY_TEXT_WORD_LIMIT})"
                 )
             if scene.scene_number == 1:
                 for bullet_index, bullet in enumerate(expected_bullets, 1):
@@ -1204,12 +1224,15 @@ class SummaryRuntimeRepair(SummarySceneGenerator):
                     )
             else:
                 idea = self._localized_takeaways().get(1)
-                if idea is not None and not _supports(
-                    repaired.narration,
-                    f"{idea.title} {idea.highlight} {idea.explanation}",
-                    minimum=1,
+                expected = [repaired.intro, idea.highlight if idea is not None else repaired.caption]
+                actual = split_sentences(repaired.narration)
+                if len(actual) != 2 or any(
+                    not _same_displayed_meaning(spoken, displayed)
+                    for spoken, displayed in zip(actual, expected)
                 ):
-                    raise ValueError("One-line recap narration drifts from the highest-ranked takeaway")
+                    raise ValueError(
+                        "One-line recap narration must follow the attention question and answer in visual order"
+                    )
 
     def repair(self, result: SummaryPlan, error: ValueError) -> SummaryPlan | None:
         """Keep approved presentation fields while retaining provider-shortened narration."""

@@ -128,7 +128,7 @@ class VideoService:
             if record.status == "succeeded" and cached_result is not None and self._result_is_valid(
                 spec, cached_result
             ):
-                return cached_result
+                return self._with_result_usage(spec, cached_result)
             self.jobs.update(job_id, status="running", attempts=record.attempts + 1, error=None)
             try:
                 result = self._execute(spec)
@@ -136,7 +136,35 @@ class VideoService:
                 self.jobs.update(job_id, status="failed", error=f"{type(error).__name__}: {error}"[:2000])
                 raise
             self.jobs.update(job_id, status="succeeded", result=result)
-            return result
+            return self._with_result_usage(spec, result)
+
+    def _with_result_usage(self, spec: JobSpec, result: dict) -> dict:
+        """Hydrate current result metadata for completed and legacy jobs."""
+        payload = dict(result)
+        usage_key = f"jobs/{spec.job_id}/usage.json"
+        usage = self.store.get_json(usage_key) if self.store.exists(usage_key) else []
+        if not isinstance(usage, list):
+            raise ValueError("Persisted usage metadata must be a list")
+        total_tokens, total_cost = VideoPipeline._usage_totals(usage)
+        models = {
+            record.get("model")
+            for record in usage
+            if isinstance(record, dict) and isinstance(record.get("model"), str) and record["model"]
+        }
+        if len(models) > 1:
+            raise ValueError(f"Persisted usage contains multiple text models: {sorted(models)}")
+        settings = self.settings_for(spec)
+        tts_provider = settings.tts_provider or settings.ai_provider
+        tts_models = {
+            "google": settings.tts_model,
+            "openai": settings.openai_tts_model,
+            "openrouter": settings.openrouter_tts_model,
+        }
+        payload.setdefault("total_tokens", total_tokens)
+        payload.setdefault("actual_text_model", next(iter(models), ""))
+        payload.setdefault("actual_tts_model", tts_models.get(tts_provider, ""))
+        payload.setdefault("total_cost", total_cost)
+        return payload
 
     def _result_is_valid(self, spec: JobSpec, result: dict) -> bool:
         completed = VideoPipeline(spec, self.settings_for(spec), None, None, self.store)
