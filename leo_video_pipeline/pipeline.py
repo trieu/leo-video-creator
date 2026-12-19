@@ -78,6 +78,15 @@ STAGE_ARTIFACTS: dict[str, str] = {
     "assemble": "result.json",
 }
 
+NARRATION_MARKER = STAGE_ARTIFACTS["create_audio"]
+NARRATION_WAV = "audio/narration_full.wav"
+NARRATION_MP3 = "audio/narration_full.mp3"
+RENDER_PREFIX = "render/visual_"
+CLOSING_METADATA = "render/closing.json"
+FINAL_VIDEO = "video.mp4"
+SUBTITLES = "subtitles.ass"
+USAGE = "usage.json"
+
 
 class State(TypedDict, total=False):
     """LangGraph state for one video job."""
@@ -126,13 +135,13 @@ class ArtifactLedger:
             "render_scenes": [
                 "visual_plan.json",
                 "summary_plan.json",
-                "audio/narration.json",
+                NARRATION_MARKER,
             ],
             "assemble": [
                 "render/complete.json",
-                "audio/narration.json",
-                "audio/narration_full.wav",
-                "audio/narration_full.mp3",
+                NARRATION_MARKER,
+                NARRATION_WAV,
+                NARRATION_MP3,
                 *(["inputs/music/" + self.spec.music.name] if self.spec.music else []),
             ],
         }
@@ -148,15 +157,21 @@ class ArtifactLedger:
     def output_keys(self, node: str) -> list[str]:
         marker = self.key(STAGE_ARTIFACTS[node])
         if node == "create_audio":
-            return [marker, self.key("audio/narration_full.wav"), self.key("audio/narration_full.mp3")]
+            return [marker, self.key(NARRATION_WAV), self.key(NARRATION_MP3)]
         if node == "render_scenes":
             try:
                 scenes = self.store.get_json(marker).get("scenes", []) if self.store.exists(marker) else []
+                render_prefix = self.key(RENDER_PREFIX)
+                if not isinstance(scenes, list) or not all(
+                    isinstance(scene, str) and scene.startswith(render_prefix)
+                    for scene in scenes
+                ):
+                    raise ValueError("render marker scenes must be a list of artifact keys")
             except (OSError, ValueError, TypeError):
-                scenes = self.store.list(self.key("render/visual_"))
+                scenes = self.store.list(self.key(RENDER_PREFIX))
             return [marker, *scenes]
         if node == "assemble":
-            return [marker, self.key("video.mp4"), self.key("subtitles.ass"), self.key("usage.json")]
+            return [marker, self.key(FINAL_VIDEO), self.key(SUBTITLES), self.key(USAGE)]
         return [marker]
 
     def record_complete(self, node: str) -> None:
@@ -174,8 +189,12 @@ class ArtifactLedger:
         if not self.store.exists(receipt_key):
             return False
         receipt = self.store.get_json(receipt_key)
+        if not isinstance(receipt, dict):
+            return False
         expected_dependencies = self.dependency_keys(node)
         expected_outputs = receipt.get("outputs", {})
+        if not isinstance(expected_outputs, dict):
+            return False
         return (
             receipt.get("spec") == self.spec_fingerprint()
             and receipt.get("dependencies") == self.fingerprints(expected_dependencies)
@@ -199,7 +218,7 @@ class ArtifactLedger:
                     self.store.sha256(self.key(f"inputs/images/{item.name}")) == item.sha256
                     for item in self.spec.images
                 )
-        except (FileNotFoundError, ValueError, TypeError, KeyError):
+        except (FileNotFoundError, OSError, ValueError, TypeError, KeyError):
             return False
         return True
 
@@ -468,11 +487,11 @@ class VideoPipeline:
                     label=f"{self.spec.job_id}: encode narration MP3",
                 )
                 self.ffmpeg.validate_audio(mp3, narration.duration)
-                self.store.put_file(self.key("audio/narration_full.wav"), narration.path)
-                self.store.put_file(self.key("audio/narration_full.mp3"), mp3)
+                self.store.put_file(self.key(NARRATION_WAV), narration.path)
+                self.store.put_file(self.key(NARRATION_MP3), mp3)
                 break
         self.store.put_json(
-            self.key(self.ARTIFACTS["create_audio"]),
+            self.key(NARRATION_MARKER),
             {
                 "duration": narration.duration,
                 "segments": [
@@ -517,7 +536,7 @@ class VideoPipeline:
         return repaired
 
     def narration(self, wav: Path) -> Narration:
-        data = self.store.get_json(self.key(self.ARTIFACTS["create_audio"]))
+        data = self.store.get_json(self.key(NARRATION_MARKER))
         segments = tuple(
             SegmentAudio(
                 s["segment_id"],
@@ -557,7 +576,7 @@ class VideoPipeline:
             ]
             render_jobs = []
             for i, segment in enumerate(narration.segments, 1):
-                keys.append(self.key(f"render/visual_{i:03d}.mp4"))
+                keys.append(self.key(f"{RENDER_PREFIX}{i:03d}.mp4"))
                 if self.store.exists(keys[-1]):
                     log.info("%s: scene %d/%d already rendered", self.spec.job_id, i, len(narration.segments))
                     continue
@@ -583,13 +602,23 @@ class VideoPipeline:
                 render_jobs.append(render_scene)
             self.ffmpeg.map_concurrent(render_jobs, f"{self.spec.job_id}: scene rendering")
             closing_index = len(narration.segments) + 1
-            closing_meta_key = self.key("render/closing.json")
-            if self.store.exists(closing_meta_key):
-                generated_at = datetime.fromisoformat(self.store.get_json(closing_meta_key)["generated_at"])
-            else:
+            closing_meta_key = self.key(CLOSING_METADATA)
+            closing_key = self.key(f"{RENDER_PREFIX}{closing_index:03d}.mp4")
+            closing_metadata_valid = True
+            try:
+                generated_at = (
+                    datetime.fromisoformat(self.store.get_json(closing_meta_key)["generated_at"])
+                    if self.store.exists(closing_meta_key)
+                    else None
+                )
+            except (KeyError, TypeError, ValueError, OSError):
+                generated_at = None
+                closing_metadata_valid = False
+            if generated_at is None:
                 generated_at = datetime.now(timezone.utc)  # noqa: UP017 - Python 3.10 support
                 self.store.put_json(closing_meta_key, {"generated_at": generated_at.isoformat()})
-            closing_key = self.key(f"render/visual_{closing_index:03d}.mp4")
+                if not closing_metadata_valid:
+                    self.store.delete(closing_key)
             keys.append(closing_key)
             if self.store.exists(closing_key):
                 log.info("%s: closing scene already rendered", self.spec.job_id)
@@ -610,7 +639,7 @@ class VideoPipeline:
         s = self.settings
         with self.workdir() as work:
             (work / "render").mkdir()
-            wav = self.store.get_file(self.key("audio/narration_full.wav"), work / "narration_full.wav")
+            wav = self.store.get_file(self.key(NARRATION_WAV), work / "narration_full.wav")
             narration = self.narration(wav)
             listed = self.store.get_json(self.key(self.ARTIFACTS["render_scenes"]))["scenes"]
             scenes = [self.store.get_file(k, work / "render" / Path(k).name) for k in listed]
@@ -626,10 +655,10 @@ class VideoPipeline:
                 scenes, subtitles, wav, narration.duration, work / "video.mp4", music
             )
             actual = self.ffmpeg.validate_video(video, narration.duration)
-            self.store.put_file(self.key("video.mp4"), video)
-            self.store.put_file(self.key("subtitles.ass"), subtitles)
+            self.store.put_file(self.key(FINAL_VIDEO), video)
+            self.store.put_file(self.key(SUBTITLES), subtitles)
         usage = [u for k in self.store.list(self.key("usage/")) for u in self.store.get_json(k)]
-        self.store.put_json(self.key("usage.json"), usage)
+        self.store.put_json(self.key(USAGE), usage)
         editorial = self.load("write_narration", NarrationPlan)
         summary = self.load("generate_summary", SummaryPlan)
         editorial_segments = len(editorial.segments)
@@ -637,8 +666,8 @@ class VideoPipeline:
         self.store.put_json(
             self.key(self.ARTIFACTS["assemble"]),
             {
-                "video": self.key("video.mp4"),
-                "voiceover": self.key("audio/narration_full.mp3"),
+                "video": self.key(FINAL_VIDEO),
+                "voiceover": self.key(NARRATION_MP3),
                 "segments": len(narration.segments),
                 "editorial_segments": editorial_segments,
                 "editorial_content_segments": max(0, editorial_segments - 1),
@@ -651,8 +680,8 @@ class VideoPipeline:
             },
         )
 
-    def _node(self, name: str) -> Callable[..., State]:
-        def node(*, state: State) -> State:
+    def _node(self, name: str) -> Callable[[State], State]:
+        def node(state: State) -> State:
             del state
             index = list(self.ARTIFACTS).index(name) + 1
             total = len(self.ARTIFACTS)
@@ -694,9 +723,13 @@ class VideoPipeline:
         return graph.compile(checkpointer=checkpointer)
 
     def _can_resume(self, next_nodes: tuple[str, ...], finished: list[str]) -> bool:
-        if not next_nodes or not all(self.done(node) for node in finished):
-            return False
         names = list(self.ARTIFACTS)
+        if (
+            not next_nodes
+            or any(node not in names for node in finished)
+            or not all(self.done(node) for node in finished)
+        ):
+            return False
         next_node = next_nodes[0]
         if next_node not in names:
             return False

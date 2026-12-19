@@ -67,6 +67,25 @@ def test_ledger_recovers_render_outputs_when_marker_is_corrupt(pipeline_factory)
     assert pipeline.output_keys("render_scenes") == [marker, visual]
 
 
+def test_ledger_rejects_non_mapping_receipts_and_invalid_scene_lists(
+    pipeline_factory,
+):
+    pipeline, _ = pipeline_factory()
+    receipt_key = pipeline.receipt_key("enrich_content")
+    pipeline.store.put_json(receipt_key, [])
+    assert not pipeline.receipts_match("enrich_content")
+    pipeline.store.put_json(receipt_key, {"outputs": []})
+    assert not pipeline.receipts_match("enrich_content")
+
+    marker = pipeline.key(pipeline.ARTIFACTS["render_scenes"])
+    visual = pipeline.key("render/visual_001.mp4")
+    pipeline.store.put_json(marker, {"scenes": "not-a-list"})
+    pipeline.store.put_bytes(visual, b"video")
+    assert pipeline.output_keys("render_scenes") == [marker, visual]
+    pipeline.store.put_json(marker, {"scenes": ["jobs/another-job/video.mp4"]})
+    assert pipeline.output_keys("render_scenes") == [marker, visual]
+
+
 def test_ledger_proxies_and_malformed_receipts_are_safe(pipeline_factory):
     pipeline, _ = pipeline_factory()
     artifact_key = pipeline.key("probe")
@@ -256,6 +275,47 @@ def test_render_scenes_reuses_existing_closing_metadata_and_video(
     pipeline_module.SceneRenderer.return_value.render_closing.assert_not_called()
 
 
+def test_render_scenes_regenerates_corrupt_closing_metadata(
+    pipeline_factory, monkeypatch, tmp_path
+):
+    pipeline, ffmpeg = pipeline_factory()
+    table = responses()
+    visuals = table[VisualPlan]
+    narration = narration_with_durations(Path("narration.wav"), [1.0])
+    monkeypatch.setattr(
+        pipeline,
+        "presentation_plans",
+        Mock(return_value=(table[pipeline_module.NarrationPlan], visuals)),
+    )
+    monkeypatch.setattr(pipeline, "narration", Mock(return_value=narration))
+    monkeypatch.setattr(pipeline, "images", Mock(return_value=[]))
+    put_stage(pipeline, "analyze_images", table[VisionResult])
+    pipeline.store.put_json(pipeline.key("render/closing.json"), {"invalid": True})
+    for index in range(1, 3):
+        pipeline.store.put_bytes(
+            pipeline.key(f"render/visual_{index:03d}.mp4"),
+            f"scene-{index}".encode(),
+        )
+    monkeypatch.setattr(pipeline_module, "FontProvider", Mock())
+    monkeypatch.setattr(pipeline_module, "FrameComposer", Mock())
+    renderer = Mock()
+    closing_path = tmp_path / "closing.mp4"
+
+    def render_closing(*args):
+        closing_path.write_bytes(b"closing")
+        return closing_path
+
+    renderer.return_value.render_closing.side_effect = render_closing
+    monkeypatch.setattr(pipeline_module, "SceneRenderer", renderer)
+    ffmpeg.map_concurrent.side_effect = lambda jobs, label: []
+
+    pipeline.render_scenes()
+
+    closing = pipeline.store.get_json(pipeline.key("render/closing.json"))
+    assert "generated_at" in closing
+    pipeline_module.SceneRenderer.return_value.render_closing.assert_called_once()
+
+
 def test_assemble_rejects_tampered_stored_music(pipeline_factory):
     original = b"music"
     pipeline, _ = pipeline_factory(
@@ -348,6 +408,7 @@ def test_resume_rules_require_known_next_node_and_completed_prefix(
     assert not pipeline._can_resume((), [])
     assert not pipeline._can_resume(("verify_content",), ["analyze_images"])
     assert not pipeline._can_resume(("unknown",), ["analyze_images"])
+    assert not pipeline._can_resume(("verify_content",), ["unknown"])
     assert not pipeline._can_resume(("verify_content",), [])
     assert pipeline._can_resume(
         ("verify_content",),
