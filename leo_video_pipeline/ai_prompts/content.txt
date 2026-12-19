@@ -6,6 +6,7 @@ Objective: $objective
 Content strategy: $content_strategy
 Distribution strategy: $distribution_strategy
 Image evidence: $vision
+Closing presentation metadata (context only, not source evidence): $presentation_metadata
 The output brief must be written in $language_name, except exact proper names and quotations
 that must remain identifiable. Image OCR may preserve its exact source language as evidence, but
 it must be translated or explained for the final audience; never feed it verbatim into narration.
@@ -14,3 +15,5 @@ to have checked a URL or consulted a source unless its contents are supplied. Pu
 verified_facts, qualify attributed claims in key_messages, put inferences in interpretations, and
 record missing or conflicting evidence in missing_evidence. Do not fabricate statistics, citations,
 quotations, claims, chronology, or source context. If evidence is insufficient, narrow the brief.
+Make the narrative specific, original, and audience-meaningful, and ensure it can naturally lead to
+the configured closing title and call to action. Do not quote or duplicate those closing fields.

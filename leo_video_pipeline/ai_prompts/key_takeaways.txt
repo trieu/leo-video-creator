@@ -1,7 +1,7 @@
 Analyze the COMPLETE supplied source evidence for a $content_label.
 Select the ideas that are central to BOTH the approved content brief and the final editorial narration.
 Ignore incidental facts, OCR labels, and image details that never affect the approved story.
-Extract exactly three distinct key ideas only when the evidence supports three. Rank them:
+Extract exactly three distinct key ideas and rank them:
 1. Most Important Insight: the central concept, finding, or message.
 2. Second Key Insight: another important, non-overlapping supporting idea, relationship, or finding.
 3. Third Key Insight: the most valuable additional lesson, implication, or actionable takeaway.
@@ -10,8 +10,9 @@ Evaluate the entire source context, including the full content brief, all image 
 primary narration. Preserve important facts, numbers, terminology, periods, units, denominators, and
 attribution. Never introduce unsupported conclusions, causality, statistics, quotations, or
 interpretations. Treat supplied user notes and OCR as evidence supplied by the user, not independent
-verification. If fewer than three distinct ideas are supported, return only supported ideas and write
-specific evidence gaps instead of fabricating the remainder.
+verification. The configured video language applies to every generated field. If the complete evidence cannot
+support three distinct ideas, return a validation failure rather
+than fabricating the remainder or repeating an idea in different words.
 Language: write every field in fluent $language_name. Translate English prose into natural local
 wording, but keep established technical terms, product names, report titles, and concise source
 terminology when they are clearer to human readers. Each highlight must be a complete, self-contained
@@ -22,6 +23,7 @@ User source notes: $source_notes
 Full content brief: $content
 Complete image evidence: $vision
 Primary editorial narration: $narration
+Closing presentation metadata (context only, not source evidence): $presentation_metadata
 For each idea:
 - title names the supported idea in the internal evidence result;
 - highlight is the exact complete thought later shown as its Key Takeaways bullet;
@@ -30,3 +32,5 @@ For each idea:
 - title, highlight, and explanation must describe the same idea without changing its scope.
 Label attributed source claims and interpretations explicitly. Do not cite the generated narration as
 a substitute for source evidence, and do not create an idea that the editorial narration does not discuss.
+Select ideas that naturally support the configured closing title and call to action, without quoting
+or duplicating either field.

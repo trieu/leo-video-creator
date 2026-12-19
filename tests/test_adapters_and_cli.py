@@ -36,7 +36,58 @@ def test_gemini_adapter(tmp_path):
     result, usage = GoogleLLM(client, "m").generate(
         "p", VisionResult, images=[tmp_path / "a.jpg"], media="HIGH", thinking="MEDIUM", label="vision")
     assert result.image_facts[0].i == 0 and usage["node"] == "vision"
+    assert usage["cost"] is None
     assert len(seen["contents"]) == 2 and seen["model"] == "m"
+
+
+def test_gemini_adapter_estimates_cost_from_usage_metadata():
+    meta = SimpleNamespace(
+        prompt_token_count=3480,
+        candidates_token_count=778,
+        thoughts_token_count=None,
+        total_token_count=4258,
+    )
+    client = SimpleNamespace(
+        models=SimpleNamespace(
+            generate_content=lambda **_: SimpleNamespace(
+                parsed=None,
+                text=responses()[VisionResult].model_dump_json(),
+                usage_metadata=meta,
+            )
+        )
+    )
+    _, usage = GoogleLLM(client, "gemini-3.5-flash-lite").generate(
+        "p", VisionResult, label="audio_first_narration"
+    )
+    assert usage["prompt_tokens"] == 3480
+    assert usage["output_tokens"] == 778
+    assert usage["total_tokens"] == 4258
+    assert usage["cost"] == 0.002989
+
+
+def test_gemini_adapter_includes_thought_tokens_and_handles_unknown_model():
+    meta = SimpleNamespace(
+        prompt_token_count=1000,
+        candidates_token_count=500,
+        thoughts_token_count=200,
+        total_token_count=1700,
+    )
+    client = SimpleNamespace(
+        models=SimpleNamespace(
+            generate_content=lambda **_: SimpleNamespace(
+                parsed=None,
+                text=responses()[VisionResult].model_dump_json(),
+                usage_metadata=meta,
+            )
+        )
+    )
+    _, usage = GoogleLLM(client, "publishers/google/models/gemini-3.5-flash-lite-001").generate(
+        "p", VisionResult
+    )
+    assert usage["cost"] == 0.00205
+
+    _, unknown_usage = GoogleLLM(client, "custom-unpriced-model").generate("p", VisionResult)
+    assert unknown_usage["cost"] is None
 
 
 def test_gemini_api_key_adapter(monkeypatch):

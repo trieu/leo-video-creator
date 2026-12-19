@@ -21,6 +21,11 @@ google-cloud-texttospeech>=2.29.0
 # ==========================================
 google-api-core>=2.25.0
 
+# Google API Python client library for Google's discovery based APIs
+google-api-python-client>=2.160.0
+google-auth-oauthlib>=1.2.1
+google-auth-httplib2>=0.2.0
+
 # ==========================================
 # Data Validation & Configuration
 # ==========================================

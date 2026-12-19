@@ -285,7 +285,7 @@ class Typography:
             if size == min_size:
                 break
             size = max(min_size, size - 2)
-        raise ValueError("Closing scene text cannot fit the safe area; shorten the final title or call to action")
+        raise ValueError("Scene text cannot fit the safe area; shorten the title or caption")
 
     def card_layout(
         self,
@@ -295,11 +295,19 @@ class Typography:
         available_height: int,
         unit: int,
     ) -> CardLayout:
-        specs = (
+        raw_specs = (
             (scene.highlight, 0.032, True, (255, 210, 110, 255)),
             (scene.title, 0.048, True, "white"),
             (scene.caption, 0.028, False, (205, 215, 225, 255)),
         )
+        specs = []
+        seen: set[str] = set()
+        for spec in raw_specs:
+            key = spec[0].strip().rstrip(".!?。！？").casefold()
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            specs.append(spec)
         scale = 1.0
         while True:
             blocks = []
@@ -494,8 +502,10 @@ class FrameComposer:
     def card_overlay(self, scene: VisualScene) -> Image.Image:
         caption_lines = [line.strip() for line in scene.caption.splitlines() if line.strip()]
         bullet_count = sum(line[:1] in {"•", "-", "*"} for line in caption_lines)
-        if 1 <= bullet_count <= 3 and all(
-            line[:1] in {"•", "-", "*"} for line in caption_lines[:bullet_count]
+        if (
+            bullet_count == 3
+            and len(caption_lines) == 4
+            and caption_lines[0][:1] not in {"•", "-", "*"}
         ):
             return self.summary_overview_overlay(scene)
 
@@ -518,39 +528,72 @@ class FrameComposer:
         return overlay
 
     def summary_overview_overlay(self, scene: VisualScene) -> Image.Image:
-        """Render the summary overview as one header and distinct supported bullet rows."""
+        """Render a title, introductory sentence, and exactly three bullet rows."""
         w, h = self.size
         unit = min(h, w * 16 // 9)
         margin = int(w * 0.10)
         overlay = Image.new("RGBA", self.size, (0, 0, 0, 0))
         draw = ImageDraw.Draw(overlay)
-        bullets = [
-            line.strip()[1:].strip()
-            for line in scene.caption.splitlines()
-            if line.strip()[:1] in {"•", "-", "*"}
-        ]
-        if not 1 <= len(bullets) <= 3:
-            raise ValueError("Key Takeaways overview requires one to three bullets")
-        evidence_note = " ".join(
-            line.strip()
-            for line in scene.caption.splitlines()
-            if line.strip() and line.lstrip()[:1] not in {"•", "-", "*"}
-        )
+        lines = [line.strip() for line in scene.caption.splitlines() if line.strip()]
+        bullets = [line[1:].strip() for line in lines if line[:1] in {"•", "-", "*"}]
+        non_bullets = [line for line in lines if line[:1] not in {"•", "-", "*"}]
+        if len(bullets) != 3:
+            raise ValueError("Key Takeaways overview requires exactly three bullets")
+        if len(non_bullets) != 1 or lines[0] != non_bullets[0]:
+            raise ValueError("Key Takeaways overview requires one intro before the bullets")
+        intro = non_bullets[0]
 
-        header_font = self.fonts.get(max(18, int(unit * 0.050)))
-        header_y = int(h * 0.12)
-        header_width = draw.textlength(scene.title, font=header_font)
-        draw.text(
-            ((w - int(header_width)) // 2, header_y),
+        header_lines, header_font = self.typography.fit_lines(
+            draw,
             scene.title,
-            font=header_font,
-            fill="white",
-            stroke_width=2,
-            stroke_fill=(0, 0, 0, 180),
+            w - 2 * margin,
+            2,
+            int(h * 0.09),
+            max(18, int(unit * 0.050)),
+            16,
+            bold=True,
+            leading=1.1,
         )
+        header_y = int(h * 0.12)
+        for line in header_lines:
+            header_width = draw.textlength(line, font=header_font)
+            draw.text(
+                ((w - int(header_width)) // 2, header_y),
+                line,
+                font=header_font,
+                fill="white",
+                stroke_width=2,
+                stroke_fill=(0, 0, 0, 180),
+            )
+            header_y += int(header_font.size * 1.1)
 
-        row_top = int(h * 0.25)
-        available_height = int(h * (0.24 if evidence_note else 0.34))
+        intro_top = int(h * 0.22)
+        intro_lines, intro_font = self.typography.fit_lines(
+            draw,
+            intro,
+            w - 2 * margin,
+            2,
+            int(h * 0.085),
+            max(12, int(unit * 0.024)),
+            10,
+            bold=False,
+            leading=1.2,
+        )
+        intro_bottom = intro_top + self._block(
+            draw,
+            intro_lines,
+            intro_font,
+            margin,
+            intro_top,
+            (210, 220, 230, 255),
+            leading=1.2,
+        ) - intro_top
+
+        row_top = max(int(h * 0.33), intro_bottom + int(h * 0.025))
+        row_bottom = int(h * 0.64)
+        available_height = row_bottom - row_top
+        if available_height <= 0:
+            raise ValueError("Key Takeaways intro and bullets do not fit the safe area")
         row_height = available_height // len(bullets)
         bullet_size = max(4, int(unit * 0.009))
         text_x = margin + bullet_size * 4
@@ -562,7 +605,7 @@ class FrameComposer:
                 text,
                 max_width,
                 2,
-                row_height - int(unit * 0.02),
+                row_height - int(unit * 0.012),
                 max(13, int(unit * 0.027)),
                 12,
                 bold=False,
@@ -586,22 +629,6 @@ class FrameComposer:
                 y,
                 (235, 240, 245, 255),
                 leading=1.25,
-            )
-        if evidence_note:
-            note_font = self.fonts.get(max(9, int(unit * 0.019)))
-            note_lines = wrap(
-                evidence_note,
-                w - 2 * margin,
-                lambda value: draw.textlength(value, font=note_font),
-            )
-            self._block(
-                draw,
-                note_lines,
-                note_font,
-                margin,
-                int(h * 0.56),
-                (235, 198, 116, 255),
-                leading=1.2,
             )
         return overlay
 

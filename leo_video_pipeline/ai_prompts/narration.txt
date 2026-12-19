@@ -14,6 +14,7 @@ Hook: $hook_guidance$opening
 Content brief: $content
 Image evidence for segment assignment: $vision
 Source notes (context and constraints, not independent verification): $source_notes
+Closing presentation metadata (context only, not source evidence): $presentation_metadata
 $segment_instruction These $minimum_segments-$maximum_segments editorial
 limits include the opening hook and detail segments, but exclude the two generated summary scenes
 and the separately rendered closing card. Each editorial segment should normally take
@@ -24,3 +25,5 @@ element into the script. The narration must stand alone with eyes closed and mus
 Use only claims supported by the content brief; retain attribution and uncertainty for source claims.
 Do not present interpretations as verified facts or fill evidence gaps with invented details.
 Choose 1-3 emphasis_words per segment that occur verbatim in its narration.
+Make every segment concrete, creative, and meaningful. The complete arc must naturally lead to the
+configured closing title and call to action without contradicting, quoting, or duplicating them.

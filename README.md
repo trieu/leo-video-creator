@@ -121,11 +121,11 @@ Unchanged Final Scene
   closing CTA card.
 - Binds every narration segment to a `source_image_index`, so audio, subtitles, and visuals explain
   the same evidence.
-- Extracts the three highest-value ideas from the complete content brief and evidence inventory.
-  If the source supports fewer than three distinct ideas, the summary records the evidence gap
-  instead of inventing a takeaway.
+- Extracts exactly three highest-value ideas from the complete content brief and evidence inventory,
+  and rejects the summary rather than inventing unsupported takeaways.
 - Returns explicit `editorial_segments`, `editorial_content_segments`, `summary_segments`,
-  opening/closing counts, `rendered_scenes`, and total duration.
+  opening/closing counts, `rendered_scenes`, total duration, recorded token total, actual text/TTS
+  model IDs, and total recorded model cost. Cost is `null` when provider cost data is incomplete.
 
 ### Language-safe narration
 

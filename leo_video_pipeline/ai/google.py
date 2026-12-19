@@ -7,6 +7,40 @@ _SUPPORTED_IMAGES = frozenset({
     "image/avif", "image/bmp", "image/jpeg", "image/png", "image/tiff", "image/webp",
 })
 
+# USD per 1M tokens: (input_rate, output_rate)
+_GEMINI_PRICING_PER_MILLION: dict[str, tuple[float, float]] = {
+    "gemini-3.5-flash-lite": (0.30, 2.50),
+    "gemini-3.1-flash-lite": (0.25, 1.50),
+    "gemini-3-flash-preview": (0.50, 3.00),
+    "gemini-2.5-flash-lite": (0.10, 0.40),
+    "gemini-2.5-flash": (0.30, 2.50),
+    "gemini-2.5-pro": (1.25, 10.00),
+    "gemini-2.0-flash-lite": (0.075, 0.30),
+    "gemini-2.0-flash": (0.10, 0.40),
+}
+
+
+def _estimate_cost(
+    model: str,
+    prompt_tokens: int | None,
+    output_tokens: int | None,
+    thought_tokens: int | None,
+) -> float | None:
+    if prompt_tokens is None and output_tokens is None and thought_tokens is None:
+        return None
+    normalized = model.rsplit("/", 1)[-1].strip().lower()
+    rates = _GEMINI_PRICING_PER_MILLION.get(normalized)
+    if rates is None:
+        for prefix in sorted(_GEMINI_PRICING_PER_MILLION, key=len, reverse=True):
+            if normalized.startswith(f"{prefix}-"):
+                rates = _GEMINI_PRICING_PER_MILLION[prefix]
+                break
+    if rates is None:
+        return None
+    input_rate, output_rate = rates
+    billable_output = (output_tokens or 0) + (thought_tokens or 0)
+    return round(((prompt_tokens or 0) * input_rate + billable_output * output_rate) / 1_000_000, 8)
+
 
 def _require_project(settings) -> str:
     if not settings.project_id:
@@ -79,12 +113,18 @@ class GoogleLLM(LLMProvider):
             raise
         parsed = getattr(response, "parsed", None)
         meta = getattr(response, "usage_metadata", None)
+        prompt_tokens = getattr(meta, "prompt_token_count", None)
+        output_tokens = getattr(meta, "candidates_token_count", None)
+        thought_tokens = getattr(meta, "thoughts_token_count", None)
+        total_tokens = getattr(meta, "total_token_count", None)
         return LLMResponse(
             parsed if parsed is not None else (response.text or "{}"),
-            prompt_tokens=getattr(meta, "prompt_token_count", None),
-            output_tokens=getattr(meta, "candidates_token_count", None),
-            thought_tokens=getattr(meta, "thoughts_token_count", None),
-            total_tokens=getattr(meta, "total_token_count", None))
+            prompt_tokens=prompt_tokens,
+            output_tokens=output_tokens,
+            thought_tokens=thought_tokens,
+            total_tokens=total_tokens,
+            cost=_estimate_cost(self.model, prompt_tokens, output_tokens, thought_tokens),
+        )
 
 
 class GoogleTTS(TTSProvider):

@@ -141,63 +141,140 @@ def test_analyze_images_without_assets_records_one_empty_request(
     assert asked[0][2] == 0
 
 
-def test_create_audio_repairs_one_runtime_conflict(
+def test_create_audio_preserves_long_summary_narration_without_repair(
     pipeline_factory, monkeypatch
 ):
     pipeline, ffmpeg = pipeline_factory(distribution_type="short_form")
     editorial = responses()
     put_stage(pipeline, "write_narration", editorial[pipeline_module.NarrationPlan])
     put_stage(pipeline, "generate_summary", editorial[SummaryPlan])
-    builds = iter(([1.0, 1.0, 1.0, 9.0], [1.0, 1.0, 1.0, 7.0]))
-    repaired = editorial[SummaryPlan]
 
     def build(self, plan, spec, work):
         path = work / "narration_full.wav"
         path.write_bytes(b"wav")
-        return narration_with_durations(path, next(builds))
+        return narration_with_durations(path, [1.0, 1.0, 1.0, 21.2, 5.0])
 
     def encode(args, label):
         Path(args[-1]).write_bytes(b"mp3")
 
-    repair = Mock(return_value=repaired)
+    repair = Mock()
+    fallback = Mock()
     monkeypatch.setattr(pipeline_module.NarrationBuilder, "build", build)
     monkeypatch.setattr(pipeline, "_repair_summary_runtime", repair)
+    monkeypatch.setattr(pipeline, "_deterministic_summary_fallback", fallback)
     ffmpeg.run.side_effect = encode
 
     pipeline.create_audio()
 
-    repair.assert_called_once()
+    repair.assert_not_called()
+    fallback.assert_not_called()
     assert pipeline.store.exists(pipeline.key("audio/narration_full.wav"))
     assert pipeline.store.exists(pipeline.key("audio/narration_full.mp3"))
     marker = pipeline.store.get_json(pipeline.key("audio/narration.json"))
-    assert [item["duration"] for item in marker["segments"]] == [1.0, 1.0, 1.0, 7.0]
+    assert [item["duration"] for item in marker["segments"]] == [1.0, 1.0, 1.0, 21.2, 5.0]
 
 
-def test_create_audio_rejects_conflict_that_remains_after_repair(
-    pipeline_factory, monkeypatch
+def test_deterministic_summary_fallback_handles_evidence_gap(
+    pipeline_factory,
 ):
     pipeline, _ = pipeline_factory(distribution_type="short_form")
     table = responses()
     put_stage(pipeline, "write_narration", table[pipeline_module.NarrationPlan])
-    put_stage(pipeline, "generate_summary", table[SummaryPlan])
+    put_stage(pipeline, "verify_content", table[ContentResult])
+    put_stage(pipeline, "extract_takeaways", KeyTakeawayResult(
+        ideas=[],
+        evidence_gaps=["The supplied material supports no distinct takeaway."],
+    ))
+    summary = table[SummaryPlan].model_copy(deep=True)
 
-    def build(self, plan, spec, work):
-        path = work / "narration_full.wav"
-        path.write_bytes(b"wav")
-        return narration_with_durations(path, [1.0, 1.0, 1.0, 9.0])
+    with pytest.raises(RuntimeError, match="exactly three supported takeaways"):
+        pipeline._deterministic_summary_fallback(summary, [(1, 9.5, 8.0)])
 
-    monkeypatch.setattr(pipeline_module.NarrationBuilder, "build", build)
-    monkeypatch.setattr(
-        pipeline,
-        "_repair_summary_runtime",
-        Mock(return_value=table[SummaryPlan]),
+
+def test_deterministic_summary_fallback_bounds_scene_one_word_count(
+    pipeline_factory,
+):
+    pipeline, _ = pipeline_factory(distribution_type="short_form")
+    table = responses()
+    put_stage(pipeline, "write_narration", table[pipeline_module.NarrationPlan])
+    put_stage(pipeline, "verify_content", table[ContentResult])
+    put_stage(pipeline, "extract_takeaways", table[KeyTakeawayResult])
+    summary = table[SummaryPlan].model_copy(deep=True)
+
+    repaired = pipeline._deterministic_summary_fallback(
+        summary,
+        [(1, 12.3, 8.0)],
     )
 
-    with pytest.raises(
-        RuntimeError,
-        match=r"scene 1 rendered for 9\.0s after runtime repair",
-    ):
-        pipeline.create_audio()
+    narration = repaired.scenes[0].narration
+    assert narration.startswith("In summary, there are three important ideas to remember.")
+    assert "Unified customer context" in narration
+    assert "Shared context" in narration
+    assert "trusted profile" in narration
+    assert len(narration.split(".")) == 5
+
+
+def test_deterministic_summary_fallback_preserves_recap_meaning(
+    pipeline_factory,
+):
+    pipeline, _ = pipeline_factory(distribution_type="short_form")
+    table = responses()
+    put_stage(pipeline, "write_narration", table[pipeline_module.NarrationPlan])
+    put_stage(pipeline, "verify_content", table[ContentResult])
+    put_stage(pipeline, "extract_takeaways", table[KeyTakeawayResult])
+
+    repaired = pipeline._deterministic_summary_fallback(
+        table[SummaryPlan],
+        [(2, 21.2, 8.0)],
+    )
+
+    assert repaired.scenes[1].narration == (
+        "Unified customer context improves decisions."
+    )
+
+
+@pytest.mark.parametrize(
+    "usage,expected_tokens,expected_cost",
+    [
+        (
+            [
+                {
+                    "prompt_tokens": 10,
+                    "output_tokens": 4,
+                    "thought_tokens": 2,
+                    "total_tokens": 16,
+                    "cost": 0.001,
+                },
+                {
+                    "prompt_tokens": 7,
+                    "output_tokens": 3,
+                    "thought_tokens": 1,
+                    "total_tokens": None,
+                    "cost": 0.002,
+                },
+            ],
+            27,
+            0.003,
+        ),
+        (
+            [
+                {"total_tokens": 12, "cost": 0.001},
+                {"total_tokens": 8, "cost": None},
+            ],
+            20,
+            None,
+        ),
+    ],
+)
+def test_usage_totals_are_accurate_and_honest(
+    usage,
+    expected_tokens,
+    expected_cost,
+):
+    assert pipeline_module.VideoPipeline._usage_totals(usage) == (
+        expected_tokens,
+        expected_cost,
+    )
 
 
 def test_runtime_repair_persists_summary_and_refreshes_receipt(

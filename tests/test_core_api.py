@@ -175,6 +175,10 @@ def test_creator_delivers_artifacts_and_returns_resolved_paths(tmp_path, env, mo
     assert delivered.voiceover == str(output.resolve().with_name("narration_full.mp3"))
     assert output.read_bytes() == b"video"
     assert Path(delivered.voiceover).read_bytes() == b"voice"
+    assert delivered.total_tokens == 0
+    assert delivered.actual_text_model == ""
+    assert delivered.actual_tts_model == ""
+    assert delivered.total_cost is None
 
 
 def test_open_creator_applies_settings_overrides_before_composition(monkeypatch):

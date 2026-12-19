@@ -670,6 +670,34 @@ def test_source_claims_keep_attribution_through_narration(request_factory):
     assert "https://example.com/report" in brief
 
 
+def test_generation_prompts_share_closing_metadata_as_presentation_context(request_factory):
+    request = request_factory()
+    table = responses()
+    prompts = [
+        ContentPrompt(request, Settings(), table[VisionResult]).render(),
+        ContentVerificationPrompt(
+            request,
+            Settings(),
+            table[ContentResult],
+            table[VisionResult],
+        ).render(),
+        NarrationPrompt(request, Settings(), table[ContentResult]).render(),
+        VisualPlanPrompt(
+            request,
+            Settings(),
+            table[NarrationPlan],
+            table[VisionResult],
+            [_Asset()],
+        ).render(),
+    ]
+
+    for prompt in prompts:
+        assert request.source_metadata.final_title in prompt
+        assert request.source_metadata.call_to_action in prompt
+        assert "context only, not source evidence" in prompt
+        assert "closing" in prompt.casefold()
+
+
 @pytest.mark.parametrize("content_type", ["creative_ad", "promotional", "news_analysis"])
 def test_content_strategy_visual_guidance_respects_renderer_credits(request_factory, content_type):
     request = request_factory(content_type=content_type, distribution_type="short_form")

@@ -1,11 +1,13 @@
 Generate exactly two summary scenes for a $content_label.
 
-Scene 1 is titled with the localized Key Takeaways header from the visual guidance. Its caption
-must contain one bullet per supported ranked takeaway, in importance order, with at most three
-bullets. Copy the ranked idea highlights as concise, distinct, complete thoughts. When fewer than
-three ideas are supported, do not fabricate bullets. Put a concise, explicit explanation of the
-missing evidence in evidence_note instead. Scene 1 narration should connect the supported bullets
-without introducing a new idea.
+Scene 1 is titled with the localized Key Takeaways header from the visual guidance. Its intro must
+be generated in the configured video language as one natural sentence that means: "In summary,
+there are three important ideas to remember." Tailor it to the video context without changing that
+meaning. Its caption must contain exactly three newline-separated
+bullets in ranked importance order. Copy the ranked idea highlights as concise, distinct, complete
+thoughts. Leave evidence_note empty. Scene 1 narration must contain exactly four sentences in this
+order: the intro subtitle, then bullet one, bullet two, and bullet three. This preserves sentence-
+level subtitle synchronization and must not introduce another idea.
 
 Scene 2 is titled with the localized One-line recap header. Its caption and narration must contain
 only the single most important supported insight: ranked takeaway 1. Use one concise sentence for
@@ -25,9 +27,12 @@ $narration_guidance
 Ranked evidence: $takeaways
 Full content brief: $content
 Primary editorial narration (avoid restating it verbatim): $narration
+Closing presentation metadata (context only, not source evidence): $presentation_metadata
 
 Do not duplicate author attribution, contact details, the existing closing CTA, or source images.
 Summary scenes are text-card scenes inserted immediately before the separate unchanged closing
 card.
+The summary must feel like a meaningful culmination of the supplied content and naturally prepare
+the configured closing frame, without contradicting, quoting, or duplicating its title or CTA.
 
 Content-specific ranking guidance: $content_summary

@@ -275,6 +275,24 @@ class VideoJobResult(BaseModel):
     )
     duration: float = Field(ge=0, description="Video duration in seconds.")
     av_delta_seconds: float = Field(description="Audio/video duration difference in seconds.")
+    total_tokens: int = Field(
+        default=0,
+        ge=0,
+        description="Total recorded language-model tokens across all generation attempts.",
+    )
+    actual_text_model: StrictStr = Field(
+        default="",
+        description="Text-model identifier used for this completed job.",
+    )
+    actual_tts_model: StrictStr = Field(
+        default="",
+        description="Text-to-speech model identifier used for this completed job.",
+    )
+    total_cost: float | None = Field(
+        default=None,
+        ge=0,
+        description="Recorded model cost in USD, or null when provider cost data is incomplete.",
+    )
 
 
 class VideoCreator:

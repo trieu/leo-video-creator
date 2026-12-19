@@ -220,6 +220,36 @@ def test_mobile_summary_card_keeps_text_out_of_subtitle_zone():
     assert overlay.getbbox()[3] <= int(settings.height * 0.64)
 
 
+def test_card_layout_does_not_repeat_highlight_as_caption():
+    settings = Settings(width=270, height=480, supersample=1)
+    composer = FrameComposer(settings, FontProvider("en"))
+    scene = VisualScene(
+        segment_id=4,
+        visual_type="text_card",
+        image_index=None,
+        title="One-line recap",
+        caption="Unified customer context improves decisions.",
+        highlight="Unified customer context improves decisions.",
+        motion="static",
+        visual_reason="A one-line recap reinforces the central supported idea.",
+    )
+    draw = ImageDraw.Draw(Image.new("RGB", composer.size))
+
+    blocks, _, _, _ = composer._card_layout(
+        draw,
+        scene,
+        int(settings.width * 0.8),
+        int(settings.height * 0.54),
+        min(settings.height, settings.width * 16 // 9),
+    )
+
+    assert len(blocks) == 2
+    assert sum(
+        " ".join(lines).casefold().rstrip(".") == scene.caption.casefold().rstrip(".")
+        for lines, _, _ in blocks
+    ) == 1
+
+
 def test_key_takeaways_card_renders_three_separate_bullet_rows():
     settings = Settings(width=270, height=480, supersample=1)
     composer = FrameComposer(settings, FontProvider("en"))
@@ -229,6 +259,7 @@ def test_key_takeaways_card_renders_three_separate_bullet_rows():
         image_index=None,
         title="Key Takeaways",
         caption=(
+            "In summary, there are three important ideas to remember.\n"
             "• Unified customer context improves decisions\n"
             "• Shared context supports consistent customer decisions\n"
             "• A trusted profile provides a practical starting point"
@@ -266,9 +297,10 @@ def test_key_takeaways_card_renders_supported_bullets_and_evidence_note():
         image_index=None,
         title="Key Takeaways",
         caption=(
+            "In summary, there are three important ideas to remember.\n"
             "• Unified customer context improves decisions\n"
             "• A trusted profile supports practical action\n"
-            "A distinct third takeaway is not supported by the supplied evidence."
+            "• Consistent context helps every customer interaction"
         ),
         highlight="Key Takeaways",
         motion="static",
@@ -279,6 +311,46 @@ def test_key_takeaways_card_renders_supported_bullets_and_evidence_note():
 
     assert overlay.getbbox() is not None
     assert overlay.getbbox()[3] <= int(settings.height * 0.64)
+
+
+def test_editorial_bullet_card_uses_standard_layout():
+    settings = Settings(width=270, height=480, supersample=1)
+    composer = FrameComposer(settings, FontProvider("en"))
+    scene = VisualScene(
+        segment_id=3,
+        visual_type="text_card",
+        image_index=None,
+        title="Three practical implications",
+        caption="• First supported implication\n• Second supported implication\n• Third supported implication",
+        highlight="Practical implications",
+        motion="static",
+        visual_reason="Editorial context uses a short three-item list.",
+    )
+
+    overlay = composer.card_overlay(scene)
+
+    assert overlay.getbbox() is not None
+    assert overlay.getbbox()[3] <= int(settings.height * 0.64)
+
+
+@pytest.mark.parametrize("bullet_count", [0, 4])
+def test_key_takeaways_card_rejects_invalid_bullet_count(bullet_count):
+    settings = Settings(width=270, height=480, supersample=1)
+    composer = FrameComposer(settings, FontProvider("en"))
+    caption = "\n".join(f"• Bullet {index}" for index in range(1, bullet_count + 1))
+    scene = VisualScene(
+        segment_id=4,
+        visual_type="text_card",
+        image_index=None,
+        title="Key Takeaways",
+        caption=caption,
+        highlight="Key Takeaways",
+        motion="static",
+        visual_reason="Invalid bullet count.",
+    )
+
+    with pytest.raises(ValueError, match="exactly three bullets|one intro"):
+        composer.summary_overview_overlay(scene)
 
 
 def test_card_layout_rejects_unrenderable_text():

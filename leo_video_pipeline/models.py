@@ -7,6 +7,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from .text import bullet_lines
+
 ImageContentType = Literal[
     "infographic",
     "chart",
@@ -87,7 +89,7 @@ class KeyTakeaway(Schema):
 
 
 class KeyTakeawayResult(Schema):
-    """Ranked takeaways plus explicit gaps when three cannot be supported."""
+    """Three ranked takeaways, or an empty result when summaries are disabled."""
     ideas: list[KeyTakeaway] = Field(max_length=3)
     evidence_gaps: list[str]
 
@@ -105,6 +107,7 @@ class SummaryScene(Schema):
     """One of two mobile-first summary scenes."""
     scene_number: int = Field(description="Summary scene number 1 or 2")
     title: str
+    intro: str = Field(description="Localized sentence introducing the three key ideas")
     caption: str
     highlight: str
     visual_prompt: str
@@ -120,8 +123,10 @@ class SummaryScene(Schema):
     def positive_duration(self):
         if self.scene_number not in (1, 2):
             raise ValueError("Summary scene number must be 1 or 2")
-        if self.takeaway_rank is not None and self.takeaway_rank not in (1, 2, 3):
-            raise ValueError("Summary takeaway rank must be 1, 2, or 3")
+        if self.scene_number == 1 and self.takeaway_rank is not None:
+            raise ValueError("Key Takeaways scene cannot carry a takeaway rank")
+        if self.scene_number == 2 and self.takeaway_rank not in (None, 1):
+            raise ValueError("One-line recap can only carry rank 1 or no rank")
         if self.duration <= 0:
             raise ValueError("Summary scene duration must be greater than zero")
         return self
@@ -231,7 +236,11 @@ def summary_narration_plan(
             purpose="recap",
             key_idea=scene.highlight,
             narration=scene.narration,
-            emphasis_words=[scene.highlight] if scene.highlight else [],
+            emphasis_words=(
+                [*bullet_lines(scene.caption)]
+                if scene.scene_number == 1
+                else [scene.highlight] if scene.highlight else []
+            ),
             source_image_index=None,
             duration=scene.duration,
         )
@@ -244,8 +253,8 @@ def summary_narration_plan(
             image_index=None,
             title=scene.title,
             caption=(
-                f"{scene.caption}\n{scene.evidence_note}"
-                if scene.evidence_note
+                f"{scene.intro}\n{scene.caption}"
+                if scene.scene_number == 1
                 else scene.caption
             ),
             highlight=scene.highlight,

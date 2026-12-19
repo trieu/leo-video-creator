@@ -133,6 +133,7 @@ def responses() -> dict:
             SummaryScene(
                 scene_number=1,
                 title="Key Takeaways",
+                intro="In summary, there are three important ideas to remember.",
                 caption=(
                     "• Unified customer context improves decisions\n"
                     "• Shared context supports consistent customer decisions\n"
@@ -141,6 +142,7 @@ def responses() -> dict:
                 highlight="Key Takeaways",
                 visual_prompt="A centered three-part vertical hierarchy with one large headline and clear icon space.",
                 narration=(
+                    "In summary, there are three important ideas to remember. "
                     "Unified customer context improves decisions. Shared context supports "
                     "consistent customer decisions. A trusted profile provides a practical starting point."
                 ),
@@ -152,6 +154,7 @@ def responses() -> dict:
             SummaryScene(
                 scene_number=2,
                 title="One-line recap",
+                intro="",
                 caption="Unified customer context improves decisions.",
                 highlight="Unified customer context improves decisions",
                 visual_prompt="A single dominant statement centered in a clean 9:16 composition.",

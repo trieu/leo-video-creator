@@ -34,6 +34,10 @@ def test_end_to_end(env, tmp_path, music):
     assert result["opening_scenes"] == result["closing_scenes"] == 1
     assert result["rendered_scenes"] == 6
     assert len(env.store.get_json(f"jobs/{record.job_id}/usage.json")) == 8
+    assert result["total_tokens"] == 8
+    assert result["actual_text_model"] == "llm"
+    assert result["actual_tts_model"] == "tts"
+    assert result["total_cost"] is None
 
 
 def test_openrouter_over_mocked_http(env):

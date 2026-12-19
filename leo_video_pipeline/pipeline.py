@@ -447,49 +447,17 @@ class VideoPipeline:
         editorial = self.load("write_narration", NarrationPlan)
         summary = self.load("generate_summary", SummaryPlan)
         speech = CachingTTS(self.speech, self.store)  # each sentence is persisted as soon as it returns
-        first_summary_id = len(editorial.segments) + 1
-        maximum = 22.0 if self.spec.distribution_type == "long_form" else 8.0
-        repaired = False
-        while True:
-            plan, _, _ = summary_narration_plan(editorial, summary)
-            with self.workdir() as work:
-                narration = NarrationBuilder(speech, self.settings).build(plan, self.spec, work)
-                conflicts = [
-                    (
-                        segment.segment_id - first_summary_id + 1,
-                        segment.duration,
-                        maximum,
-                    )
-                    for segment in narration.segments
-                    if self.spec.summary_enabled
-                    and segment.segment_id >= first_summary_id
-                    and segment.duration > maximum
-                ]
-                if conflicts and not repaired:
-                    summary = self._repair_summary_runtime(
-                        summary,
-                        editorial,
-                        conflicts,
-                    )
-                    repaired = True
-                    continue
-                if conflicts:
-                    scene_number, duration, limit = conflicts[0]
-                    raise RuntimeError(
-                        f"{self.spec.distribution_type} summary runtime conflict: scene "
-                        f"{scene_number} rendered for {duration:.1f}s after runtime repair, "
-                        f"exceeding the {limit:g}s readability limit"
-                    )
-
-                mp3 = work / "narration_full.mp3"
-                self.ffmpeg.run(
-                    ["-i", str(narration.path), "-c:a", "libmp3lame", "-b:a", "192k", str(mp3)],
-                    label=f"{self.spec.job_id}: encode narration MP3",
-                )
-                self.ffmpeg.validate_audio(mp3, narration.duration)
-                self.store.put_file(self.key(NARRATION_WAV), narration.path)
-                self.store.put_file(self.key(NARRATION_MP3), mp3)
-                break
+        plan, _, _ = summary_narration_plan(editorial, summary)
+        with self.workdir() as work:
+            narration = NarrationBuilder(speech, self.settings).build(plan, self.spec, work)
+            mp3 = work / "narration_full.mp3"
+            self.ffmpeg.run(
+                ["-i", str(narration.path), "-c:a", "libmp3lame", "-b:a", "192k", str(mp3)],
+                label=f"{self.spec.job_id}: encode narration MP3",
+            )
+            self.ffmpeg.validate_audio(mp3, narration.duration)
+            self.store.put_file(self.key(NARRATION_WAV), narration.path)
+            self.store.put_file(self.key(NARRATION_MP3), mp3)
         self.store.put_json(
             self.key(NARRATION_MARKER),
             {
@@ -532,6 +500,45 @@ class VideoPipeline:
             "%s: summary narration repaired after runtime conflicts: %s",
             self.spec.job_id,
             ", ".join(f"scene {scene}" for scene, _, _ in conflicts),
+        )
+        return repaired
+
+    def _deterministic_summary_fallback(
+        self,
+        summary: SummaryPlan,
+        conflicts: list[tuple[int, float, float]],
+    ) -> SummaryPlan:
+        takeaways = self.load("extract_takeaways", KeyTakeawayResult)
+        ranked = sorted(takeaways.ideas, key=lambda idea: idea.rank)
+        if [idea.rank for idea in ranked] != [1, 2, 3]:
+            raise RuntimeError("Summary narration fallback requires exactly three supported takeaways")
+        repaired = summary.model_copy(deep=True)
+        conflicted = {scene_number for scene_number, _, _ in conflicts}
+
+        if 1 in conflicted:
+            scene = repaired.scenes[0]
+            if not scene.intro.strip():
+                raise RuntimeError("Summary narration fallback requires an introductory subtitle")
+            punctuation = "。" if self.spec.language in {"ja", "zh"} else "."
+            scene.narration = " ".join(
+                item.strip().rstrip(".:。：") + punctuation
+                for item in [scene.intro, *(idea.highlight for idea in ranked)]
+            )
+
+        if 2 in conflicted:
+            scene = repaired.scenes[1]
+            punctuation = "。" if self.spec.language in {"ja", "zh"} else "."
+            scene.narration = ranked[0].highlight.strip().rstrip(".:。：") + punctuation
+
+        self.store.put_json(
+            self.key(self.ARTIFACTS["generate_summary"]),
+            repaired.model_dump(mode="json"),
+        )
+        self.record_complete("generate_summary")
+        log.warning(
+            "%s: summary narration replaced deterministically after provider repairs: %s",
+            self.spec.job_id,
+            ", ".join(f"scene {scene}" for scene in sorted(conflicted)),
         )
         return repaired
 
@@ -659,6 +666,7 @@ class VideoPipeline:
             self.store.put_file(self.key(SUBTITLES), subtitles)
         usage = [u for k in self.store.list(self.key("usage/")) for u in self.store.get_json(k)]
         self.store.put_json(self.key(USAGE), usage)
+        total_tokens, total_cost = self._usage_totals(usage)
         editorial = self.load("write_narration", NarrationPlan)
         summary = self.load("generate_summary", SummaryPlan)
         editorial_segments = len(editorial.segments)
@@ -677,8 +685,49 @@ class VideoPipeline:
                 "rendered_scenes": editorial_segments + summary_segments + 1,
                 "duration": narration.duration,
                 "av_delta_seconds": actual - narration.duration,
+                "total_tokens": total_tokens,
+                "actual_text_model": self.llm.model,
+                "actual_tts_model": self.speech.model,
+                "total_cost": total_cost,
             },
         )
+
+    @staticmethod
+    def _usage_totals(usage: list[dict]) -> tuple[int, float | None]:
+        """Aggregate normalized LLM usage without inventing missing cost data."""
+        total_tokens = 0
+        costs: list[float] = []
+        for record in usage:
+            if not isinstance(record, dict):
+                raise ValueError("Usage records must be JSON objects")
+
+            reported_total = record.get("total_tokens")
+            if isinstance(reported_total, (int, float)) and not isinstance(reported_total, bool):
+                tokens = int(reported_total)
+            else:
+                values = (
+                    record.get("prompt_tokens"),
+                    record.get("output_tokens"),
+                    record.get("thought_tokens"),
+                )
+                tokens = sum(
+                    int(value)
+                    for value in values
+                    if isinstance(value, (int, float)) and not isinstance(value, bool)
+                )
+            if tokens < 0:
+                raise ValueError("Usage token counts cannot be negative")
+            total_tokens += tokens
+
+            cost = record.get("cost")
+            if cost is None:
+                costs.append(-1.0)
+            elif not isinstance(cost, (int, float)) or isinstance(cost, bool) or cost < 0:
+                raise ValueError("Usage costs must be non-negative numbers or null")
+            else:
+                costs.append(float(cost))
+        total_cost = None if any(cost < 0 for cost in costs) else round(sum(costs), 8)
+        return total_tokens, total_cost
 
     def _node(self, name: str) -> Callable[[State], State]:
         def node(state: State) -> State:

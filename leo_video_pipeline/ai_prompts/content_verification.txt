@@ -4,6 +4,7 @@ Topic: $topic
 User source notes: $source_notes
 Draft enriched content: $content
 Complete image evidence: $vision
+Closing presentation metadata (context only, not source evidence): $presentation_metadata
 The language and audience are $language_name ($language/$locale).
 Reconcile contradictions across the topic, source notes, draft brief, and visible image evidence.
 Preserve every supported fact and the exact meaning of numbers, names, dates, units, periods,
