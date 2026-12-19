@@ -925,6 +925,7 @@ def test_card_font_affects_generation_identity():
 def test_gemini_cloud_tts_default():
     s = Settings()
     assert s.tts_model == "gemini-3.1-flash-tts-preview"
+    assert s.tts_concurrency == 2
 
 
 @pytest.mark.parametrize(

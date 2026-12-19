@@ -204,6 +204,6 @@ def test_environment_example_covers_settings_without_runtime_config_drift():
     assert set(setting_env_names) - set(values) == {"GEMINI_MODEL"}
     assert Settings().openrouter_model == "~deepseek/deepseek-flash-latest"
     assert Settings().openrouter_tts_model == "qwen/qwen-audio-3.1-tts-flash"
-    assert settings.tts_concurrency == 1
+    assert settings.tts_concurrency == 2
     assert settings.render_workers == 8
     assert settings.render_cpu_threads == 6

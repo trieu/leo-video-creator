@@ -472,6 +472,157 @@ def test_summary_runtime_repair_only_changes_affected_narration(request_factory)
         task.validate(repaired)
 
 
+def test_summary_runtime_repair_restores_approved_metadata(request_factory):
+    request = request_factory(distribution_type="short_form")
+    table = responses()
+    original = summary_for("short_form")
+    generated = original.model_copy(deep=True)
+    generated.scenes[1].title = "Provider changed title"
+    generated.scenes[1].caption = "Provider changed caption"
+    generated.scenes[1].narration = (
+        "Shared context can support consistent customer decisions."
+    )
+    generated.scenes[2].narration = "Provider changed unaffected narration."
+    task = SummaryRuntimeRepair(
+        request,
+        Settings(),
+        table[KeyTakeawayResult],
+        table[ContentResult],
+        table[NarrationPlan],
+        original,
+        [(2, 9.7, 8.0)],
+    )
+
+    repaired = task.repair(
+        generated,
+        ValueError("Runtime repair changed presentation metadata for scene 2"),
+    )
+
+    assert repaired is not None
+    assert repaired.scenes[0] == original.scenes[0]
+    assert repaired.scenes[1].title == original.scenes[1].title
+    assert repaired.scenes[1].caption == original.scenes[1].caption
+    assert repaired.scenes[1].narration == generated.scenes[1].narration
+    assert repaired.scenes[2] == original.scenes[2]
+    task.validate(repaired)
+
+
+def test_prompt_runner_uses_metadata_restoring_runtime_repair(request_factory):
+    request = request_factory(distribution_type="short_form")
+    table = responses()
+    original = summary_for("short_form")
+    generated = original.model_copy(deep=True)
+    generated.scenes[1].title = "Provider changed title"
+    generated.scenes[1].narration = (
+        "Shared context supports consistent customer decisions."
+    )
+    llm = FakeLLM({**table, SummaryPlan: [generated, generated.model_copy(deep=True)]})
+    task = SummaryRuntimeRepair(
+        request,
+        Settings(),
+        table[KeyTakeawayResult],
+        table[ContentResult],
+        table[NarrationPlan],
+        original,
+        [(2, 9.7, 8.0)],
+    )
+
+    repaired = PromptRunner(llm, []).run(task)
+
+    assert repaired.scenes[1].title == original.scenes[1].title
+    assert repaired.scenes[1].narration == generated.scenes[1].narration
+    assert repaired.scenes[0] == original.scenes[0]
+
+
+def test_runtime_repair_does_not_revalidate_approved_presentation_limits(
+    request_factory,
+):
+    request = request_factory(distribution_type="long_form")
+    table = responses()
+    original = summary_for("long_form")
+    original.scenes[1].title = (
+        "This approved title intentionally exceeds the generation word limit by "
+        "several words now"
+    )
+    generated = original.model_copy(deep=True)
+    generated.scenes[1].title = "Provider changed title"
+    generated.scenes[1].narration = (
+        "Shared context can support consistent decisions."
+    )
+    task = SummaryRuntimeRepair(
+        request,
+        Settings(),
+        table[KeyTakeawayResult],
+        table[ContentResult],
+        table[NarrationPlan],
+        original,
+        [(2, 23.0, 22.0)],
+    )
+
+    repaired = task.repair(
+        generated,
+        ValueError("Runtime repair changed presentation metadata for scene 2"),
+    )
+
+    assert repaired is not None
+    assert repaired.scenes[1].title == original.scenes[1].title
+    assert repaired.scenes[1].narration == generated.scenes[1].narration
+    task.validate(repaired)
+
+
+def test_prompt_runner_accepts_runtime_repair_for_approved_overlong_title(
+    request_factory,
+):
+    request = request_factory(distribution_type="long_form")
+    table = responses()
+    original = summary_for("long_form")
+    original.scenes[1].title = (
+        "This approved title intentionally exceeds the generation word limit by "
+        "several words now"
+    )
+    generated = original.model_copy(deep=True)
+    generated.scenes[1].title = "Provider changed title"
+    generated.scenes[1].narration = (
+        "Shared context supports consistent customer decisions."
+    )
+    llm = FakeLLM({**table, SummaryPlan: [generated, generated.model_copy(deep=True)]})
+    task = SummaryRuntimeRepair(
+        request,
+        Settings(),
+        table[KeyTakeawayResult],
+        table[ContentResult],
+        table[NarrationPlan],
+        original,
+        [(2, 23.0, 22.0)],
+    )
+
+    repaired = PromptRunner(llm, []).run(task)
+
+    assert repaired.scenes[1].title == original.scenes[1].title
+    assert repaired.scenes[1].narration == generated.scenes[1].narration
+
+
+def test_summary_runtime_repair_does_not_guess_when_scene_count_changes(
+    request_factory,
+):
+    request = request_factory(distribution_type="short_form")
+    table = responses()
+    original = summary_for("short_form")
+    generated = original.model_copy(deep=True)
+    generated.scenes.pop()
+    task = SummaryRuntimeRepair(
+        request,
+        Settings(),
+        table[KeyTakeawayResult],
+        table[ContentResult],
+        table[NarrationPlan],
+        original,
+        [(2, 9.7, 8.0)],
+    )
+
+    assert task.repair(generated, ValueError("scene count changed")) is None
+
+
 @pytest.mark.parametrize("field,words", [("title", 9), ("caption", 19)])
 def test_short_form_summary_rejects_verbose_copy(request_factory, field, words):
     request = request_factory(distribution_type="short_form")

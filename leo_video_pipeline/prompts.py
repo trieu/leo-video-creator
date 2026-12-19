@@ -1066,6 +1066,9 @@ class SummaryRuntimeRepair(SummarySceneGenerator):
         affected = {scene_number for scene_number, _, _ in self.conflicts}
         if len(result.scenes) != len(self.summary.scenes):
             raise ValueError("Runtime repair changed the summary scene count")
+        result.language = _normalize_generated_language(result.language, self.request)
+        if result.enabled != self.summary.enabled or result.language != self.summary.language:
+            raise ValueError("Runtime repair changed the approved summary contract")
         for original, repaired in zip(self.summary.scenes, result.scenes):
             if original.scene_number not in affected:
                 if repaired != original:
@@ -1075,7 +1078,40 @@ class SummaryRuntimeRepair(SummarySceneGenerator):
             repaired_fields = repaired.model_dump(exclude={"narration"})
             if repaired_fields != original_fields:
                 raise ValueError(f"Runtime repair changed presentation metadata for scene {original.scene_number}")
-        super().validate(result)
+            repaired.narration = SummaryNarrationGenerator.normalize(
+                self.request,
+                repaired.scene_number,
+                repaired.narration,
+            )
+            if not repaired.narration.strip():
+                raise ValueError(f"Summary scene {repaired.scene_number} has empty narration")
+            idea = self._localized_takeaways().get(repaired.scene_number - 1)
+            if idea is not None and not _supports(
+                repaired.narration,
+                f"{idea.title} {idea.highlight} {idea.explanation}",
+                minimum=1,
+            ):
+                raise ValueError(
+                    f"Summary scene {repaired.scene_number} narration drifts from takeaway rank {idea.rank}"
+                )
+
+    def repair(self, result: SummaryPlan, error: ValueError) -> SummaryPlan | None:
+        """Keep approved presentation fields while retaining provider-shortened narration."""
+        del error
+        if len(result.scenes) != len(self.summary.scenes):
+            return None
+
+        affected = {scene_number for scene_number, _, _ in self.conflicts}
+        repaired = self.summary.model_copy(deep=True)
+        generated = {scene.scene_number: scene for scene in result.scenes}
+        for scene in repaired.scenes:
+            if scene.scene_number in affected and scene.scene_number in generated:
+                scene.narration = generated[scene.scene_number].narration
+        log.warning(
+            "Summary runtime repair restored approved presentation metadata for scenes %s",
+            sorted(affected),
+        )
+        return repaired
 
 
 class NarrationPrompt(PromptTask[NarrationPlan]):

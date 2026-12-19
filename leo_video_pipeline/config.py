@@ -132,7 +132,7 @@ class Settings:
     tts_model: str = "gemini-3.1-flash-tts-preview"
     tts_region: str = "global"
     tts_voice: str = "Kore"
-    tts_concurrency: int = 1
+    tts_concurrency: int = 2
     width: int = 1080
     height: int = 1920
     fps: int = 30
