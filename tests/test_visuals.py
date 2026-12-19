@@ -257,6 +257,30 @@ def test_key_takeaways_card_renders_three_separate_bullet_rows():
     assert overlay.getbbox()[3] <= int(settings.height * 0.64)
 
 
+def test_key_takeaways_card_renders_supported_bullets_and_evidence_note():
+    settings = Settings(width=270, height=480, supersample=1)
+    composer = FrameComposer(settings, FontProvider("en"))
+    scene = VisualScene(
+        segment_id=4,
+        visual_type="text_card",
+        image_index=None,
+        title="Key Takeaways",
+        caption=(
+            "• Unified customer context improves decisions\n"
+            "• A trusted profile supports practical action\n"
+            "A distinct third takeaway is not supported by the supplied evidence."
+        ),
+        highlight="Key Takeaways",
+        motion="static",
+        visual_reason="Supported ideas with an explicit evidence gap.",
+    )
+
+    overlay = composer.card_overlay(scene)
+
+    assert overlay.getbbox() is not None
+    assert overlay.getbbox()[3] <= int(settings.height * 0.64)
+
+
 def test_card_layout_rejects_unrenderable_text():
     settings = Settings(width=120, height=240, supersample=1)
     composer = FrameComposer(settings, FontProvider("en"))

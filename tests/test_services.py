@@ -163,10 +163,10 @@ def test_succeeded_job_without_integrity_receipts_is_rebuilt(env):
     rebuilt = env.service().execute(record.job_id)
     assert rebuilt["video"] == result["video"]
     assert rebuilt["voiceover"] == result["voiceover"]
-    assert rebuilt["segments"] == 7
+    assert rebuilt["segments"] == 5
     assert rebuilt["editorial_segments"] == 3
-    assert rebuilt["summary_segments"] == 4
-    assert rebuilt["rendered_scenes"] == 8
+    assert rebuilt["summary_segments"] == 2
+    assert rebuilt["rendered_scenes"] == 6
     assert env.llm.prompts and env.tts.calls
 
 

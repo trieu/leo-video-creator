@@ -23,9 +23,9 @@ Full content brief: $content
 Complete image evidence: $vision
 Primary editorial narration: $narration
 For each idea:
-- title is the exact heading later shown on its expanded summary scene;
-- highlight is the exact complete sentence later shown as its overview bullet and scene emphasis;
-- explanation is the complete backend explanation used to generate a shorter viewer caption;
+- title names the supported idea in the internal evidence result;
+- highlight is the exact complete thought later shown as its Key Takeaways bullet;
+- explanation is the complete backend explanation used to validate the one-line recap;
 - evidence contains one or more concise source statements copied from the verified content brief;
 - title, highlight, and explanation must describe the same idea without changing its scope.
 Label attributed source claims and interpretations explicitly. Do not cite the generated narration as

@@ -102,8 +102,8 @@ class KeyTakeawayResult(Schema):
 
 
 class SummaryScene(Schema):
-    """One of four mobile-first summary scenes."""
-    scene_number: int = Field(description="Summary scene number from 1 through 4")
+    """One of two mobile-first summary scenes."""
+    scene_number: int = Field(description="Summary scene number 1 or 2")
     title: str
     caption: str
     highlight: str
@@ -111,14 +111,15 @@ class SummaryScene(Schema):
     narration: str
     duration: float
     takeaway_rank: int | None = Field(
-        description="Ranked takeaway explained by this scene, null for the overview",
+        description="Ranked takeaway reinforced by this scene; null when unavailable",
     )
     evidence_gap: bool
+    evidence_note: str
 
     @model_validator(mode="after")
     def positive_duration(self):
-        if self.scene_number not in (1, 2, 3, 4):
-            raise ValueError("Summary scene number must be 1, 2, 3, or 4")
+        if self.scene_number not in (1, 2):
+            raise ValueError("Summary scene number must be 1 or 2")
         if self.takeaway_rank is not None and self.takeaway_rank not in (1, 2, 3):
             raise ValueError("Summary takeaway rank must be 1, 2, or 3")
         if self.duration <= 0:
@@ -127,15 +128,15 @@ class SummaryScene(Schema):
 
 
 class SummaryPlan(Schema):
-    """Complete four-scene summary, independent from editorial narration."""
+    """Complete two-scene summary, independent from editorial narration."""
     enabled: bool
     language: str
-    scenes: list[SummaryScene] = Field(max_length=4)
+    scenes: list[SummaryScene] = Field(max_length=2)
 
     @model_validator(mode="after")
     def valid_scene_count(self):
-        if self.enabled and [scene.scene_number for scene in self.scenes] != [1, 2, 3, 4]:
-            raise ValueError("An enabled summary plan requires exactly four sequential scenes")
+        if self.enabled and [scene.scene_number for scene in self.scenes] != [1, 2]:
+            raise ValueError("An enabled summary plan requires exactly two sequential scenes")
         if not self.enabled and self.scenes:
             raise ValueError("A disabled summary plan cannot contain scenes")
         return self
@@ -242,7 +243,11 @@ def summary_narration_plan(
             visual_type="text_card",
             image_index=None,
             title=scene.title,
-            caption=scene.caption,
+            caption=(
+                f"{scene.caption}\n{scene.evidence_note}"
+                if scene.evidence_note
+                else scene.caption
+            ),
             highlight=scene.highlight,
             motion="static",
             visual_reason=scene.visual_prompt,

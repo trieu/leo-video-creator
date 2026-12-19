@@ -392,8 +392,8 @@ def test_assemble_without_music_produces_result_metadata(
     )
     assert result["video"] == pipeline.key("video.mp4")
     assert result["segments"] == 3
-    assert result["summary_segments"] == 4
-    assert result["rendered_scenes"] == 8
+    assert result["summary_segments"] == 2
+    assert result["rendered_scenes"] == 6
     assert result["av_delta_seconds"] == pytest.approx(0.01)
     _, _, _, _, _, music = assembler.assemble.call_args.args
     assert music is None

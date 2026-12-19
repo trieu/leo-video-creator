@@ -31,7 +31,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--distribution-type", dest="distribution_type",
                    choices=DISTRIBUTION_TYPES)
     p.add_argument("--no-summary", dest="summary_enabled", action="store_false", default=None,
-                   help="disable the four-scene key-takeaways section")
+                       help="disable the two-scene key-takeaways section")
     p.add_argument("--language", choices=[*LANGUAGES, *LANGUAGE_ALIASES], type=normalize_language)
     p.add_argument("--voice")
     p.add_argument("--music", "--background-music", type=Path,

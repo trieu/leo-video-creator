@@ -63,14 +63,14 @@ concurrency controls.
 
 ### 5. Summary content is a separate branch
 
-Editorial narration, source-image assignment, and the four-scene summary remain independent.
+Editorial narration, source-image assignment, and the two-scene summary remain independent.
 Short form uses one opening plus 1-5 explanation scenes; long form uses one opening plus 6-12
 explanation scenes. Each supplied image is assigned once, while additional explanation scenes use
 the existing text-card representation. Key takeaways are extracted from the complete evidence,
 converted to `SummaryPlan`, and merged only when audio and scenes are built.
 
 ```text
-editorial opening + editorial detail segments + 0/4 summary scenes + renderer-owned closing card
+editorial opening + editorial detail segments + 0/2 summary scenes + renderer-owned closing card
 ```
 
 ### 6. Replaceable adapters sit behind stable contracts
@@ -418,9 +418,10 @@ classDiagram
       +duration
       +takeaway_rank
       +evidence_gap
+      +evidence_note
     }
     KeyTakeawayResult "1" *-- "0..3" KeyTakeaway
-    SummaryPlan "1" *-- "0..4" SummaryScene
+    SummaryPlan "1" *-- "0..2" SummaryScene
     KeyTakeawayResult --> ContentResult : reads
     SummaryPlan --> KeyTakeawayResult : presents
     SummaryScene --> KeyTakeaway : optional ranked idea
@@ -531,7 +532,7 @@ flowchart TD
 | 3 | `verify_content` | `content.json`, `vision.json`, topic, source notes | `verified_content.json` | Reconcile the draft brief with all supplied evidence, downgrade unsupported claims, and publish the content brief used downstream. |
 | 4 | `write_narration` | `verified_content.json` and `vision.json` | `narration_plan.json` | Produce the ordered editorial script and bind image-specific details to segments. |
 | 5 | `extract_takeaways` | verified content, vision, narration | `takeaways.json` | Rank up to three evidence-supported ideas and explicitly record gaps. |
-| 6 | `generate_summary` | verified content, narration, takeaways | `summary_plan.json` | Produce zero scenes when disabled or exactly four localized summary scenes when enabled. |
+| 6 | `generate_summary` | verified content, narration, takeaways | `summary_plan.json` | Produce zero scenes when disabled or exactly two localized summary scenes when enabled. |
 | 7 | `plan_visuals` | narration, vision, source images | `visual_plan.json` | Assign image or text-card treatment to each editorial segment. |
 | 8 | `create_audio` | editorial narration, summary plan | `audio/narration.json`, full WAV, full MP3 | Merge editorial and summary narration, synthesize/cache sentences, validate language, and create an exact timeline. |
 | 9 | `render_scenes` | visual plan, summary plan, timing, vision classifications, source images | `render/complete.json`, scene MP4s | Render editorial and summary scenes, then a renderer-owned closing card. |

@@ -27,12 +27,12 @@ def test_end_to_end(env, tmp_path, music):
     assert abs(result["av_delta_seconds"]) < 0.1
     assert int(probe(video, "v:0", "nb_read_frames")) == round(result["duration"] * env.settings.fps)
     assert probe(video, "a:0", "sample_rate") == "48000"
-    assert env.store.exists(result["voiceover"]) and result["segments"] == 7
+    assert env.store.exists(result["voiceover"]) and result["segments"] == 5
     assert result["editorial_segments"] == 3
     assert result["editorial_content_segments"] == 2
-    assert result["summary_segments"] == 4
+    assert result["summary_segments"] == 2
     assert result["opening_scenes"] == result["closing_scenes"] == 1
-    assert result["rendered_scenes"] == 8
+    assert result["rendered_scenes"] == 6
     assert len(env.store.get_json(f"jobs/{record.job_id}/usage.json")) == 8
 
 
@@ -61,8 +61,8 @@ def test_openrouter_over_mocked_http(env):
                            lambda _: (OpenRouterLLM(client, "m"), OpenRouterTTS(client, "t")))
     record, _ = env.submit()
     result = service.execute(record.job_id)
-    assert result["segments"] == 7
-    assert result["summary_segments"] == 4
+    assert result["segments"] == 5
+    assert result["summary_segments"] == 2
 
 
 @pytest.mark.parametrize("env", ["memory"], indirect=True)

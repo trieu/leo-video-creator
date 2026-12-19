@@ -1,31 +1,33 @@
-Generate exactly four summary scenes for a $content_label.
-Summary 1 must use the localized overview title supplied in the visual guidance and put exactly
-three separate bullet points in caption, one bullet per line. Copy the ranked idea highlights into
-those bullets as complete thoughts. Summary 2 must expand bullet 1 / Key Idea #1, Summary 3 must
-expand bullet 2 / Key Idea #2, and Summary 4 must expand bullet 3 / Key Idea #3. Keep each detail
-scene's highlight exactly equal to its corresponding overview bullet. Use the ranked takeaway's
-title as the detail title. Distill its explanation into one concise, complete caption that preserves
-the full meaning and fits the visual limit; do not copy a long explanation verbatim. Established
-technical terms and report names may remain in their English form when that is clearer.
-The detail narration must explicitly develop the same idea and reuse at least one central term
-naturally; it must not pivot to an unrelated topic.
-Each scene communicates one dominant message and must contain the requested title, caption, highlight,
-visual_prompt, localized narration, and an appropriate duration.
-Use this content-type-specific ranking: $content_summary
-Distribution: $distribution_type; give each scene a duration from $minimum_duration to $maximum_duration seconds.
+Generate exactly two summary scenes for a $content_label.
+
+Scene 1 is titled with the localized Key Takeaways header from the visual guidance. Its caption
+must contain one bullet per supported ranked takeaway, in importance order, with at most three
+bullets. Copy the ranked idea highlights as concise, distinct, complete thoughts. When fewer than
+three ideas are supported, do not fabricate bullets. Put a concise, explicit explanation of the
+missing evidence in evidence_note instead. Scene 1 narration should connect the supported bullets
+without introducing a new idea.
+
+Scene 2 is titled with the localized One-line recap header. Its caption and narration must contain
+only the single most important supported insight: ranked takeaway 1. Use one concise sentence for
+the caption. Reinforce that central message with minimal text; do not combine unrelated ideas or
+introduce another claim. Keep highlight aligned with ranked takeaway 1. When no ranked takeaway is
+supported, use the evidence limitation as the recap and set evidence_gap to true.
+
+Rank takeaways by significance, not source order. Preserve facts, metrics, dates, periods, units,
+denominators, attribution, and uncertainty exactly. Reject invented statistics, causality,
+quotations, or interpretations. Keep all prose fluent in $language_name; meaningful technical
+terms and proper names may remain in English when needed.
+
+Distribution: $distribution_type; give each scene a duration from $minimum_duration to
+$maximum_duration seconds. Use the existing 9:16 mobile design system.
 $visual_guidance
 $narration_guidance
 Ranked evidence: $takeaways
 Full content brief: $content
 Primary editorial narration (avoid restating it verbatim): $narration
-Set evidence_gap to true ONLY when that scene's takeaway_rank is absent from Ranked evidence ideas.
-A non-empty Ranked evidence evidence_gaps list may describe uncertainty, missing context, or limits
-around supported ideas; it does NOT mean a ranked idea is absent. If a rank is absent, say clearly
-what cannot be concluded in the affected key-idea scene.
-Never invent a third idea or fill the overview with unsupported content. Missing evidence is the
-message, not permission to speculate. All prose must be fluent in $language_name; embedded technical
-terms and proper names may remain in English when they are meaningful within localized wording.
-Do not leave fragments created by shortening a sentence.
-Do not duplicate author attribution, contact details, or the existing final CTA. Do not assign or
-reuse a source image. Summary scenes are text-card scenes and will render immediately before the
-separate closing card. Keep titles meaningful and captions concise rather than using a generic label.
+
+Do not duplicate author attribution, contact details, the existing closing CTA, or source images.
+Summary scenes are text-card scenes inserted immediately before the separate unchanged closing
+card.
+
+Content-specific ranking guidance: $content_summary

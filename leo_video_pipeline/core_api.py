@@ -81,7 +81,7 @@ class VideoJobRequest(BaseModel):
     )
     summary_enabled: StrictBool = Field(
         default=True,
-        description="Generate the four-scene key-takeaways section before the closing card.",
+        description="Generate the two-scene key-takeaways section before the closing card.",
     )
     language: StrictStr = Field(
         default="vi",

@@ -37,6 +37,14 @@ def test_summary_model_rejects_non_positive_duration():
         type(responses()[SummaryPlan].scenes[0]).model_validate(scene)
 
 
+def test_summary_model_requires_exactly_two_scenes():
+    plan = responses()[SummaryPlan].model_dump(mode="json")
+    plan["scenes"].append(plan["scenes"][-1].copy() | {"scene_number": 3})
+
+    with pytest.raises(ValueError):
+        SummaryPlan.model_validate(plan)
+
+
 @pytest.mark.parametrize("content_type", CONTENT_TYPES)
 @pytest.mark.parametrize("distribution_type", DISTRIBUTION_TYPES)
 def test_summary_prompts_are_content_and_distribution_aware(
@@ -76,7 +84,7 @@ def test_summary_prompts_are_content_and_distribution_aware(
 
 
 @pytest.mark.parametrize("distribution_type", DISTRIBUTION_TYPES)
-def test_summary_generator_accepts_exactly_four_scenes_with_limits(
+def test_summary_generator_accepts_exactly_two_scenes_with_limits(
     request_factory,
     distribution_type,
 ):
@@ -122,15 +130,33 @@ def test_summary_overview_requires_three_ordered_bullets(request_factory):
 
     task.validate(plan)
     assert plan.scenes[0].title == "Key Takeaways"
-    assert [scene.highlight for scene in plan.scenes[1:]] == [
-        "Unified customer context improves decisions",
-        "Shared context supports consistent customer decisions",
-        "A trusted profile provides a practical starting point",
+    assert plan.scenes[0].caption.splitlines() == [
+        "• Unified customer context improves decisions",
+        "• Shared context supports consistent customer decisions",
+        "• A trusted profile provides a practical starting point",
     ]
+    assert plan.scenes[1].title == "One-line recap"
+    assert plan.scenes[1].highlight == "Unified customer context improves decisions"
 
-    plan.scenes[2].highlight = "Wrong idea"
+    plan.scenes[1].highlight = "Wrong idea"
     task.validate(plan)
-    assert plan.scenes[2].highlight == "Shared context supports consistent customer decisions"
+    assert plan.scenes[1].highlight == "Unified customer context improves decisions"
+
+
+def test_summary_recap_rejects_multiple_sentences(request_factory):
+    table = responses()
+    plan = table[SummaryPlan].model_copy(deep=True)
+    plan.scenes[1].caption += " Another independent claim follows."
+    task = SummarySceneGenerator(
+        request_factory(),
+        Settings(),
+        table[KeyTakeawayResult],
+        table[ContentResult],
+        table[NarrationPlan],
+    )
+
+    with pytest.raises(ValueError, match="exactly one"):
+        task.validate(plan)
 
 
 def test_vietnamese_summary_normalizes_localized_header_and_complete_bullets(
@@ -149,16 +175,17 @@ def test_vietnamese_summary_normalizes_localized_header_and_complete_bullets(
     takeaways.ideas[2].explanation = "Tư duy phản biện giúp phối hợp công nghệ theo cách hiệu quả."
     plan = table[SummaryPlan].model_copy(deep=True, update={"language": "vi"})
     plan.scenes[0].title = "Key Takeaways"
-    plan.scenes[0].caption = "• AI literacy đứng\n• 82% = kỹ\n• Ghép AI với"
+    plan.scenes[0].caption = "\n".join(
+        f"• {idea.highlight}" for idea in takeaways.ideas
+    )
     for scene in plan.scenes:
         scene.narration = "Nội dung này được trình bày hoàn toàn bằng tiếng Việt."
         scene.visual_prompt = "Bố cục điện thoại rõ ràng với khoảng trắng hợp lý."
-    for scene in plan.scenes[1:]:
-        scene.title = "Ý chính có ý nghĩa"
-        scene.highlight = "Nội dung cần dịch đầy đủ sang tiếng Việt"
-    for scene, idea in zip(plan.scenes[1:], takeaways.ideas):
-        scene.caption = idea.explanation
-        scene.narration = idea.explanation
+    plan.scenes[0].narration = " ".join(idea.highlight for idea in takeaways.ideas)
+    plan.scenes[1].title = "Tóm tắt một câu"
+    plan.scenes[1].caption = takeaways.ideas[0].highlight
+    plan.scenes[1].highlight = takeaways.ideas[0].highlight
+    plan.scenes[1].narration = takeaways.ideas[0].explanation
     task = SummarySceneGenerator(
         request_factory(language="vi"),
         Settings(),
@@ -171,7 +198,8 @@ def test_vietnamese_summary_normalizes_localized_header_and_complete_bullets(
 
     assert plan.scenes[0].title == "Điểm chính"
     assert plan.scenes[0].caption.splitlines() == [f"• {takeaways.ideas[index].highlight}" for index in range(3)]
-    assert [scene.highlight for scene in plan.scenes[1:]] == [idea.highlight for idea in takeaways.ideas]
+    assert plan.scenes[1].title == "Tóm tắt một câu"
+    assert plan.scenes[1].highlight == takeaways.ideas[0].highlight
 
 
 def test_vietnamese_takeaways_reject_untranslated_english_labels(
@@ -290,52 +318,15 @@ def test_takeaway_repair_does_not_rewrite_unrelated_english(
     assert task.repair(takeaways, ValueError("language mismatch")) is None
 
 
-def test_vietnamese_summary_ignores_legacy_english_takeaway_highlights(
-    request_factory,
-):
-    table = responses()
-    takeaways = table[KeyTakeawayResult].model_copy(deep=True)
-    plan = table[SummaryPlan].model_copy(deep=True, update={"language": "vi"})
-    bullets = [
-        "Hiểu biết về AI giúp sử dụng công nghệ hiệu quả",
-        "Kỹ năng con người vẫn giữ vai trò trung tâm",
-        "Tư duy phản biện giúp phối hợp công nghệ tốt hơn",
-    ]
-    plan.scenes[0].title = "Điểm chính"
-    plan.scenes[0].caption = "\n".join(f"• {bullet}" for bullet in bullets)
-    plan.scenes[0].highlight = "Điểm chính"
-    for scene, bullet in zip(plan.scenes[1:], bullets):
-        scene.title = "Một ý chính có ý nghĩa"
-        scene.caption = "Câu giải thích đầy đủ giúp người xem hiểu đúng nội dung."
-        scene.highlight = bullet
-        scene.visual_prompt = "Bố cục điện thoại rõ ràng với khoảng trắng hợp lý."
-        scene.narration = "Nội dung được trình bày hoàn toàn bằng tiếng Việt."
-    plan.scenes[0].visual_prompt = "Bố cục điện thoại rõ ràng với khoảng trắng hợp lý."
-    plan.scenes[0].narration = "Nội dung được trình bày hoàn toàn bằng tiếng Việt."
-    task = SummarySceneGenerator(
-        request_factory(language="vi"),
-        Settings(),
-        takeaways,
-        table[ContentResult],
-        table[NarrationPlan],
-    )
-
-    task.validate(plan)
-
-    assert plan.scenes[0].caption.splitlines() == [f"• {bullet}" for bullet in bullets]
-    assert [scene.highlight for scene in plan.scenes[1:]] == bullets
-
-
-def test_summary_repair_aligns_detail_highlights_with_ranked_takeaways(
+def test_summary_repair_aligns_two_scene_headers_and_recap_highlight(
     request_factory,
 ):
     table = responses()
     plan = table[SummaryPlan].model_copy(deep=True)
     plan.scenes[0].title = "Three key ideas"
     plan.scenes[0].caption = "• One trusted view\n• Better customer decisions\n• Practical next step"
+    plan.scenes[1].title = "Recap"
     plan.scenes[1].highlight = "Unified context"
-    plan.scenes[2].highlight = "Decision consistency"
-    plan.scenes[3].highlight = "Start with trust"
     task = SummarySceneGenerator(
         request_factory(),
         Settings(),
@@ -353,11 +344,8 @@ def test_summary_repair_aligns_detail_highlights_with_ranked_takeaways(
         "• Shared context supports consistent customer decisions\n"
         "• A trusted profile provides a practical starting point"
     )
-    assert [scene.highlight for scene in repaired.scenes[1:]] == [
-        "Unified customer context improves decisions",
-        "Shared context supports consistent customer decisions",
-        "A trusted profile provides a practical starting point",
-    ]
+    assert repaired.scenes[1].title == "One-line recap"
+    assert repaired.scenes[1].highlight == "Unified customer context improves decisions"
     task.validate(repaired)
 
 
@@ -380,14 +368,7 @@ def test_prompt_runner_normalizes_summary_highlight_mismatch_without_retry(
     result = PromptRunner(llm, usage).run(task)
 
     assert len(llm.prompts) == 1
-    assert [scene.highlight for scene in result.scenes[1:]] == [
-        scene.strip()
-        for scene in (
-            "Unified customer context improves decisions",
-            "Shared context supports consistent customer decisions",
-            "A trusted profile provides a practical starting point",
-        )
-    ]
+    assert result.scenes[1].highlight == "Unified customer context improves decisions"
     task.validate(result)
 
 
@@ -454,7 +435,7 @@ def test_summary_runtime_repair_only_changes_affected_narration(request_factory)
     table = responses()
     original = summary_for("short_form")
     repaired = original.model_copy(deep=True)
-    repaired.scenes[2].narration = "Shared context can support consistent customer decisions across the team."
+    repaired.scenes[1].narration = "Unified customer context supports consistent decisions."
     task = SummaryRuntimeRepair(
         request,
         Settings(),
@@ -462,13 +443,13 @@ def test_summary_runtime_repair_only_changes_affected_narration(request_factory)
         table[ContentResult],
         table[NarrationPlan],
         original,
-        [(3, 9.7, 8.0)],
+        [(2, 9.7, 8.0)],
     )
 
     task.validate(repaired)
 
-    repaired.scenes[1].title = "Changed metadata"
-    with pytest.raises(ValueError, match="unaffected summary scene 2"):
+    repaired.scenes[0].title = "Changed metadata"
+    with pytest.raises(ValueError, match="unaffected summary scene 1"):
         task.validate(repaired)
 
 
@@ -482,7 +463,7 @@ def test_summary_runtime_repair_restores_approved_metadata(request_factory):
     generated.scenes[1].narration = (
         "Shared context can support consistent customer decisions."
     )
-    generated.scenes[2].narration = "Provider changed unaffected narration."
+    generated.scenes[0].narration = "Provider changed unaffected narration."
     task = SummaryRuntimeRepair(
         request,
         Settings(),
@@ -503,7 +484,7 @@ def test_summary_runtime_repair_restores_approved_metadata(request_factory):
     assert repaired.scenes[1].title == original.scenes[1].title
     assert repaired.scenes[1].caption == original.scenes[1].caption
     assert repaired.scenes[1].narration == generated.scenes[1].narration
-    assert repaired.scenes[2] == original.scenes[2]
+    assert repaired.scenes[0] == original.scenes[0]
     task.validate(repaired)
 
 
@@ -623,12 +604,11 @@ def test_summary_runtime_repair_does_not_guess_when_scene_count_changes(
     assert task.repair(generated, ValueError("scene count changed")) is None
 
 
-@pytest.mark.parametrize("field,words", [("title", 9), ("caption", 19)])
-def test_short_form_summary_rejects_verbose_copy(request_factory, field, words):
+def test_short_form_summary_rejects_verbose_recap_caption(request_factory):
     request = request_factory(distribution_type="short_form")
     table = responses()
     plan = summary_for("short_form")
-    setattr(plan.scenes[1], field, " ".join(f"word{index}" for index in range(words)))
+    plan.scenes[1].caption = " ".join(f"word{index}" for index in range(19))
     task = SummarySceneGenerator(
         request,
         Settings(),
@@ -637,7 +617,7 @@ def test_short_form_summary_rejects_verbose_copy(request_factory, field, words):
         table[NarrationPlan],
     )
 
-    with pytest.raises(ValueError, match=f"{field} exceeds"):
+    with pytest.raises(ValueError, match="caption exceeds"):
         task.validate(plan)
 
 
@@ -659,7 +639,7 @@ def test_short_form_summary_uses_canonical_meaningful_takeaway_copy(request_fact
 
     result = PromptRunner(llm, usage).run(task)
 
-    assert result.scenes[1].title == table[KeyTakeawayResult].ideas[0].title
+    assert result.scenes[1].title == "One-line recap"
     assert result.scenes[1].caption == plan.scenes[1].caption
     assert len(llm.prompts) == 1
     assert len(usage) == 1
@@ -709,7 +689,9 @@ def test_prompt_runner_repairs_repeated_overlong_summary_caption(
     task.validate(result)
 
 
-def test_summary_records_evidence_gap_instead_of_fabricating_third_idea(request_factory):
+def test_summary_records_evidence_gap_without_fabricating_a_third_idea(
+    request_factory,
+):
     request = request_factory()
     table = responses()
     takeaways = KeyTakeawayResult(
@@ -717,16 +699,12 @@ def test_summary_records_evidence_gap_instead_of_fabricating_third_idea(request_
         evidence_gaps=["No distinct third lesson is supported."],
     )
     plan = table[SummaryPlan].model_copy(deep=True)
-    plan.scenes[3].title = "Evidence remains limited"
-    plan.scenes[3].caption = "No distinct third lesson is supported."
-    plan.scenes[3].highlight = "Evidence limit"
     plan.scenes[0].caption = (
         "• Unified customer context improves decisions\n"
-        "• Shared context supports consistent customer decisions\n"
-        "• Evidence limit prevents a complete third takeaway"
+        "• Shared context supports consistent customer decisions"
     )
-    plan.scenes[3].narration = "The supplied evidence does not support another distinct lesson."
-    plan.scenes[3].evidence_gap = True
+    plan.scenes[0].evidence_note = "No distinct third lesson is supported."
+    plan.scenes[0].evidence_gap = True
     task = SummarySceneGenerator(
         request,
         Settings(),
@@ -736,13 +714,14 @@ def test_summary_records_evidence_gap_instead_of_fabricating_third_idea(request_
     )
 
     task.validate(plan)
-    assert plan.scenes[3].evidence_gap
+    assert plan.scenes[0].evidence_gap
+    assert len(plan.scenes[0].caption.splitlines()) == 2
 
 
-def test_summary_normalizes_gap_flag_from_supported_rank(request_factory):
+def test_summary_normalizes_recap_gap_flag_from_supported_rank(request_factory):
     table = responses()
     plan = table[SummaryPlan].model_copy(deep=True)
-    plan.scenes[3].evidence_gap = True
+    plan.scenes[1].evidence_gap = True
     task = SummarySceneGenerator(
         request_factory(),
         Settings(),
@@ -753,7 +732,7 @@ def test_summary_normalizes_gap_flag_from_supported_rank(request_factory):
 
     task.validate(plan)
 
-    assert plan.scenes[3].evidence_gap is False
+    assert plan.scenes[1].evidence_gap is False
 
 
 def test_summary_normalizes_internal_fields_from_scene_position(request_factory):
@@ -761,7 +740,7 @@ def test_summary_normalizes_internal_fields_from_scene_position(request_factory)
     plan = table[SummaryPlan].model_copy(deep=True)
     plan.scenes[0].takeaway_rank = 3
     plan.scenes[0].evidence_gap = True
-    plan.scenes[2].takeaway_rank = 3
+    plan.scenes[1].takeaway_rank = 3
     task = SummarySceneGenerator(
         request_factory(),
         Settings(),
@@ -774,17 +753,23 @@ def test_summary_normalizes_internal_fields_from_scene_position(request_factory)
 
     assert plan.scenes[0].takeaway_rank is None
     assert plan.scenes[0].evidence_gap is False
-    assert plan.scenes[2].takeaway_rank == 2
+    assert plan.scenes[1].takeaway_rank == 1
 
 
-def test_summary_normalizes_false_gap_flag_for_missing_rank(request_factory):
+def test_summary_with_no_supported_ideas_marks_both_scenes_as_evidence_gap(
+    request_factory,
+):
     table = responses()
     takeaways = KeyTakeawayResult(
-        ideas=list(table[KeyTakeawayResult].ideas[:2]),
-        evidence_gaps=["No distinct third lesson is supported."],
+        ideas=[],
+        evidence_gaps=["The supplied material supports no distinct takeaway."],
     )
     plan = table[SummaryPlan].model_copy(deep=True)
-    plan.scenes[3].evidence_gap = False
+    plan.scenes[0].caption = ""
+    plan.scenes[0].evidence_note = takeaways.evidence_gaps[0]
+    plan.scenes[1].caption = takeaways.evidence_gaps[0]
+    plan.scenes[1].narration = takeaways.evidence_gaps[0]
+    plan.scenes[1].highlight = takeaways.evidence_gaps[0]
     task = SummarySceneGenerator(
         request_factory(),
         Settings(),
@@ -795,7 +780,9 @@ def test_summary_normalizes_false_gap_flag_for_missing_rank(request_factory):
 
     task.validate(plan)
 
-    assert plan.scenes[3].evidence_gap is True
+    assert plan.scenes[0].evidence_gap is True
+    assert plan.scenes[1].evidence_gap is True
+    assert plan.scenes[1].takeaway_rank is None
 
 
 def test_summary_extractor_rejects_duplicate_key_ideas(request_factory):
@@ -834,6 +821,25 @@ def test_summary_extractor_rejects_evidence_not_supported_by_content_brief(
         task.validate(takeaways)
 
 
+def test_summary_extractor_accepts_verified_image_evidence(request_factory):
+    table = responses()
+    vision = table[VisionResult].model_copy(deep=True)
+    vision.image_facts[0].evidence = ["Unified customer context is visible in the supplied image."]
+    takeaways = table[KeyTakeawayResult].model_copy(deep=True)
+    takeaways.ideas[0].evidence = [
+        "Unified customer context is visible in the supplied image."
+    ]
+    task = KeyTakeawayExtractor(
+        request_factory(),
+        Settings(),
+        table[ContentResult],
+        vision,
+        table[NarrationPlan],
+    )
+
+    task.validate(takeaways)
+
+
 def test_summary_rejects_detail_narration_that_drifts_from_takeaway(
     request_factory,
 ):
@@ -852,10 +858,14 @@ def test_summary_rejects_detail_narration_that_drifts_from_takeaway(
         task.validate(plan)
 
 
-def test_summary_rejects_attribution_and_closing_cta_copy(request_factory):
+@pytest.mark.parametrize("field", ["visual_prompt", "evidence_note"])
+def test_summary_rejects_attribution_and_closing_cta_copy(
+    request_factory,
+    field,
+):
     table = responses()
     plan = table[SummaryPlan].model_copy(deep=True)
-    plan.scenes[1].caption = "Email: trieu@leocdp.com"
+    setattr(plan.scenes[1], field, "Email: trieu@leocdp.com on a clean card.")
     task = SummarySceneGenerator(
         request_factory(),
         Settings(),
@@ -876,12 +886,10 @@ def test_summary_is_merged_immediately_before_closing():
         table[SummaryPlan],
     )
 
-    assert [item.segment_id for item in combined.segments] == list(range(1, 8))
-    assert [item.section for item in combined.segments[-4:]] == [
+    assert [item.segment_id for item in combined.segments] == list(range(1, 6))
+    assert [item.section for item in combined.segments[-2:]] == [
         "summary_1",
         "summary_2",
-        "summary_3",
-        "summary_4",
     ]
     assert all(item.source_image_index is None for item in summary_segments)
     assert all(item.visual_type == "text_card" for item in summary_visuals)
@@ -918,7 +926,7 @@ def test_summary_requested_duration_sets_audio_scene_floor(request_factory, tmp_
         tmp_path,
     )
 
-    assert all(segment.duration >= 8.0 for segment in narration.segments[-4:])
+    assert all(segment.duration >= 8.0 for segment in narration.segments[-2:])
 
 
 @pytest.mark.parametrize("distribution_type,maximum", [("long_form", 13), ("short_form", 6)])

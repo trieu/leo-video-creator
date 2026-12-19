@@ -15,7 +15,7 @@ Content brief: $content
 Image evidence for segment assignment: $vision
 Source notes (context and constraints, not independent verification): $source_notes
 $segment_instruction These $minimum_segments-$maximum_segments editorial
-limits include the opening hook and detail segments, but exclude the four generated summary segments
+limits include the opening hook and detail segments, but exclude the two generated summary scenes
 and the separately rendered closing card. Each editorial segment should normally take
 $segment_duration and focus on one cognitive unit.
 Keep sentences $sentence_target. Use natural spoken prose with readable transitions.

@@ -78,7 +78,7 @@ def test_render_resumes_scene_by_scene_and_tts_is_not_repeated(env, monkeypatch)
         env.service().execute(record.job_id)
     llm_calls, tts_calls = len(env.llm.prompts), len(env.tts.calls)
     env.service().execute(record.job_id)
-    assert rendered == [1, 2, 3, 4, 5, 6, 7, 3]
+    assert rendered == [1, 2, 3, 4, 5, 3]
     assert (len(env.llm.prompts), len(env.tts.calls)) == (llm_calls, tts_calls)
 
 

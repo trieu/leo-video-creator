@@ -72,7 +72,7 @@ Phần tóm tắt được tạo riêng, không làm thay đổi các đoạn l�
 phần này vào lời thoại và hình ảnh khi tạo video.
 
 ```text
-mở đầu + nội dung chi tiết + 0 hoặc 4 cảnh tóm tắt + cảnh kết do hệ thống dựng
+mở đầu + nội dung chi tiết + 0 hoặc 2 cảnh tóm tắt + cảnh kết do hệ thống dựng
 ```
 
 ### 6. Có thể thay nhà cung cấp mà không đổi quy trình
@@ -423,9 +423,10 @@ classDiagram
       +duration
       +takeaway_rank
       +evidence_gap
+      +evidence_note
     }
     KeyTakeawayResult "1" *-- "0..3" KeyTakeaway
-    SummaryPlan "1" *-- "0..4" SummaryScene
+    SummaryPlan "1" *-- "0..2" SummaryScene
     KeyTakeawayResult --> ContentResult : rút ý từ
     SummaryPlan --> KeyTakeawayResult : trình bày
     SummaryScene --> KeyTakeaway : có thể gắn với một ý chính
@@ -537,7 +538,7 @@ flowchart TD
 | 3 | `verify_content` | `content.json`, `vision.json`, chủ đề và ghi chú nguồn | `verified_content.json` | Đối chiếu bản nháp với toàn bộ bằng chứng, hạ cấp nội dung chưa được hỗ trợ và xuất bản nội dung đã kiểm tra cho các bước sau. |
 | 4 | `write_narration` | `verified_content.json`, `vision.json` | `narration_plan.json` | Viết lời thoại theo thứ tự và ghép từng đoạn với ảnh phù hợp. |
 | 5 | `extract_takeaways` | Nội dung đã kiểm tra, kết quả phân tích ảnh và lời thoại | `takeaways.json` | Chọn tối đa ba ý chính có bằng chứng; ghi rõ nếu bằng chứng chưa đủ. |
-| 6 | `generate_summary` | Nội dung đã kiểm tra, lời thoại và ý chính | `summary_plan.json` | Tạo phần tóm tắt rỗng khi tắt, hoặc đúng bốn cảnh khi bật. |
+| 6 | `generate_summary` | Nội dung đã kiểm tra, lời thoại và ý chính | `summary_plan.json` | Tạo phần tóm tắt rỗng khi tắt, hoặc đúng hai cảnh khi bật. |
 | 7 | `plan_visuals` | Lời thoại, kết quả phân tích ảnh và ảnh nguồn | `visual_plan.json` | Chọn hình ảnh hoặc thẻ chữ cho từng đoạn biên tập. |
 | 8 | `create_audio` | Lời thoại biên tập và phần tóm tắt | `audio/narration.json`, WAV, MP3 | Ghép lời thoại, tạo hoặc dùng lại âm thanh từng câu, kiểm tra ngôn ngữ và lập dòng thời gian. |
 | 9 | `render_scenes` | Kế hoạch hình ảnh, phần tóm tắt, thời lượng, phân loại ảnh và ảnh nguồn | `render/complete.json`, các clip MP4 | Dựng cảnh biên tập, cảnh tóm tắt và cảnh kết do hệ thống tạo. |

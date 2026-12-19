@@ -18,7 +18,7 @@ from .config import SUPPORTED_EXTENSIONS, Settings
 from .jobs import SourceMetadata
 from .media import FFmpeg
 from .models import ImageAsset, ImageContentType, VisualScene
-from .text import bullet_lines, wrap
+from .text import wrap
 
 log: logging.Logger = logging.getLogger(__name__)
 CARD_TOP, CARD_BOTTOM = (18, 22, 30), (32, 42, 62)
@@ -493,7 +493,10 @@ class FrameComposer:
 
     def card_overlay(self, scene: VisualScene) -> Image.Image:
         caption_lines = [line.strip() for line in scene.caption.splitlines() if line.strip()]
-        if len(caption_lines) == 3 and all(line[:1] in {"•", "-", "*"} for line in caption_lines):
+        bullet_count = sum(line[:1] in {"•", "-", "*"} for line in caption_lines)
+        if 1 <= bullet_count <= 3 and all(
+            line[:1] in {"•", "-", "*"} for line in caption_lines[:bullet_count]
+        ):
             return self.summary_overview_overlay(scene)
 
         w, h = self.size
@@ -515,15 +518,24 @@ class FrameComposer:
         return overlay
 
     def summary_overview_overlay(self, scene: VisualScene) -> Image.Image:
-        """Render the summary overview as one header and three distinct bullet rows."""
+        """Render the summary overview as one header and distinct supported bullet rows."""
         w, h = self.size
         unit = min(h, w * 16 // 9)
         margin = int(w * 0.10)
         overlay = Image.new("RGBA", self.size, (0, 0, 0, 0))
         draw = ImageDraw.Draw(overlay)
-        bullets = bullet_lines(scene.caption)
-        if len(bullets) != 3:
-            raise ValueError("Key Takeaways overview requires exactly three bullets")
+        bullets = [
+            line.strip()[1:].strip()
+            for line in scene.caption.splitlines()
+            if line.strip()[:1] in {"•", "-", "*"}
+        ]
+        if not 1 <= len(bullets) <= 3:
+            raise ValueError("Key Takeaways overview requires one to three bullets")
+        evidence_note = " ".join(
+            line.strip()
+            for line in scene.caption.splitlines()
+            if line.strip() and line.lstrip()[:1] not in {"•", "-", "*"}
+        )
 
         header_font = self.fonts.get(max(18, int(unit * 0.050)))
         header_y = int(h * 0.12)
@@ -538,7 +550,8 @@ class FrameComposer:
         )
 
         row_top = int(h * 0.25)
-        row_height = int(h * 0.115)
+        available_height = int(h * (0.24 if evidence_note else 0.34))
+        row_height = available_height // len(bullets)
         bullet_size = max(4, int(unit * 0.009))
         text_x = margin + bullet_size * 4
         max_width = w - margin - text_x
@@ -573,6 +586,22 @@ class FrameComposer:
                 y,
                 (235, 240, 245, 255),
                 leading=1.25,
+            )
+        if evidence_note:
+            note_font = self.fonts.get(max(9, int(unit * 0.019)))
+            note_lines = wrap(
+                evidence_note,
+                w - 2 * margin,
+                lambda value: draw.textlength(value, font=note_font),
+            )
+            self._block(
+                draw,
+                note_lines,
+                note_font,
+                margin,
+                int(h * 0.56),
+                (235, 198, 116, 255),
+                leading=1.2,
             )
         return overlay
 

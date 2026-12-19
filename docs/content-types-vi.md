@@ -199,7 +199,7 @@ Video được trình bày theo thứ tự:
 1. **Mở đầu:** một cảnh chữ nêu câu hỏi hoặc ý đáng chú ý.
 2. **Nội dung chính:** thường có một đoạn giải thích cho mỗi ảnh nguồn. Nếu không có ảnh, cảnh có thể
    dùng thẻ chữ.
-3. **Tóm tắt:** mặc định gồm bốn thẻ chữ dọc 9:16, đặt trước cảnh kết. Có thể tắt bằng
+3. **Tóm tắt:** mặc định gồm hai thẻ chữ dọc 9:16, đặt trước cảnh kết. Có thể tắt bằng
    `summary_enabled=False`.
 4. **Cảnh kết:** thẻ tiêu đề và lời kêu gọi riêng do hệ thống dựng.
 
@@ -224,18 +224,17 @@ Khi `summary_enabled=True`, quy trình sẽ:
 1. Xem lại toàn bộ bản tóm tắt nội dung, bằng chứng từ ảnh, ghi chú nguồn và lời thoại chính.
 2. Chọn tối đa ba ý riêng biệt, mỗi ý phải có bằng chứng hỗ trợ.
 3. Nếu chưa đủ ba ý, ghi rõ điều gì còn thiếu thay vì tự tạo thêm ý.
-4. Tạo đúng bốn cảnh:
-   - Cảnh 1: tiêu đề chính xác `Key Takeaways` và ba gạch đầu dòng riêng biệt.
-   - Cảnh 2: ý được xếp hạng thứ nhất.
-   - Cảnh 3: ý được xếp hạng thứ hai.
-   - Cảnh 4: ý thứ ba, hoặc giải thích vì sao tài liệu chưa đủ bằng chứng.
+4. Tạo đúng hai cảnh:
+   - Cảnh 1: tiêu đề `Key Takeaways` đã bản địa hóa, tối đa ba gạch đầu dòng theo thứ hạng và ghi chú thiếu bằng chứng khi cần.
+   - Cảnh 2: `One-line recap`, chỉ nêu ý quan trọng nhất có bằng chứng.
 5. Dựng các cảnh thành thẻ chữ dọc 9:16 bằng ngôn ngữ đã chọn, không dùng lại ảnh nguồn.
 6. Đặt phần tóm tắt ngay trước cảnh kết.
 
 Độ dài tiêu đề, chú thích và lời thoại của các thẻ này phụ thuộc vào định dạng video và loại nội dung
-đã chọn. Nếu thiếu bằng chứng cho một ý, cảnh tương ứng phải nêu rõ giới hạn đó. Nếu lời thoại của
-cảnh vượt thời lượng cho phép, hệ thống có thể yêu cầu rút gọn riêng phần lời thoại một lần; các
-thông tin trình bày khác phải được giữ nguyên.
+đã chọn. Nếu thiếu ý, cảnh 1 chỉ hiển thị các ý có bằng chứng và nêu rõ giới hạn; cảnh 2 vẫn tóm tắt
+ý hạng 1, hoặc nêu giới hạn khi không có ý nào được hỗ trợ. Nếu lời thoại của cảnh vượt thời lượng
+cho phép, hệ thống có thể yêu cầu rút gọn riêng phần lời thoại một lần; các thông tin trình bày
+khác phải được giữ nguyên.
 
 Khi `summary_enabled=False`, hệ thống không gọi AI để rút ý hay viết phần tóm tắt. Video chỉ còn phần
 nội dung chính và cảnh kết.
@@ -408,7 +407,7 @@ phải được sử dụng đúng một lần.
 | `keywords` | `tuple[str, ...]` | `()` | Từ khóa giúp chọn trọng tâm; bản thân chúng không phải bằng chứng. |
 | `content_type` | enum | `learning` | Chọn cách xây dựng nội dung và lời thoại. |
 | `distribution_type` | enum | `long_form` | Chọn nhịp độ, số đoạn, thời lượng, độ dài câu và lượng chữ trên hình. |
-| `summary_enabled` | `bool` | `true` | Bật phần tóm tắt gồm bốn cảnh; dùng `--no-summary` trên CLI để tắt. |
+| `summary_enabled` | `bool` | `true` | Bật phần tóm tắt gồm hai cảnh; dùng `--no-summary` trên CLI để tắt. |
 | `language` | `str` | `vi` | Ngôn ngữ lời thoại và chữ trên cảnh; `vn` được đổi thành `vi`. |
 | `source_notes` | `str` | `""` | Ngữ cảnh, thông tin cần đưa vào và những điều cần thận trọng khi trình bày. |
 | `voice` | `str \| null` | `null` | Chọn giọng đọc TTS; nếu bỏ qua, dùng giọng đã cấu hình. |

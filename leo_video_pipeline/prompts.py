@@ -27,7 +27,7 @@ from .models import (
     VisionResult,
     VisualPlan,
 )
-from .text import bullet_lines, localize_spoken_numbers, validate_spoken_language
+from .text import bullet_lines, localize_spoken_numbers, split_sentences, validate_spoken_language
 
 log = logging.getLogger(__name__)
 R = TypeVar("R", bound=BaseModel)
@@ -43,6 +43,18 @@ SUMMARY_OVERVIEW_TITLES = {
     "th": "ประเด็นสำคัญ",
     "vi": "Điểm chính",
     "zh": "重点摘要",
+}
+SUMMARY_RECAP_TITLES = {
+    "de": "Zusammenfassung in einem Satz",
+    "en": "One-line recap",
+    "es": "Resumen en una frase",
+    "fr": "Récapitulatif en une phrase",
+    "id": "Rekap satu kalimat",
+    "ja": "一文要約",
+    "ko": "한 줄 요약",
+    "th": "สรุปหนึ่งบรรทัด",
+    "vi": "Tóm tắt một câu",
+    "zh": "一句话总结",
 }
 _INSIGNIFICANT_TERMS = {
     "about",
@@ -431,6 +443,7 @@ class SummaryVisualPlanner:
         title_limit = f"at most {distribution.title_limit + 4}"
         caption_limit = f"at most {distribution.caption_limit * 2}"
         overview_title = SUMMARY_OVERVIEW_TITLES[request.language]
+        recap_title = SUMMARY_RECAP_TITLES[request.language]
         return (
             f"Design for a 9:16 mobile frame with one dominant headline, strong contrast, consistent "
             f"typography and spacing, and clear safe-zone placement. Write every title, caption, "
@@ -439,8 +452,10 @@ class SummaryVisualPlanner:
             f"{caption_limit} words in captions when that length preserves the complete meaning. "
             "Never cut a thought mid-clause just to satisfy brevity. Every visual_prompt must leave "
             f"subtitles clear at the bottom. Scene 1 uses the exact localized header {overview_title!r} "
-            "and exactly three newline-separated bullets. Each bullet is a complete, human-readable "
-            "idea, normally 5-12 words. Scenes 2-4 expand the corresponding bullets in order."
+            "and one to three newline-separated bullets, followed by an evidence note only when "
+            "fewer than three supported ideas are available. Each bullet is a complete, human-readable "
+            f"idea, normally 5-12 words. Scene 2 uses the exact localized header {recap_title!r}, "
+            "with one prominent sentence and minimal supporting text."
         )
 
 
@@ -715,6 +730,17 @@ class KeyTakeawayExtractor(PromptTask[KeyTakeawayResult]):
             *self.content.interpretations,
             self.content.closing_takeaway,
             *self.content.narrative_arc,
+            *[
+                text
+                for fact in self.vision.image_facts
+                for text in (
+                    fact.description,
+                    *fact.readable_text,
+                    *fact.evidence,
+                    *fact.concepts,
+                )
+                if text.strip()
+            ],
         ]
         editorial_statements = [
             self.narration.thesis,
@@ -771,7 +797,7 @@ class KeyTakeawayExtractor(PromptTask[KeyTakeawayResult]):
 
 
 class SummarySceneGenerator(PromptTask[SummaryPlan]):
-    """Generate the four evidence-grounded summary scenes before the renderer's final CTA."""
+    """Generate two evidence-grounded summary scenes before the renderer's final CTA."""
 
     schema, label = SummaryPlan, "key_takeaway_summary"
 
@@ -809,6 +835,9 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
         del error
         repaired = False
         overview_title = SUMMARY_OVERVIEW_TITLES[self.request.language]
+        recap_title = SUMMARY_RECAP_TITLES[self.request.language]
+        ranked = self._localized_takeaway_highlights()
+        evidence_note = " ".join(self.takeaways.evidence_gaps).strip()
         if result.scenes:
             overview = result.scenes[0]
             if overview.title.strip() != overview_title:
@@ -817,37 +846,50 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
             if overview.highlight.strip() != overview_title:
                 overview.highlight = overview_title
                 repaired = True
-            bullets = bullet_lines(overview.caption)
-            if len(bullets) == 3:
-                ranked = self._localized_takeaway_highlights()
-                normalized_bullets = [ranked.get(rank, bullets[rank - 1]) for rank in (1, 2, 3)]
-                for rank, detail in enumerate(result.scenes[1:4], 1):
-                    expected = normalized_bullets[rank - 1]
-                    if detail.highlight.strip() != expected:
-                        log.warning(
-                            "Summary scene %s highlight aligned with overview bullet %s after retries",
-                            detail.scene_number,
-                            rank,
-                        )
-                        detail.highlight = expected
-                        repaired = True
-                normalized_caption = "\n".join(f"• {bullet}" for bullet in normalized_bullets)
-                if overview.caption != normalized_caption:
-                    overview.caption = normalized_caption
-                    repaired = True
-        if result.scenes and len(result.scenes[1:]) == 3:
-            bullets = bullet_lines(result.scenes[0].caption)
-            if len(bullets) == 3:
-                for detail, bullet in zip(result.scenes[1:4], bullets):
-                    if detail.highlight.strip() != bullet:
-                        detail.highlight = bullet
-                        repaired = True
-        caption_limit = self.strategy.distribution.caption_limit * 2
-        for detail in result.scenes[1:4]:
-            idea = self._localized_takeaways().get(detail.scene_number - 1)
-            if idea is not None and len(detail.caption.split()) > caption_limit:
-                detail.caption = idea.highlight
+            normalized_bullets = [ranked[rank] for rank in sorted(ranked)]
+            normalized_caption = "\n".join(f"• {bullet}" for bullet in normalized_bullets)
+            if overview.caption != normalized_caption:
+                overview.caption = normalized_caption
                 repaired = True
+            normalized_note = evidence_note if len(ranked) < 3 else ""
+            if overview.evidence_note != normalized_note:
+                overview.evidence_note = normalized_note
+                repaired = True
+            overview.takeaway_rank = None
+            overview.evidence_gap = len(ranked) < 3
+        if len(result.scenes) == 2:
+            recap = result.scenes[1]
+            if recap.title.strip() != recap_title:
+                recap.title = recap_title
+                repaired = True
+            strongest = ranked.get(1)
+            if strongest and recap.highlight.strip() != strongest:
+                recap.highlight = strongest
+                repaired = True
+            if strongest and len(recap.caption.split()) > self.strategy.distribution.caption_limit * 2:
+                recap.caption = strongest
+                repaired = True
+            if strongest and not _supports(
+                recap.caption,
+                strongest,
+                minimum=1,
+            ):
+                recap.caption = strongest
+                repaired = True
+            if strongest and not _supports(
+                recap.narration,
+                strongest,
+                minimum=1,
+            ):
+                recap.narration = strongest
+                repaired = True
+            if not strongest and evidence_note:
+                recap.caption = evidence_note
+                recap.narration = evidence_note
+                recap.highlight = evidence_note
+                repaired = True
+            recap.takeaway_rank = 1 if strongest else None
+            recap.evidence_gap = strongest is None
         return result if repaired else None
 
     def validate(self, result):
@@ -863,10 +905,12 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
             return
         distribution = self.strategy.distribution
         minimum, maximum = distribution.duration_range
-        supported_ranks = {idea.rank for idea in self.takeaways.ideas}
+        ideas_by_rank = self._localized_takeaways()
         overview = result.scenes[0]
+        recap = result.scenes[1]
         bullets = bullet_lines(overview.caption)
         overview_title = SUMMARY_OVERVIEW_TITLES[self.request.language]
+        recap_title = SUMMARY_RECAP_TITLES[self.request.language]
         if overview.title.strip() != overview_title:
             log.warning(
                 "Summary overview title normalized to %s for %s",
@@ -876,28 +920,71 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
             overview.title = overview_title
         if overview.highlight.strip() != overview_title:
             overview.highlight = overview_title
-        if len(bullets) != 3:
-            raise ValueError("Summary scene 1 caption must contain exactly three bullet points")
-        ranked = self._localized_takeaway_highlights()
-        bullets = [ranked.get(rank, bullets[rank - 1]) for rank in (1, 2, 3)]
-        canonical_caption = "\n".join(f"• {bullet}" for bullet in bullets)
+        if recap.title.strip() != recap_title:
+            recap.title = recap_title
+        expected_bullets = [
+            ideas_by_rank[rank].highlight.strip()
+            for rank in range(1, len(ideas_by_rank) + 1)
+        ]
+        if bullets != expected_bullets:
+            if len(bullets) > 3:
+                raise ValueError("Summary scene 1 may contain at most three bullet points")
+            raise ValueError("Summary scene 1 bullets must match ranked takeaways in order")
+        canonical_caption = "\n".join(f"• {bullet}" for bullet in expected_bullets)
         if overview.caption != canonical_caption:
             log.warning("Summary overview bullets normalized from ranked takeaways")
             overview.caption = canonical_caption
-        for detail in result.scenes[1:]:
-            expected_bullet = bullets[detail.scene_number - 2]
-            if detail.highlight.strip().casefold() != expected_bullet.casefold():
-                log.warning(
-                    "Summary scene %s highlight normalized from overview bullet %s",
-                    detail.scene_number,
-                    detail.scene_number - 1,
-                )
-                detail.highlight = expected_bullet
+        if len(expected_bullets) < 3 and not overview.evidence_note.strip():
+            raise ValueError("Summary scene 1 must identify missing evidence when fewer than three ideas are supported")
+        if len(expected_bullets) == 3 and overview.evidence_note.strip():
+            raise ValueError("Summary scene 1 must not claim an evidence gap when three ideas are supported")
+        for bullet in expected_bullets:
+            if not _supports(
+                overview.narration,
+                bullet,
+                minimum=1,
+            ):
+                raise ValueError("Summary scene 1 narration does not cover every supported bullet")
+        if len(split_sentences(recap.caption)) != 1:
+            raise ValueError("One-line recap must contain exactly one concise sentence")
+        recap_caption_words = len(recap.caption.split())
+        recap_caption_limit = distribution.caption_limit * 2
+        if recap_caption_words > recap_caption_limit:
+            raise ValueError(
+                f"Summary scene 2 caption exceeds the {self.request.distribution_type} word limit: "
+                f"{recap_caption_words} words (maximum {recap_caption_limit})"
+            )
+        if expected_bullets:
+            if recap.takeaway_rank not in (None, 1):
+                recap.takeaway_rank = 1
+            recap.takeaway_rank = 1
+            recap.evidence_gap = False
+            strongest = ideas_by_rank[1]
+            if not _supports(
+                recap.caption,
+                f"{strongest.title} {strongest.highlight} {strongest.explanation}",
+                minimum=1,
+            ):
+                raise ValueError("One-line recap does not reflect the highest-ranked supported takeaway")
+            if not _supports(
+                recap.narration,
+                f"{strongest.title} {strongest.highlight} {strongest.explanation}",
+                minimum=1,
+            ):
+                raise ValueError("One-line recap narration drifts from the highest-ranked supported takeaway")
+            recap.highlight = strongest.highlight
+        else:
+            recap.takeaway_rank = None
+            recap.evidence_gap = True
+            if not recap.caption.strip() or not overview.evidence_note.strip():
+                raise ValueError("Insufficient evidence must be explicit in both summary scenes")
+        overview.takeaway_rank = None
+        overview.evidence_gap = len(expected_bullets) < 3
         for scene in result.scenes:
             title_limit = distribution.title_limit + 4
             caption_limit = distribution.caption_limit * 2
             title_words = len(scene.title.split())
-            visible_bullets = bullets if scene.scene_number == 1 else [scene.caption]
+            visible_bullets = expected_bullets if scene.scene_number == 1 else [scene.caption]
             caption_words = max((len(item.split()) for item in visible_bullets), default=0)
             valid_title = title_words <= title_limit
             valid_caption = caption_words <= caption_limit
@@ -914,7 +1001,7 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
                     f"{caption_words} words (maximum {caption_limit})"
                 )
             if scene.scene_number == 1:
-                for bullet_index, bullet in enumerate(bullets, 1):
+                for bullet_index, bullet in enumerate(expected_bullets, 1):
                     if self.request.language in {"de", "en", "es", "fr", "id", "vi"} and len(bullet.split()) < 4:
                         raise ValueError(
                             f"Summary overview bullet {bullet_index} is a fragment; write a complete thought"
@@ -931,6 +1018,7 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
                 ("caption", scene.caption),
                 ("highlight", scene.highlight),
                 ("visual_prompt", scene.visual_prompt),
+                ("evidence_note", scene.evidence_note),
             ):
                 values = bullet_lines(value) if field_name == "caption" else (value,)
                 try:
@@ -951,7 +1039,15 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
                         scene.scene_number,
                         field_name,
                     )
-            fields = " ".join((scene.title, scene.caption, scene.highlight, scene.visual_prompt))
+            fields = " ".join(
+                (
+                    scene.title,
+                    scene.caption,
+                    scene.highlight,
+                    scene.visual_prompt,
+                    scene.evidence_note,
+                )
+            )
             protected_closing = {
                 self.request.source_metadata.final_title.strip().casefold(),
                 self.request.source_metadata.call_to_action.strip().casefold(),
@@ -970,47 +1066,6 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
             )
             if not scene.narration.strip():
                 raise ValueError(f"Summary scene {scene.scene_number} has empty narration")
-            if scene.scene_number == 1:
-                scene.takeaway_rank = None
-                scene.evidence_gap = False
-            else:
-                expected_rank = scene.scene_number - 1
-                if scene.takeaway_rank != expected_rank:
-                    log.warning(
-                        "Summary scene %s takeaway_rank normalized from %s to %s by scene position",
-                        scene.scene_number,
-                        scene.takeaway_rank,
-                        expected_rank,
-                    )
-                    scene.takeaway_rank = expected_rank
-                expected_gap = expected_rank not in supported_ranks
-                if scene.evidence_gap != expected_gap:
-                    log.warning(
-                        "Summary scene %s evidence_gap normalized from %s to %s from ranked ideas",
-                        scene.scene_number,
-                        scene.evidence_gap,
-                        expected_gap,
-                    )
-                    scene.evidence_gap = expected_gap
-        ideas_by_rank = self._localized_takeaways()
-        for detail in result.scenes[1:]:
-            idea = ideas_by_rank.get(detail.scene_number - 1)
-            if idea is None:
-                continue
-            if not _supports(
-                detail.caption,
-                f"{idea.title} {idea.highlight} {idea.explanation}",
-                minimum=1,
-            ):
-                raise ValueError(f"Summary scene {detail.scene_number} caption drifts from takeaway rank {idea.rank}")
-            if not _supports(
-                detail.narration,
-                f"{idea.title} {idea.highlight} {idea.explanation}",
-                minimum=1,
-            ):
-                raise ValueError(f"Summary scene {detail.scene_number} narration drifts from takeaway rank {idea.rank}")
-            detail.title = idea.title
-            detail.highlight = idea.highlight
 
     def render(self):
         r, strategy = self.request, self.strategy
@@ -1085,15 +1140,18 @@ class SummaryRuntimeRepair(SummarySceneGenerator):
             )
             if not repaired.narration.strip():
                 raise ValueError(f"Summary scene {repaired.scene_number} has empty narration")
-            idea = self._localized_takeaways().get(repaired.scene_number - 1)
-            if idea is not None and not _supports(
-                repaired.narration,
-                f"{idea.title} {idea.highlight} {idea.explanation}",
-                minimum=1,
-            ):
-                raise ValueError(
-                    f"Summary scene {repaired.scene_number} narration drifts from takeaway rank {idea.rank}"
-                )
+            if repaired.scene_number == 1:
+                for idea in self._localized_takeaways().values():
+                    if not _supports(repaired.narration, idea.highlight, minimum=1):
+                        raise ValueError("Summary scene 1 narration does not cover every supported bullet")
+            else:
+                idea = self._localized_takeaways().get(1)
+                if idea is not None and not _supports(
+                    repaired.narration,
+                    f"{idea.title} {idea.highlight} {idea.explanation}",
+                    minimum=1,
+                ):
+                    raise ValueError("One-line recap narration drifts from the highest-ranked takeaway")
 
     def repair(self, result: SummaryPlan, error: ValueError) -> SummaryPlan | None:
         """Keep approved presentation fields while retaining provider-shortened narration."""

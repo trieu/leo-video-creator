@@ -193,7 +193,7 @@ The presentation order is:
 1. **Opening:** a meaningful text-only hook.
 2. **Editorial details:** normally one explanation for each supplied image, or text-card scenes for
    an image-free request.
-3. **Summary:** four mobile-first text-card scenes before the closing card, unless
+3. **Summary:** two mobile-first text-card scenes before the closing card, unless
    `summary_enabled=False`.
 4. **Closing:** a separately rendered title/CTA card owned by the renderer.
 
@@ -221,18 +221,18 @@ When `summary_enabled=True`, the pipeline:
 1. reads the complete content brief, all image evidence, source notes, and editorial narration;
 2. extracts up to three distinct ranked ideas with concrete supporting evidence;
 3. records an explicit evidence gap if fewer than three ideas are supportable;
-4. generates exactly four summary scenes:
-   - scene 1: exact `Key Takeaways` header with three separate bullet points;
-   - scene 2: ranked idea 1;
-   - scene 3: ranked idea 2;
-   - scene 4: ranked idea 3, or an explicit evidence-gap message;
+4. generates exactly two summary scenes:
+   - scene 1: exact `Key Takeaways` header with up to three ranked bullet points and an explicit evidence note when support is incomplete;
+   - scene 2: an `One-line recap` containing only the strongest supported insight;
 5. renders them as localized 9:16 text cards without source images; and
 6. inserts them immediately before the closing card.
 
 Summary cards use the selected distribution limits and the content strategy's ranking guidance. If
-an unsupported rank is absent, the affected scene explains the evidence limit instead of inventing
-an idea. A measured summary narration that exceeds the runtime ceiling may receive one validated
-summary-only repair; presentation metadata and unaffected scenes must remain unchanged.
+fewer than three supported ideas exist, scene 1 displays only the available bullets and explicitly
+states the evidence limit. Scene 2 remains a recap of rank 1, or an explicit evidence limitation
+when no ideas are supported. A measured summary narration that exceeds the runtime ceiling may
+receive one validated summary-only repair; presentation metadata and unaffected scenes must remain
+unchanged.
 
 When `summary_enabled=False`, takeaway extraction and summary generation return validated empty
 results, so the final sequence is editorial scenes plus the closing card.
@@ -404,7 +404,7 @@ indices in any valid order, but every image is used exactly once.
 | `keywords` | `tuple[str, ...]` | `()` | Optional terms that guide content prioritization; not independent evidence. |
 | `content_type` | enum | `learning` | Selects the editorial strategy and content-specific prompting. |
 | `distribution_type` | enum | `long_form` | Selects pacing, editorial limits, runtime, sentence, and text-density constraints. |
-| `summary_enabled` | `bool` | `true` | Generates the four-scene key-takeaways section; CLI uses `--no-summary` to disable it. |
+| `summary_enabled` | `bool` | `true` | Generates the two-scene key-takeaways section; CLI uses `--no-summary` to disable it. |
 | `language` | `str` | `vi` | Narration, summary, and scene language; `vn` becomes `vi`. |
 | `source_notes` | `str` | `""` | High-priority user context, facts, constraints, and cautions. |
 | `voice` | `str \| null` | `null` | Optional provider-compatible TTS voice override; omission uses configured voice. |

@@ -45,31 +45,48 @@ LEO makes those concerns first-class pipeline contracts rather than prompt sugge
 
 ## Features
 
-### Four-scene key takeaways, by default
+### Two-scene key takeaways, by default
 
-LEO analyzes the **complete content brief, source notes, image evidence, and editorial narration**
-after the main content is written. It extracts up to three distinct ideas ranked by importance and
-builds exactly four summary scenes:
+LEO analyzes the **complete content brief, source notes, image evidence, and editorial narration** after the main content is written. It identifies up to three distinct ideas ranked by importance and builds **exactly two summary scenes**:
 
-1. `Key Takeaways` — a header followed by three separate bullet points;
-2. `Key Idea #1` — the most important insight;
-3. `Key Idea #2` — another supporting insight;
-4. `Key Idea #3` — the final useful lesson, implication, or action.
+1. `Key Takeaways` — a header followed by up to three distinct bullet points highlighting the most important supported findings, insights, lessons, or implications.
+2. `One-line recap` — a single concise sentence capturing the most important insight from the entire content. It reinforces the central message without introducing a new idea.
 
 Summary behavior is evidence-first and content-aware:
 
-- learning, advertising, reporting, books, promotion, documentaries, and news use dedicated
-  ranking guidance;
-- facts, metrics, periods, units, denominators, attribution, and uncertainty are preserved;
-- unsupported statistics, causality, quotes, and interpretations are rejected;
-- fewer than three supported ideas produces an explicit evidence gap instead of a fabricated point;
-- summary cards are designed for 9:16 mobile viewing with short headlines, readable captions,
-  strong hierarchy, safe-zone spacing, localized narration, and synchronized subtitles;
-- summary scenes never reuse source images and never duplicate the author, contact details, or
-  closing CTA;
-- the section is inserted immediately before the unchanged final-scene renderer;
-- use `--no-summary` or `summary_enabled=False` when a job needs the legacy editorial-plus-closing
-  sequence.
+- Learning, advertising, reporting, books, promotion, documentaries, and news use dedicated ranking guidance to identify relevant takeaways.
+- The available takeaways are ranked by importance, based on the complete content and available evidence.
+- The one-line recap expresses only the single most important idea. It must not combine multiple insights or introduce unsupported claims.
+- Facts, metrics, periods, units, denominators, attribution, and uncertainty are preserved.
+- Unsupported statistics, causality, quotes, and interpretations are rejected.
+- When fewer than three distinct ideas are supported, the available takeaways are presented and missing points explicitly indicate an evidence gap instead of fabricating content.
+- Summary scenes are designed for 9:16 mobile viewing, with short headlines, readable captions, strong visual hierarchy, safe-zone spacing, localized narration, and synchronized subtitles.
+- The `Key Takeaways` scene uses a clear, readable layout with as many distinct supported bullets as are available, up to three. The `One-line recap` scene emphasizes one central message with minimal text.
+- Summary scenes never reuse source images and never duplicate the author, contact details, or closing CTA.
+- Both summary scenes are inserted immediately before the unchanged final-scene renderer.
+- Use `--no-summary` or `summary_enabled=False` to render only the editorial sequence and closing scene.
+
+**Expected scene structure:**
+
+```text
+Main Editorial Content
+        |
+        v
+Key Takeaways
+  • Supported takeaway 1
+  • Supported takeaway 2 (when available)
+  • Supported takeaway 3 (when available)
+  Evidence gap note when fewer than three are supported
+        |
+        v
+One-line recap
+  The single most important insight.
+        |
+        v
+Unchanged Final Scene
+```
+
+**Scene count: exactly 2 summary scenes**, regardless of content type.
 
 ### Evidence-grounded generation
 
@@ -89,8 +106,8 @@ Summary behavior is evidence-first and content-aware:
 - Narration is generated and validated before visual planning.
 - Supports long-form explanations and short-form social content.
 - Editorial segment limits remain separate from summary and closing presentation scenes.
-- Long-form summaries use up to 7-word titles and 14-word captions; short-form summaries stay under
-  5 words and 10 words respectively.
+- Long-form summary titles allow up to 11 words and each visible bullet/recap up to 28 words.
+  Short-form titles allow up to 8 words and each bullet/recap up to 18 words.
 - Seven built-in content strategies:
   - `learning`
   - `creative_ad`
@@ -100,7 +117,7 @@ Summary behavior is evidence-first and content-aware:
   - `documentary`
   - `news_analysis`
 - Opens with a meaningful text hook, assigns exactly one narration explanation to each input
-  image, adds four evidence-grounded key-takeaway scenes by default, and renders a separate
+  image, adds two evidence-grounded summary scenes by default, and renders a separate
   closing CTA card.
 - Binds every narration segment to a `source_image_index`, so audio, subtitles, and visuals explain
   the same evidence.
@@ -215,7 +232,7 @@ The pipeline uses LangGraph checkpoints and SHA-256 integrity receipts:
 2. enrich evidence;
 3. write narration;
 4. extract ranked key takeaways;
-5. generate four summary scenes;
+5. generate two summary scenes;
 6. plan editorial visuals;
 7. create narration audio;
 8. render editorial and summary scenes;
@@ -417,7 +434,7 @@ Common options:
 | `--source-notes TEXT` | High-priority evidence and constraints |
 | `--content-type TYPE` | Editorial strategy |
 | `--distribution-type TYPE` | `long_form` or `short_form` |
-| `--no-summary` | Disable the default four-scene key-takeaways section |
+| `--no-summary` | Disable the default two-scene key-takeaways section |
 | `--language CODE` | Narration and scene language |
 | `--provider NAME` | LLM/vision provider override |
 | `--tts-provider NAME` | Speech provider override |
@@ -431,11 +448,11 @@ Videos follow this presentation order:
 
 1. **Opening** — meaningful text-only hook with a specific title and caption.
 2. **Details** — exactly one evidence-matched explanation for each input image.
-3. **Summary 1** — mobile overview of the three selected ideas.
-4. **Summary 2-4** — one concise scene for each ranked key idea or explicit evidence gap.
+3. **Summary 1** — `Key Takeaways` with up to three ranked bullet points and an explicit evidence note when needed.
+4. **Summary 2** — `One-line recap` containing only the strongest supported insight.
 5. **Final** — separately rendered title and CTA card.
 
-For a three-image request, LEO creates one opening, three image explanation scenes, four summary
+For a three-image request, LEO creates one opening, three image explanation scenes, two summary
 scenes, and one closing card. Summary scenes use text cards and never reuse source images. The same
 source-image index is persisted through editorial narration, visual planning, rendering, and
 subtitles.
@@ -462,7 +479,7 @@ The test suite covers:
 - provider payloads and structured outputs;
 - retries, recovery, and artifact integrity;
 - all seven content types combined with both distribution formats;
-- exactly three ranked ideas, evidence gaps, and exactly four summary scenes;
+- up to three ranked ideas, evidence gaps, and exactly two summary scenes;
 - summary ordering, scene counts, narration timing, and disabled-summary compatibility;
 - multilingual narration and Vietnamese number pronunciation;
 - image-to-audio/subtitle consistency;
