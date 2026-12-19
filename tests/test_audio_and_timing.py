@@ -3,9 +3,9 @@ from pathlib import Path
 import pytest
 from conftest import FakeTTS, responses, wav_bytes
 
-from video_pipeline.audio import NarrationBuilder, Pcm
-from video_pipeline.config import Settings
-from video_pipeline.models import NarrationPlan, SegmentAudio
+from leo_video_pipeline.audio import NarrationBuilder, Pcm
+from leo_video_pipeline.config import Settings
+from leo_video_pipeline.models import NarrationPlan, SegmentAudio
 
 
 def test_timeline_is_contiguous_and_sample_accurate(tmp_path, request_factory):

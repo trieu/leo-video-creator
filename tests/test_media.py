@@ -4,9 +4,9 @@ import threading
 
 import pytest
 
-from video_pipeline.assembler import VideoAssembler
-from video_pipeline.config import Settings
-from video_pipeline.media import FFmpeg, FFmpegError
+from leo_video_pipeline.assembler import VideoAssembler
+from leo_video_pipeline.config import Settings
+from leo_video_pipeline.media import FFmpeg, FFmpegError
 
 
 def test_ffmpeg_error_contains_operation_context(tmp_path):

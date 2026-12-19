@@ -1,7 +1,7 @@
 """LEO Video Creator public package API."""
 from importlib.metadata import PackageNotFoundError, version
 
-from video_pipeline import (
+from leo_video_pipeline import (
     JobSpec,
     Settings,
     SourceMetadata,

@@ -328,7 +328,7 @@ not change the evidence or content-type contracts.
 ### CLI: educational short-form video
 
 ```bash
-./create-video.sh \
+./shell/create-video.sh \
   --input-dir photos \
   --topic "How vector search works" \
   --content-type learning \
@@ -340,7 +340,7 @@ not change the evidence or content-type contracts.
 ### CLI: long-form factual analysis
 
 ```bash
-./create-video.sh \
+./shell/create-video.sh \
   --input-dir photos \
   --topic "What the latest AI regulation changes mean" \
   --content-type news_analysis \

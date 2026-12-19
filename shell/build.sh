@@ -2,12 +2,13 @@
 
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$ROOT_DIR"
 
 usage() {
     cat <<'EOF'
-Usage: ./build.sh [--upload]
+Usage: ./shell/build.sh [--upload]
 
 Build the source and wheel distributions. When --upload is supplied, validate
 and publish the distributions in dist/ to PyPI with Twine.

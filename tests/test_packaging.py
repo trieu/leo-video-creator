@@ -1,10 +1,11 @@
 import re
+import subprocess
 from dataclasses import fields
 from importlib import resources
 from pathlib import Path
 
 import leo_video_creator
-from video_pipeline.config import _ENV_NAMES, Settings
+from leo_video_pipeline.config import _ENV_NAMES, Settings
 
 
 def test_distribution_name_and_console_entry_points():
@@ -13,8 +14,8 @@ def test_distribution_name_and_console_entry_points():
 
     assert re.search(r'^name = "leo-video-creator"$', text, re.MULTILINE)
     assert re.search(r'^version = "[^"]+"$', text, re.MULTILINE)
-    assert 'leo-video-creator = "video_pipeline.cli:main"' in text
-    assert 'leo-create-video = "video_pipeline.cli:main"' in text
+    assert 'leo-video-creator = "leo_video_pipeline.cli:main"' in text
+    assert 'leo-create-video = "leo_video_pipeline.cli:main"' in text
 
 
 def test_alias_package_exposes_public_api():
@@ -33,14 +34,83 @@ def test_alias_package_exposes_public_api():
 def test_readme_and_cli_use_leo_identity():
     root = Path(__file__).resolve().parents[1]
     readme = (root / "README.md").read_text(encoding="utf-8")
-    cli = (root / "video_pipeline/cli.py").read_text(encoding="utf-8")
+    cli = (root / "leo_video_pipeline/cli.py").read_text(encoding="utf-8")
 
     assert readme.startswith("# LEO Video Creator")
     assert "LEO Video Creator" in cli
 
 
+def test_implementation_package_uses_leo_name():
+    root = Path(__file__).resolve().parents[1]
+
+    assert (root / "leo_video_pipeline/__init__.py").is_file()
+    assert (root / "leo_video_pipeline/py.typed").is_file()
+    assert not (root / "video_pipeline").exists()
+
+
+def test_shell_scripts_are_grouped_in_shell_directory():
+    root = Path(__file__).resolve().parents[1]
+    scripts = {
+        "build.sh",
+        "clean-video-caches.sh",
+        "create-video.sh",
+        "setup-dev.sh",
+        "tests.sh",
+    }
+
+    assert all((root / "shell" / name).is_file() for name in scripts)
+    assert all((root / "shell" / name).stat().st_mode & 0o111 for name in scripts)
+    assert all(not (root / name).exists() for name in scripts)
+
+
+def test_main_entry_point_is_consolidated_in_public_package():
+    root = Path(__file__).resolve().parents[1]
+
+    assert not (root / "main.py").exists()
+    assert (root / "leo_video_creator/__main__.py").is_file()
+
+    create_script = (root / "shell/create-video.sh").read_text(encoding="utf-8")
+    assert ".venv/bin/python -m leo_video_creator" in create_script
+
+
+def test_shell_scripts_pass_bash_syntax_check():
+    root = Path(__file__).resolve().parents[1]
+
+    for script in sorted((root / "shell").glob("*.sh")):
+        subprocess.run(
+            ["bash", "-n", str(script)],
+            check=True,
+            cwd=root,
+            capture_output=True,
+            text=True,
+        )
+
+
+def test_build_script_resolves_repository_from_another_working_directory(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    result = subprocess.run(
+        [str(root / "shell/build.sh"), "--help"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0
+    assert "Usage: ./shell/build.sh [--upload]" in result.stdout
+
+
+def test_test_script_runs_pytest_in_parallel():
+    root = Path(__file__).resolve().parents[1]
+    script = (root / "shell/tests.sh").read_text(encoding="utf-8")
+
+    assert 'import xdist' in script
+    assert '-n "$PYTEST_WORKERS"' in script
+    assert "--dist load" in script
+
+
 def test_packaged_source_metadata_resource_is_valid():
-    from video_pipeline.jobs import load_default_json_object
+    from leo_video_pipeline.jobs import load_default_json_object
 
     values = load_default_json_object()
     assert values["author"]
@@ -49,7 +119,7 @@ def test_packaged_source_metadata_resource_is_valid():
 
 
 def test_packaged_ai_prompt_templates_are_available():
-    package = resources.files("video_pipeline.ai_prompts")
+    package = resources.files("leo_video_pipeline.ai_prompts")
     expected = {
         "content.txt",
         "content_verification.txt",

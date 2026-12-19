@@ -9,14 +9,14 @@ from openai import APIConnectionError as OpenAIConnectionError
 from PIL import Image
 from pydantic import ValidationError
 
-from video_pipeline.ai import LLM_PROVIDERS, TTS_PROVIDERS, create_llm, create_tts
-from video_pipeline.ai.anthropic import AnthropicLLM
-from video_pipeline.ai.base import InvalidResponse, image_content, is_transient, with_retry
-from video_pipeline.ai.openai import OpenAILLM, OpenAITTS
-from video_pipeline.config import AI_PROVIDER_NAMES, TTS_PROVIDER_NAMES, Settings
-from video_pipeline.core_api import VideoJobRequest
-from video_pipeline.jobs import PipelineRequest
-from video_pipeline.models import VisionResult
+from leo_video_pipeline.ai import LLM_PROVIDERS, TTS_PROVIDERS, create_llm, create_tts
+from leo_video_pipeline.ai.anthropic import AnthropicLLM
+from leo_video_pipeline.ai.base import InvalidResponse, image_content, is_transient, with_retry
+from leo_video_pipeline.ai.openai import OpenAILLM, OpenAITTS
+from leo_video_pipeline.config import AI_PROVIDER_NAMES, TTS_PROVIDER_NAMES, Settings
+from leo_video_pipeline.core_api import VideoJobRequest
+from leo_video_pipeline.jobs import PipelineRequest
+from leo_video_pipeline.models import VisionResult
 
 
 class ErrorWithStatus(RuntimeError):

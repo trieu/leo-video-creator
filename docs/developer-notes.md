@@ -20,7 +20,7 @@ job. Set `MAX_IMAGES` in `.env.example` or the environment to change it.
 ## Setup
 
 ```bash
-./setup-dev.sh
+./shell/setup-dev.sh
 ```
 
 The setup script:
@@ -83,7 +83,7 @@ process environment.
 ## CLI usage
 
 ```bash
-./create-video.sh \
+./shell/create-video.sh \
   --source-metadata sample/input1/source-metadata.json
 ```
 
@@ -125,7 +125,7 @@ Install the package:
 pip install leo-video-creator
 ```
 
-Import the stable API from `leo_video_creator`. `video_pipeline` is the implementation package and
+Import the stable API from `leo_video_creator`. `leo_video_pipeline` is the implementation package and
 is not the recommended application integration boundary.
 
 ```python
@@ -543,7 +543,7 @@ If `STORAGE_BACKEND` is omitted, `DATABASE_URL` selects PostgreSQL; otherwise th
 back to SQLite.
 
 Job IDs are deterministic for the same immutable job specification. Input hashes, provider settings,
-and `revision` affect the identity. Update `PIPELINE_VERSION` in `video_pipeline/jobs.py` when code
+and `revision` affect the identity. Update `PIPELINE_VERSION` in `leo_video_pipeline/jobs.py` when code
 changes should make existing inputs produce different outputs.
 
 Job status values are:
@@ -598,7 +598,7 @@ Use a disposable test database. Never point tests at a production database.
 The distribution name is `leo-video-creator`; the import package remains `leo_video_creator`.
 
 ```bash
-./build.sh
+./shell/build.sh
 ```
 
 Build artifacts are written to `dist/`. The wheel and source distribution use the package metadata,

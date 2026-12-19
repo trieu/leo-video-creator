@@ -1,6 +1,6 @@
 import pytest
 
-from video_pipeline.text import display_width, localize_spoken_numbers, split_sentences, vietnamese_integer, wrap
+from leo_video_pipeline.text import display_width, localize_spoken_numbers, split_sentences, vietnamese_integer, wrap
 
 
 @pytest.mark.parametrize("text,count", [

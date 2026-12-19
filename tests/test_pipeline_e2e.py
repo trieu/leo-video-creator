@@ -6,9 +6,9 @@ import httpx
 import pytest
 from conftest import responses, wav_bytes
 
-from video_pipeline.ai.openrouter import OpenRouterLLM, OpenRouterTTS
-from video_pipeline.models import VisionResult
-from video_pipeline.service import VideoService
+from leo_video_pipeline.ai.openrouter import OpenRouterLLM, OpenRouterTTS
+from leo_video_pipeline.models import VisionResult
+from leo_video_pipeline.service import VideoService
 
 pytestmark = pytest.mark.integration
 

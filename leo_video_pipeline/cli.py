@@ -177,10 +177,12 @@ def validate_delivery_paths(args: argparse.Namespace) -> tuple[Path, Path]:
         (project_root / ".env").resolve(),
         (project_root / "pyproject.toml").resolve(),
         DEFAULT_SOURCE_METADATA.resolve(),
-        (project_root / "main.py").resolve(),
-        (project_root / "create-video.sh").resolve(),
-        (project_root / "build.sh").resolve(),
-        (project_root / "setup-dev.sh").resolve(),
+        (project_root / "leo_video_creator/__main__.py").resolve(),
+        (project_root / "shell/create-video.sh").resolve(),
+        (project_root / "shell/build.sh").resolve(),
+        (project_root / "shell/setup-dev.sh").resolve(),
+        (project_root / "shell/tests.sh").resolve(),
+        (project_root / "shell/clean-video-caches.sh").resolve(),
     }
     if getattr(args, "source_metadata_path", None):
         protected_files.add(args.source_metadata_path.resolve())

@@ -286,7 +286,7 @@ Storage backends:
 Set up the development environment:
 
 ```bash
-./setup-dev.sh
+./shell/setup-dev.sh
 ```
 
 Configure a provider in `.env`.
@@ -328,14 +328,14 @@ OPENAI_API_KEY=your-openai-api-key
 Run the included example:
 
 ```bash
-./create-video.sh \
+./shell/create-video.sh \
   --source-metadata sample/input1/source-metadata.json
 ```
 
 Force a new deterministic revision after changing code, prompts, settings, or source inputs:
 
 ```bash
-./create-video.sh \
+./shell/create-video.sh \
   --source-metadata sample/input1/source-metadata.json \
   --overwrite
 ```
@@ -453,7 +453,7 @@ DETAIL_IMAGE_PADDING=0.055
 ```bash
 pytest -m "not integration"
 pytest tests/test_visuals.py::test_rendered_detail_video_frame_preserves_chart_edges
-ruff check video_pipeline leo_video_creator tests
+ruff check leo_video_pipeline leo_video_creator tests
 python -m build --wheel
 ```
 

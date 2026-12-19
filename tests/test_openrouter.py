@@ -6,10 +6,10 @@ import pytest
 from conftest import responses
 from PIL import Image
 
-from video_pipeline.ai.base import is_transient, speech_direction, with_retry
-from video_pipeline.ai.openrouter import OpenRouterError, OpenRouterLLM, OpenRouterTTS
-from video_pipeline.audio import Pcm
-from video_pipeline.models import VisionResult
+from leo_video_pipeline.ai.base import is_transient, speech_direction, with_retry
+from leo_video_pipeline.ai.openrouter import OpenRouterError, OpenRouterLLM, OpenRouterTTS
+from leo_video_pipeline.audio import Pcm
+from leo_video_pipeline.models import VisionResult
 
 
 def client(handler):

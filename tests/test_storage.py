@@ -5,9 +5,9 @@ import time
 import pytest
 from langgraph.checkpoint.sqlite import SqliteSaver
 
+from leo_video_pipeline.runtime import open_service
 from storage import LocalArtifactStore
 from storage.sqlite import SqliteJobStore, sqlite_checkpointer
-from video_pipeline.runtime import open_service
 
 
 def test_local_store_roundtrip_and_no_escape(tmp_path):
@@ -108,7 +108,7 @@ def test_runtime_validates_backend_configuration(monkeypatch):
 
 
 def test_runtime_accepts_explicit_backend_configuration(tmp_path):
-    from video_pipeline.runtime import open_service
+    from leo_video_pipeline.runtime import open_service
 
     with open_service(
         storage_backend="sqlite",

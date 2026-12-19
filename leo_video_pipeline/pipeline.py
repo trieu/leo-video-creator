@@ -651,8 +651,8 @@ class VideoPipeline:
             },
         )
 
-    def _node(self, name: str) -> Callable[[State], State]:
-        def node(state: State) -> State:
+    def _node(self, name: str) -> Callable[..., State]:
+        def node(*, state: State) -> State:
             del state
             index = list(self.ARTIFACTS).index(name) + 1
             total = len(self.ARTIFACTS)

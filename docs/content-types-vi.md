@@ -332,7 +332,7 @@ quy tắc về bằng chứng hay loại nội dung.
 ### CLI: video giáo dục dạng ngắn
 
 ```bash
-./create-video.sh \
+./shell/create-video.sh \
   --input-dir photos \
   --topic "How vector search works" \
   --content-type learning \
@@ -344,7 +344,7 @@ quy tắc về bằng chứng hay loại nội dung.
 ### CLI: phân tích tin tức dạng dài
 
 ```bash
-./create-video.sh \
+./shell/create-video.sh \
   --input-dir photos \
   --topic "What the latest AI regulation changes mean" \
   --content-type news_analysis \

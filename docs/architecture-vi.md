@@ -10,7 +10,7 @@ chuyển thành lời thoại trước, rồi mới dựng hình ảnh để min
 
 Quy trình lưu các tệp trung gian và đầu ra (artifact), kiểm tra chúng trước khi dùng lại, và có thể
 tiếp tục từ phần đã hoàn tất nếu một giai đoạn hoặc tiến trình xử lý (worker) gặp lỗi. Tài liệu này giải thích cách các
-thành phần trong `video_pipeline/` và `storage/` phối hợp: từ lúc nhận yêu cầu, tạo video, lưu dữ
+thành phần trong `leo_video_pipeline/` và `storage/` phối hợp: từ lúc nhận yêu cầu, tạo video, lưu dữ
 liệu, cho đến khi phục hồi và giao tệp đầu ra.
 
 ## Mục lục
@@ -463,11 +463,11 @@ classDiagram
 
 | Đối tượng | Nguồn / vị trí | Cách lưu |
 |---|---|---|
-| `VideoJobRequest` | `video_pipeline/core_api.py` | Không lưu trực tiếp; khi gửi yêu cầu, đối tượng này được chuyển thành `JobSpec`. |
+| `VideoJobRequest` | `leo_video_pipeline/core_api.py` | Không lưu trực tiếp; khi gửi yêu cầu, đối tượng này được chuyển thành `JobSpec`. |
 | `VideoInput` | Tệp tải lên qua API | Byte gốc được lưu dưới `inputs/images/` hoặc `inputs/music/`. |
 | `SourceMetadata` | Thông tin nguồn trong yêu cầu | Nằm trong `JobSpec.spec.source_metadata`; dùng cho phần ghi công và cảnh kết. |
 | `InputFile` | Tham chiếu bất biến đến tệp | Tên và mã SHA-256 nằm trong `JobSpec`. |
-| `JobSpec` | `video_pipeline/jobs.py` | Lưu trong kho trạng thái công việc; `job_id` được tính từ nội dung của nó. |
+| `JobSpec` | `leo_video_pipeline/jobs.py` | Lưu trong kho trạng thái công việc; `job_id` được tính từ nội dung của nó. |
 | `JobRecord` | `storage/base.py` | Lưu trong bộ nhớ, SQLite hoặc PostgreSQL. |
 | `VisionResult` / `ImageFact` | Giai đoạn phân tích ảnh | `vision.json`. |
 | `ContentResult` | Giai đoạn xây dựng và xác minh nội dung | `content.json`, `verified_content.json`. |
@@ -836,21 +836,21 @@ artifact dùng chung.
 
 | Khu vực | Tệp chính |
 |---|---|
-| API công khai | `leo_video_creator/__init__.py`, `video_pipeline/__init__.py` |
-| CLI và đọc cấu hình JSON | `video_pipeline/cli.py`, `main.py`, `create-video.sh` |
-| Yêu cầu và các thao tác công khai | `video_pipeline/core_api.py` |
-| Mô hình công việc và cách tạo định danh | `video_pipeline/jobs.py` |
-| Ghép nối các thành phần khi khởi động | `video_pipeline/runtime.py` |
-| Vòng đời công việc, khóa và kiểm tra kết quả | `video_pipeline/service.py`, `storage/` |
-| Các giai đoạn xử lý và bản ghi kiểm tra | `video_pipeline/pipeline.py` |
-| Schema dữ liệu đầu ra | `video_pipeline/models.py` |
-| Yêu cầu gửi cho AI và quy tắc kiểm tra | `video_pipeline/prompts.py` |
-| Kết nối nhà cung cấp, thử lại và cache TTS | `video_pipeline/ai/` |
-| Kiểm tra ngôn ngữ, âm thanh PCM và thời gian | `video_pipeline/text.py`, `video_pipeline/audio.py` |
-| Ảnh, phông chữ và dựng cảnh | `video_pipeline/visuals.py` |
-| Phụ đề ASS và ghép video | `video_pipeline/subtitles.py`, `video_pipeline/assembler.py` |
-| Chạy FFmpeg và kiểm tra media | `video_pipeline/media.py` |
-| Chép tệp đầu ra an toàn | `video_pipeline/delivery.py` |
+| API công khai | `leo_video_creator/__init__.py`, `leo_video_pipeline/__init__.py` |
+| CLI và đọc cấu hình JSON | `leo_video_pipeline/cli.py`, `leo_video_creator/__main__.py`, `shell/create-video.sh` |
+| Yêu cầu và các thao tác công khai | `leo_video_pipeline/core_api.py` |
+| Mô hình công việc và cách tạo định danh | `leo_video_pipeline/jobs.py` |
+| Ghép nối các thành phần khi khởi động | `leo_video_pipeline/runtime.py` |
+| Vòng đời công việc, khóa và kiểm tra kết quả | `leo_video_pipeline/service.py`, `storage/` |
+| Các giai đoạn xử lý và bản ghi kiểm tra | `leo_video_pipeline/pipeline.py` |
+| Schema dữ liệu đầu ra | `leo_video_pipeline/models.py` |
+| Yêu cầu gửi cho AI và quy tắc kiểm tra | `leo_video_pipeline/prompts.py` |
+| Kết nối nhà cung cấp, thử lại và cache TTS | `leo_video_pipeline/ai/` |
+| Kiểm tra ngôn ngữ, âm thanh PCM và thời gian | `leo_video_pipeline/text.py`, `leo_video_pipeline/audio.py` |
+| Ảnh, phông chữ và dựng cảnh | `leo_video_pipeline/visuals.py` |
+| Phụ đề ASS và ghép video | `leo_video_pipeline/subtitles.py`, `leo_video_pipeline/assembler.py` |
+| Chạy FFmpeg và kiểm tra media | `leo_video_pipeline/media.py` |
+| Chép tệp đầu ra an toàn | `leo_video_pipeline/delivery.py` |
 
 Xem [Ghi chú dành cho nhà phát triển](developer-notes.md) để biết cách gửi yêu cầu và tích hợp ứng
 dụng. Xem [Loại nội dung](content-types-vi.md) để chọn chiến lược biên tập và tìm hiểu các trường

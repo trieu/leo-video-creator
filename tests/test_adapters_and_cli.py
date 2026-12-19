@@ -7,10 +7,9 @@ import pytest
 from conftest import responses, wav_bytes
 from PIL import Image
 
-from storage import LocalArtifactStore
-from video_pipeline.ai import create_llm, create_tts
-from video_pipeline.ai.google import GoogleLLM, GoogleTTS, _ensure_adc
-from video_pipeline.cli import (
+from leo_video_pipeline.ai import create_llm, create_tts
+from leo_video_pipeline.ai.google import GoogleLLM, GoogleTTS, _ensure_adc
+from leo_video_pipeline.cli import (
     apply_overrides,
     atomic_deliver,
     build_parser,
@@ -19,9 +18,10 @@ from video_pipeline.cli import (
     resolve_request,
     validate_delivery_paths,
 )
-from video_pipeline.config import Settings
-from video_pipeline.jobs import PipelineRequest, SourceMetadata
-from video_pipeline.models import VisionResult
+from leo_video_pipeline.config import Settings
+from leo_video_pipeline.jobs import PipelineRequest, SourceMetadata
+from leo_video_pipeline.models import VisionResult
+from storage import LocalArtifactStore
 
 
 def test_gemini_adapter(tmp_path):
@@ -435,6 +435,18 @@ def test_delivery_rejects_input_directory(tmp_path):
     ])
     args = resolve_request(args)
     with pytest.raises(ValueError, match="input directory"):
+        validate_delivery_paths(args)
+
+
+def test_delivery_rejects_package_module_entry_point():
+    project_root = Path(__file__).resolve().parents[1]
+    args = build_parser().parse_args([
+        "--input-dir", str(project_root),
+        "--topic", "T",
+        "--output", str(project_root / "leo_video_creator/__main__.py"),
+    ])
+    args = resolve_request(args)
+    with pytest.raises(ValueError, match="protected"):
         validate_delivery_paths(args)
 
 

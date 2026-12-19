@@ -5,14 +5,13 @@ from pathlib import Path
 import pytest
 from conftest import FakeLLM, FakeTTS, responses, scene
 
-from storage import LocalArtifactStore
-from video_pipeline.ai import CachingTTS
-from video_pipeline.ai.base import with_retry
-from video_pipeline.config import Settings
-from video_pipeline.core_api import VideoCreator, VideoInput, VideoJobRequest
-from video_pipeline.jobs import InputFile, JobSpec, SourceMetadata, generation_settings
-from video_pipeline.models import ContentResult, NarrationPlan, VisionResult, VisualPlan
-from video_pipeline.prompts import (
+from leo_video_pipeline.ai import CachingTTS
+from leo_video_pipeline.ai.base import with_retry
+from leo_video_pipeline.config import Settings
+from leo_video_pipeline.core_api import VideoCreator, VideoInput, VideoJobRequest
+from leo_video_pipeline.jobs import InputFile, JobSpec, SourceMetadata, generation_settings
+from leo_video_pipeline.models import ContentResult, NarrationPlan, VisionResult, VisualPlan
+from leo_video_pipeline.prompts import (
     ContentPrompt,
     ContentVerificationPrompt,
     NarrationPrompt,
@@ -22,6 +21,7 @@ from video_pipeline.prompts import (
     VisionPrompt,
     VisualPlanPrompt,
 )
+from storage import LocalArtifactStore
 
 
 class ApiError(Exception):
@@ -719,9 +719,9 @@ def test_every_content_distribution_composition(request_factory, content_type, d
 
 
 def test_content_distribution_contracts_are_consistent():
-    from video_pipeline.config import CONTENT_TYPES, DISTRIBUTION_TYPES
-    from video_pipeline.jobs import JobSpec
-    from video_pipeline.prompts import CONTENT_STRATEGIES, DISTRIBUTION_STRATEGIES
+    from leo_video_pipeline.config import CONTENT_TYPES, DISTRIBUTION_TYPES
+    from leo_video_pipeline.jobs import JobSpec
+    from leo_video_pipeline.prompts import CONTENT_STRATEGIES, DISTRIBUTION_STRATEGIES
 
     assert tuple(CONTENT_STRATEGIES) == CONTENT_TYPES
     assert tuple(DISTRIBUTION_STRATEGIES) == DISTRIBUTION_TYPES

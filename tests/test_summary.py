@@ -1,10 +1,10 @@
 import pytest
 from conftest import FakeLLM, FakeTTS, responses
 
-from video_pipeline.audio import NarrationBuilder
-from video_pipeline.config import CONTENT_TYPES, DISTRIBUTION_TYPES, Settings
-from video_pipeline.jobs import InputFile
-from video_pipeline.models import (
+from leo_video_pipeline.audio import NarrationBuilder
+from leo_video_pipeline.config import CONTENT_TYPES, DISTRIBUTION_TYPES, Settings
+from leo_video_pipeline.jobs import InputFile
+from leo_video_pipeline.models import (
     ContentResult,
     KeyTakeaway,
     KeyTakeawayResult,
@@ -13,7 +13,7 @@ from video_pipeline.models import (
     VisionResult,
     summary_narration_plan,
 )
-from video_pipeline.prompts import (
+from leo_video_pipeline.prompts import (
     KeyTakeawayExtractor,
     PromptRunner,
     SummaryRuntimeRepair,
@@ -400,7 +400,7 @@ def test_distribution_scene_ranges_enforce_viewer_flow(
     distribution_type,
     total_scenes,
 ):
-    from video_pipeline.prompts import NarrationPrompt
+    from leo_video_pipeline.prompts import NarrationPrompt
 
     request = request_factory(distribution_type=distribution_type)
     plan = responses()[NarrationPlan].model_copy(deep=True)
@@ -438,7 +438,7 @@ def test_distribution_rejects_more_images_than_explanation_scenes(
     distribution_type,
     image_count,
 ):
-    from video_pipeline.prompts import NarrationPrompt
+    from leo_video_pipeline.prompts import NarrationPrompt
 
     request = request_factory(
         distribution_type=distribution_type,
@@ -776,7 +776,7 @@ def test_editorial_image_segment_limits_are_audited(
     distribution_type,
     maximum,
 ):
-    from video_pipeline.prompts import NarrationPrompt
+    from leo_video_pipeline.prompts import NarrationPrompt
 
     images = tuple(InputFile(name=f"{index}.png", sha256=str(index)) for index in range(maximum - 1))
     request = request_factory(images=images, distribution_type=distribution_type)

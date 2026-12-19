@@ -1,9 +1,9 @@
 import re
 from pathlib import Path
 
-from video_pipeline.config import Settings
-from video_pipeline.models import SegmentAudio, SentenceClip
-from video_pipeline.subtitles import HIGHLIGHT_ON, AssSubtitleWriter, ass_escape, ass_time, highlight_mask
+from leo_video_pipeline.config import Settings
+from leo_video_pipeline.models import SegmentAudio, SentenceClip
+from leo_video_pipeline.subtitles import HIGHLIGHT_ON, AssSubtitleWriter, ass_escape, ass_time, highlight_mask
 
 
 def marked(text, terms):

@@ -4,11 +4,11 @@ from pathlib import Path
 import pytest
 from PIL import Image, ImageDraw
 
-from video_pipeline.config import Settings
-from video_pipeline.jobs import SourceMetadata
-from video_pipeline.media import FFmpeg
-from video_pipeline.models import ImageAsset, VisualScene
-from video_pipeline.visuals import (
+from leo_video_pipeline.config import Settings
+from leo_video_pipeline.jobs import SourceMetadata
+from leo_video_pipeline.media import FFmpeg
+from leo_video_pipeline.models import ImageAsset, VisualScene
+from leo_video_pipeline.visuals import (
     FIT_STRATEGIES,
     MOTIONS,
     FontProvider,

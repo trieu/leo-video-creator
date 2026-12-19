@@ -13,11 +13,10 @@ import pytest
 from langgraph.checkpoint.memory import InMemorySaver
 from PIL import Image
 
-from storage import InMemoryJobStore, LocalArtifactStore
-from video_pipeline.ai import LLMProvider, LLMResponse, TTSProvider
-from video_pipeline.config import Settings
-from video_pipeline.jobs import JobSpec
-from video_pipeline.models import (
+from leo_video_pipeline.ai import LLMProvider, LLMResponse, TTSProvider
+from leo_video_pipeline.config import Settings
+from leo_video_pipeline.jobs import JobSpec
+from leo_video_pipeline.models import (
     ContentResult,
     ImageFact,
     KeyTakeaway,
@@ -30,7 +29,8 @@ from video_pipeline.models import (
     VisualPlan,
     VisualScene,
 )
-from video_pipeline.service import VideoService
+from leo_video_pipeline.service import VideoService
+from storage import InMemoryJobStore, LocalArtifactStore
 
 RATE = 24000
 

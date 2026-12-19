@@ -56,16 +56,18 @@ dev = [
     "build>=1.2",
     "pytest>=8",
     "pytest-cov>=5",
+    "pytest-xdist>=3.6",
     "ruff>=0.6",
 ]
 test = [
     "pytest>=8",
     "pytest-cov>=5",
+    "pytest-xdist>=3.6",
 ]
 
 [project.scripts]
-leo-video-creator = "video_pipeline.cli:main"
-leo-create-video = "video_pipeline.cli:main"
+leo-video-creator = "leo_video_pipeline.cli:main"
+leo-create-video = "leo_video_pipeline.cli:main"
 
 [tool.setuptools]
 include-package-data = false
@@ -75,15 +77,15 @@ where = ["."]
 include = [
     "leo_video_creator",
     "storage",
-    "video_pipeline",
-    "video_pipeline.ai",
-    "video_pipeline.ai_prompts",
+    "leo_video_pipeline",
+    "leo_video_pipeline.ai",
+    "leo_video_pipeline.ai_prompts",
 ]
 namespaces = false
 
 [tool.setuptools.package-data]
 leo_video_creator = ["resources/*.json", "py.typed"]
-video_pipeline = ["py.typed", "ai_prompts/*.txt"]
+leo_video_pipeline = ["py.typed", "ai_prompts/*.txt"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

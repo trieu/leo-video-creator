@@ -7,16 +7,16 @@ import pytest
 from pydantic import ValidationError
 
 import leo_video_creator
-import video_pipeline
-from storage import LocalArtifactStore
-from video_pipeline.config import Settings
-from video_pipeline.core_api import (
+import leo_video_pipeline
+from leo_video_pipeline.config import Settings
+from leo_video_pipeline.core_api import (
     VideoCreator,
     VideoInput,
     VideoJobRequest,
     VideoJobResult,
     open_creator,
 )
+from storage import LocalArtifactStore
 
 
 def test_public_packages_export_the_same_api_surface():
@@ -34,9 +34,9 @@ def test_public_packages_export_the_same_api_surface():
     )
 
     for name in names:
-        assert name in video_pipeline.__all__
+        assert name in leo_video_pipeline.__all__
         assert name in leo_video_creator.__all__
-        assert getattr(video_pipeline, name) is getattr(leo_video_creator, name)
+        assert getattr(leo_video_pipeline, name) is getattr(leo_video_creator, name)
 
 
 def test_video_input_rejects_non_bytes_and_extra_fields():
@@ -186,7 +186,7 @@ def test_open_creator_applies_settings_overrides_before_composition(monkeypatch)
         seen.update(kwargs)
         yield SimpleNamespace(settings=kwargs["settings"])
 
-    monkeypatch.setattr("video_pipeline.core_api.open_service", fake_open_service)
+    monkeypatch.setattr("leo_video_pipeline.core_api.open_service", fake_open_service)
 
     with open_creator(
         settings=settings,
@@ -210,7 +210,7 @@ def test_atomic_delivery_cleans_temporary_file_on_failure(tmp_path):
     store = FailingStore(tmp_path / "store")
     output = tmp_path / "video.mp4"
 
-    from video_pipeline.delivery import atomic_deliver
+    from leo_video_pipeline.delivery import atomic_deliver
 
     with pytest.raises(OSError, match="copy failed"):
         atomic_deliver(store, "missing", output)

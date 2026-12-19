@@ -5,11 +5,11 @@ from types import SimpleNamespace
 import pytest
 from conftest import png_bytes
 
-from video_pipeline.jobs import JobSpec
-from video_pipeline.media import FFmpeg
-from video_pipeline.models import VisualPlan
-from video_pipeline.service import JobBusy
-from video_pipeline.visuals import FontProvider, SceneRenderer
+from leo_video_pipeline.jobs import JobSpec
+from leo_video_pipeline.media import FFmpeg
+from leo_video_pipeline.models import VisualPlan
+from leo_video_pipeline.service import JobBusy
+from leo_video_pipeline.visuals import FontProvider, SceneRenderer
 
 pytestmark = pytest.mark.integration
 

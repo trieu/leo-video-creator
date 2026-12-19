@@ -9,7 +9,7 @@ request becomes an immutable, content-addressed job specification. The pipeline 
 structured result, persists integrity-checked artifacts, and can resume after a worker or paid
 provider operation fails.
 
-This document describes the current implementation in `video_pipeline/` and `storage/`, including
+This document describes the current implementation in `leo_video_pipeline/` and `storage/`, including
 the control flow, data flow, persisted entities, recovery rules, and deployment boundaries.
 
 ## Contents
@@ -458,11 +458,11 @@ classDiagram
 
 | Entity | Source / location | Persisted form and key |
 |---|---|---|
-| `VideoJobRequest` | `video_pipeline/core_api.py` | Not persisted directly; converted to `JobSpec` during submission. |
+| `VideoJobRequest` | `leo_video_pipeline/core_api.py` | Not persisted directly; converted to `JobSpec` during submission. |
 | `VideoInput` | Public API input upload | Raw bytes under `inputs/images/` or `inputs/music/`. |
 | `SourceMetadata` | Request metadata | Embedded in `JobSpec.spec.source_metadata`; rendered in credit/closing cards. |
 | `InputFile` | Internal immutable file reference | Name plus SHA-256 embedded in `JobSpec`. |
-| `JobSpec` | `video_pipeline/jobs.py` | Serialized into the job store and addressed by the derived job ID. |
+| `JobSpec` | `leo_video_pipeline/jobs.py` | Serialized into the job store and addressed by the derived job ID. |
 | `JobRecord` | `storage/base.py` | Row in the in-memory, SQLite, or PostgreSQL job store. |
 | `VisionResult` / `ImageFact` | Image-analysis stage | `vision.json`. |
 | `ContentResult` | Content enrichment and verification stages | `content.json`, `verified_content.json`. |
@@ -825,21 +825,21 @@ large data.
 
 | Area | Primary modules |
 |---|---|
-| Public package facade | `leo_video_creator/__init__.py`, `video_pipeline/__init__.py` |
-| CLI and JSON adapter | `video_pipeline/cli.py`, `main.py`, `create-video.sh` |
-| Public request and lifecycle facade | `video_pipeline/core_api.py` |
-| Job entities and deterministic identity | `video_pipeline/jobs.py` |
-| Runtime composition | `video_pipeline/runtime.py` |
-| Job lifecycle, locks, and result validation | `video_pipeline/service.py`, `storage/` |
-| Workflow, dependencies, and receipts | `video_pipeline/pipeline.py` |
-| Structured generation schemas | `video_pipeline/models.py` |
-| Prompt tasks and validation strategies | `video_pipeline/prompts.py` |
-| Providers, retry policy, and TTS cache | `video_pipeline/ai/` |
-| Spoken-language validation, PCM audio, and timing | `video_pipeline/text.py`, `video_pipeline/audio.py` |
-| Images, typography, and scene rendering | `video_pipeline/visuals.py` |
-| ASS subtitles and final assembly | `video_pipeline/subtitles.py`, `video_pipeline/assembler.py` |
-| FFmpeg execution and media validation | `video_pipeline/media.py` |
-| Atomic final-file delivery | `video_pipeline/delivery.py` |
+| Public package facade | `leo_video_creator/__init__.py`, `leo_video_pipeline/__init__.py` |
+| CLI and JSON adapter | `leo_video_pipeline/cli.py`, `leo_video_creator/__main__.py`, `shell/create-video.sh` |
+| Public request and lifecycle facade | `leo_video_pipeline/core_api.py` |
+| Job entities and deterministic identity | `leo_video_pipeline/jobs.py` |
+| Runtime composition | `leo_video_pipeline/runtime.py` |
+| Job lifecycle, locks, and result validation | `leo_video_pipeline/service.py`, `storage/` |
+| Workflow, dependencies, and receipts | `leo_video_pipeline/pipeline.py` |
+| Structured generation schemas | `leo_video_pipeline/models.py` |
+| Prompt tasks and validation strategies | `leo_video_pipeline/prompts.py` |
+| Providers, retry policy, and TTS cache | `leo_video_pipeline/ai/` |
+| Spoken-language validation, PCM audio, and timing | `leo_video_pipeline/text.py`, `leo_video_pipeline/audio.py` |
+| Images, typography, and scene rendering | `leo_video_pipeline/visuals.py` |
+| ASS subtitles and final assembly | `leo_video_pipeline/subtitles.py`, `leo_video_pipeline/assembler.py` |
+| FFmpeg execution and media validation | `leo_video_pipeline/media.py` |
+| Atomic final-file delivery | `leo_video_pipeline/delivery.py` |
 
 For request examples and adapter integration, see [Developer Notes](developer-notes.md). For content
 strategy behavior and request fields, see [Content Types](content-types.md).
