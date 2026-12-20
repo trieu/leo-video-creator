@@ -141,7 +141,7 @@ def test_analyze_images_without_assets_records_one_empty_request(
     assert asked[0][2] == 0
 
 
-def test_generate_summary_regenerates_stale_overlong_takeaways(
+def test_generate_summary_preserves_complete_long_takeaways(
     pipeline_factory,
 ):
     pipeline, _ = pipeline_factory()
@@ -160,10 +160,9 @@ def test_generate_summary_regenerates_stale_overlong_takeaways(
 
     pipeline.generate_summary()
 
-    regenerated = pipeline.load("extract_takeaways", KeyTakeawayResult)
-    assert regenerated.ideas[0].highlight == editorial[KeyTakeawayResult].ideas[0].highlight
+    preserved = pipeline.load("extract_takeaways", KeyTakeawayResult)
+    assert preserved.ideas[0].highlight == stale.ideas[0].highlight
     assert pipeline.load("generate_summary", SummaryPlan).enabled
-    assert pipeline.receipts_match("extract_takeaways")
 
 
 def test_create_audio_preserves_long_summary_narration_without_repair(
@@ -254,8 +253,9 @@ def test_deterministic_summary_fallback_preserves_recap_meaning(
     )
 
     assert repaired.scenes[1].narration == (
-        "What is the strongest benefit of unified customer context? "
-        "Unified customer context improves decisions."
+        "How do unified context and a trusted profile improve customer decisions? "
+        "Unified context and a trusted profile connect customer data to more "
+        "consistent decisions."
     )
 
 
@@ -378,6 +378,9 @@ def test_render_scenes_reuses_existing_closing_metadata_and_video(
         for index in range(1, 5)
     ]
     pipeline_module.SceneRenderer.assert_called_once()
+    closing_metadata = pipeline_module.SceneRenderer.call_args.args[3]
+    assert closing_metadata.final_title == narration.closing_title
+    assert closing_metadata.call_to_action == narration.closing_call_to_action
     pipeline_module.SceneRenderer.return_value.render.assert_not_called()
     pipeline_module.SceneRenderer.return_value.render_closing.assert_not_called()
 

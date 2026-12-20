@@ -264,8 +264,9 @@ metadata, summary selection, the non-operational `Settings` snapshot, revision, 
 version. Provider credentials/base URLs, cloud project/location/region, HTTP timeout, retry count,
 TTS concurrency, and render concurrency are excluded.
 
-Change `revision` to request a new output without changing source content. Increment
-`PIPELINE_VERSION` when a code or prompt change should invalidate existing job identities.
+Change `revision` to request a new output without changing source content. Set `PIPELINE_VERSION`
+from the environment or `.env` (falling back to `.env.example`) when a code or prompt change should
+invalidate existing job identities.
 
 ## Data entity model
 

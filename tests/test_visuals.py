@@ -382,6 +382,39 @@ def test_opening_credit_adds_visible_source_metadata():
     assert result.getbbox()[1] >= int(settings.height * 0.66)
 
 
+def test_opening_credit_omits_empty_optional_contact_rows(monkeypatch):
+    settings = Settings(width=270, height=480, supersample=1)
+    composer = FrameComposer(settings, FontProvider("en"))
+    overlay = Image.new("RGBA", (settings.width, settings.height), (0, 0, 0, 0))
+    metadata = SourceMetadata(
+        author="Trieu",
+        email=None,
+        website="",
+        final_title="Title",
+        call_to_action="Learn more",
+    )
+    drawn_text = []
+    delegate = ImageDraw.Draw(overlay)
+    original_draw = ImageDraw.Draw
+
+    class RecordingDraw:
+        def text(self, xy, text, *args, **kwargs):
+            drawn_text.append(text)
+            return delegate.text(xy, text, *args, **kwargs)
+
+        def __getattr__(self, name):
+            return getattr(delegate, name)
+
+    monkeypatch.setattr(ImageDraw, "Draw", lambda image: RecordingDraw())
+    result = composer.opening_credit(overlay, metadata)
+    monkeypatch.setattr(ImageDraw, "Draw", original_draw)
+
+    assert "AUTHOR" in drawn_text
+    assert "EMAIL" not in drawn_text
+    assert "WEBSITE" not in drawn_text
+    assert result is overlay
+
+
 def test_closing_overlay_brands_title_cta_and_timestamp():
     settings = Settings(width=270, height=480, supersample=1)
     composer = FrameComposer(settings, FontProvider("en"))

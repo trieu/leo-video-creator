@@ -640,11 +640,11 @@ class FrameComposer:
         margin = int(w * 0.10)
         label_font = self.fonts.get(max(8, int(unit * 0.016)))
         value_font = self.fonts.get(max(9, int(unit * 0.020)))
-        rows = (
-            ("AUTHOR", metadata.author, True),
-            ("EMAIL", metadata.email, False),
-            ("WEBSITE", metadata.website, False),
-        )
+        rows = [("AUTHOR", metadata.author, True)]
+        if metadata.email:
+            rows.append(("EMAIL", metadata.email, False))
+        if metadata.website:
+            rows.append(("WEBSITE", metadata.website, False))
         leading = int(value_font.size * 1.3)
         padding = max(12, int(unit * 0.014))
         panel_height = padding * 2 + leading * len(rows)

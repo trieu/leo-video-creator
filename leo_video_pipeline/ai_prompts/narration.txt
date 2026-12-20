@@ -15,6 +15,11 @@ Content brief: $content
 Image evidence for segment assignment: $vision
 Source notes (context and constraints, not independent verification): $source_notes
 Closing presentation metadata (context only, not source evidence): $presentation_metadata
+In the output fields `closing_title` and `closing_call_to_action`, translate and naturally
+localize the presentation metadata's `final_title` and `call_to_action` into $language_name.
+Preserve names, product terms, URLs, facts, punctuation intent, and the original persuasive
+meaning. Use the target language consistently; do not copy an unintended source-language
+sentence into either field.
 $segment_instruction These $minimum_segments-$maximum_segments editorial
 limits include the opening hook and detail segments, but exclude the two generated summary scenes
 and the separately rendered closing card. Each editorial segment should normally take

@@ -202,6 +202,38 @@ def test_visual_prompt_reserves_source_metadata_for_renderer(request_factory):
     assert "https://leocdp.com/" not in prompt
 
 
+def test_narration_prompt_localizes_closing_metadata(request_factory):
+    table = responses()
+    prompt = NarrationPrompt(
+        request_factory(),
+        Settings(),
+        table[ContentResult],
+        table[VisionResult],
+    ).render()
+
+    assert "`closing_title` and `closing_call_to_action`" in prompt
+    assert "into English" in prompt
+
+
+def test_narration_rejects_untranslated_closing_metadata(request_factory):
+    table = responses()
+    plan = table[NarrationPlan].model_copy(
+        update={
+            "closing_title": "Predictive Reality: Bộ não kiến tạo hiện thực?",
+            "closing_call_to_action": "Bạn đang thấy thế giới, hay chỉ thấy mô hình của não bộ?",
+        }
+    )
+    task = NarrationPrompt(
+        request_factory(),
+        Settings(),
+        table[ContentResult],
+        table[VisionResult],
+    )
+
+    with pytest.raises(ValueError, match="must be translated into English"):
+        task.validate(plan)
+
+
 @pytest.mark.parametrize(
     "duplicated",
     [
@@ -777,6 +809,21 @@ def test_source_metadata_is_persisted_in_job_spec(request_factory):
     assert spec.source_metadata.background_music_path() == (
         Path(__file__).resolve().parents[1] / "sounds/bensound-sunray.mp3"
     )
+
+
+@pytest.mark.parametrize("empty_value", [None, "", "   "])
+def test_source_metadata_optional_contact_fields_are_omitted(empty_value):
+    metadata = SourceMetadata(
+        author="Trieu",
+        email=empty_value,
+        website=empty_value,
+        final_title="Title",
+        call_to_action="Learn more",
+    )
+
+    assert metadata.email is None
+    assert metadata.website is None
+    assert metadata.credit_lines() == ("Author: Trieu",)
 
 
 def test_legacy_narration_plan_loads_without_image_binding():

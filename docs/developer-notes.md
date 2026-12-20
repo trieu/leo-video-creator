@@ -108,7 +108,7 @@ Common CLI options include:
 | `--output FILE` | MP4 output path. |
 | `--content-type TYPE` | Editorial strategy. |
 | `--distribution-type TYPE` | `long_form` or `short_form`. |
-| `--language CODE` | Narration language. |
+| `--language CODE` | Narration, summary, subtitle, and closing-card language. |
 | `--voice NAME` | TTS voice override. |
 | `--provider NAME` | `google`, `openai`, `anthropic`, or `openrouter`. |
 | `--tts-provider NAME` | Speech provider. |
@@ -200,7 +200,17 @@ tokens are additionally converted to Vietnamese number words as a defensive safe
 
 `VideoJobRequest` defaults to the package's sample `SourceMetadata` when `source_metadata` is
 omitted. Production applications should pass explicit attribution, closing-card text, and music
-policy instead of relying on that sample.
+policy instead of relying on that sample. `email` and `website` are optional: null, blank, or
+omitted values are stored as absent and their opening-credit rows are not rendered. When a custom
+source-metadata file omits either field, the packaged/default contact value is not inherited.
+
+The closing `final_title` and `call_to_action` are presentation text rather than generated source
+evidence. Narration generation localizes both values into `JobSpec.language` and persists them as
+`closing_title` and `closing_call_to_action` in `narration_plan.json`. `render_scenes` uses those
+localized values for the closing card, so the generated narration, summary, and final CTA remain in
+one language even when the original source-metadata text uses another language. Preserve names,
+product terms, URLs, facts, and the intended CTA meaning in the source values; translation is a
+render prerequisite, not an evidence-generation step.
 
 ## FastAPI
 
@@ -519,8 +529,9 @@ rate. TTS providers resolve voices independently:
 | `qwen/qwen-audio-3.1-tts-flash` | Uses a compatible Qwen named voice; the default mapping selects a Vietnamese voice for `vi-VN` and a multilingual Qwen voice otherwise. | Sends only the validated narration sentence as `input`; control prose is intentionally excluded so the model does not speak its own English instructions. |
 | Other OpenRouter TTS models | Uses `TTS_VOICE` as a catalog voice when supported. | Adds the exact job language, locale, and no-translation rule to `instructions`. |
 
-Narration language is validated before synthesis. Keep an explicit `language` value on the job so
-voice selection, narration, subtitles, and TTS direction remain aligned.
+Narration and localized closing-card text are validated before synthesis and rendering. Keep an
+explicit `language` value on the job so voice selection, narration, subtitles, scene text, closing
+title, CTA, and TTS direction remain aligned.
 
 ## Storage and jobs
 
@@ -543,8 +554,10 @@ If `STORAGE_BACKEND` is omitted, `DATABASE_URL` selects PostgreSQL; otherwise th
 back to SQLite.
 
 Job IDs are deterministic for the same immutable job specification. Input hashes, provider settings,
-and `revision` affect the identity. Update `PIPELINE_VERSION` in `leo_video_pipeline/jobs.py` when code
-changes should make existing inputs produce different outputs.
+source metadata, and `revision` affect the identity. `closing_title` and `closing_call_to_action`
+are produced during generation, so changes to the localization prompt or closing-render behavior
+also require cache invalidation. Set `PIPELINE_VERSION` in `.env` (or `.env.example` for the template
+default) when code or prompt changes should make existing inputs produce different outputs.
 
 Job status values are:
 

@@ -347,6 +347,28 @@ def test_cli_can_repair_invalid_metadata_before_validation(tmp_path):
     assert fields["source_metadata"].email == "trieu@example.com"
 
 
+@pytest.mark.parametrize("contact_fields", [{}, {"email": None, "website": ""}])
+def test_cli_omits_optional_contact_fields(tmp_path, contact_fields):
+    photos = tmp_path / "photos"
+    photos.mkdir()
+    (photos / "a.png").write_bytes(b"png")
+    config = tmp_path / "project.json"
+    config.write_text(json.dumps({
+        "author": "Trieu",
+        **contact_fields,
+        "final_title": "Flight",
+        "call_to_action": "Learn more",
+        "input_dir": "photos",
+        "topic": "Flight",
+    }))
+    args = build_parser().parse_args(["--source-metadata", str(config)])
+
+    fields = read_inputs(args)
+
+    assert fields["source_metadata"].email is None
+    assert fields["source_metadata"].website is None
+
+
 def test_source_metadata_rejects_duplicate_keys(tmp_path):
     config = tmp_path / "duplicate.json"
     config.write_text(

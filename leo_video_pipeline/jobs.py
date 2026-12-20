@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+from collections.abc import Mapping
 from dataclasses import asdict
 from importlib import resources
 from pathlib import Path
 from typing import Literal
 
+from dotenv import dotenv_values
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, field_validator
 
 from .config import (
@@ -23,9 +26,28 @@ from .config import (
     normalize_language,
 )
 
-PIPELINE_VERSION = "33"  # bump when a code change should produce new videos for old inputs
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SOURCE_METADATA = PROJECT_ROOT / "sample/input1/source-metadata.json"
+
+
+def load_pipeline_version(
+    env: Mapping[str, str] | None = None,
+    project_root: Path = PROJECT_ROOT,
+) -> str:
+    """Load the pipeline revision from process environment, .env, or .env.example."""
+    values = os.environ if env is None else env
+    process_value = values.get("PIPELINE_VERSION")
+    if process_value and process_value.strip():
+        return process_value.strip()
+
+    for path in (project_root / ".env", project_root / ".env.example"):
+        file_value = dotenv_values(path).get("PIPELINE_VERSION")
+        if file_value and file_value.strip():
+            return file_value.strip()
+    return "39"
+
+
+PIPELINE_VERSION = load_pipeline_version()  # bump when code or prompts should invalidate old videos
 
 # Settings that affect operations or hold secrets, not the produced video.
 _OPERATIONAL = {
@@ -84,8 +106,14 @@ class SourceMetadata(BaseModel):
     model_config = ConfigDict(extra="ignore", frozen=True)
 
     author: str = Field(description="Author name shown in the opening source-credit card.")
-    email: str = Field(description="Contact email shown in the opening source-credit card.")
-    website: str = Field(description="HTTP(S) website URL shown in the opening source-credit card.")
+    email: str | None = Field(
+        default=None,
+        description="Optional contact email shown in the opening source-credit card.",
+    )
+    website: str | None = Field(
+        default=None,
+        description="Optional HTTP(S) website URL shown in the opening source-credit card.",
+    )
     final_title: str = Field(description="Brand or title centered on the closing scene.")
     call_to_action: str = Field(description="Call-to-action text displayed on the closing scene.")
     background_music: str = Field(
@@ -93,7 +121,7 @@ class SourceMetadata(BaseModel):
         description="Optional relative or absolute background-music path used when no music upload is supplied.",
     )
 
-    @field_validator("author", "email", "website", "final_title", "call_to_action")
+    @field_validator("author", "final_title", "call_to_action")
     @classmethod
     def present(cls, value: str) -> str:
         value = value.strip()
@@ -101,17 +129,26 @@ class SourceMetadata(BaseModel):
             raise ValueError("Source metadata values must not be empty")
         return value
 
+    @field_validator("email", "website", mode="before")
+    @classmethod
+    def optional_contact(cls, value: object) -> object:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
     @field_validator("email")
     @classmethod
-    def email_format(cls, value: str) -> str:
-        if "@" not in value:
+    def email_format(cls, value: str | None) -> str | None:
+        if value is not None and "@" not in value:
             raise ValueError("Source metadata email must contain @")
         return value
 
     @field_validator("website")
     @classmethod
-    def website_format(cls, value: str) -> str:
-        if not value.startswith(("http://", "https://")):
+    def website_format(cls, value: str | None) -> str | None:
+        if value is not None and not value.startswith(("http://", "https://")):
             raise ValueError("Source metadata website must start with http:// or https://")
         return value
 
@@ -141,12 +178,13 @@ class SourceMetadata(BaseModel):
         path = Path(self.background_music).expanduser()
         return path if path.is_absolute() else (base_dir or PROJECT_ROOT) / path
 
-    def credit_lines(self) -> tuple[str, str, str]:
-        return (
-            f"Author: {self.author}",
-            f"Email: {self.email}",
-            f"Website: {self.website}",
-        )
+    def credit_lines(self) -> tuple[str, ...]:
+        lines = [f"Author: {self.author}"]
+        if self.email:
+            lines.append(f"Email: {self.email}")
+        if self.website:
+            lines.append(f"Website: {self.website}")
+        return tuple(lines)
 
 
 class PipelineRequest(SourceMetadata):
@@ -196,6 +234,10 @@ class PipelineRequest(SourceMetadata):
             base_dir = DEFAULT_SOURCE_METADATA.parent
 
         values = {**default_values, **config_values, **cli_overrides}
+        if config_path and config_path != DEFAULT_SOURCE_METADATA:
+            for name in ("email", "website"):
+                if name not in config_values and name not in cli_overrides:
+                    values[name] = None
         cli_keys = set(cli_overrides)
 
         for name in ("input_dir", "output", "background_music", "sqlite_path"):

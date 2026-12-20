@@ -154,6 +154,7 @@ def test_real_quick_start_sample_is_complete():
 
 def test_environment_example_is_parseable_and_has_no_duplicate_keys():
     from dotenv import dotenv_values
+    from leo_video_pipeline.jobs import PIPELINE_VERSION
 
     root = Path(__file__).resolve().parents[1]
     path = root / ".env.example"
@@ -174,6 +175,19 @@ def test_environment_example_is_parseable_and_has_no_duplicate_keys():
     assert values["ARTIFACT_DIR"] == ".video_store"
     assert values["DATABASE_URL"].startswith("postgresql://")
     assert values["SUBTITLE_FONT"] == "DejaVu Sans"
+    assert values["PIPELINE_VERSION"] == PIPELINE_VERSION
+
+
+def test_pipeline_version_environment_precedence(tmp_path):
+    from leo_video_pipeline.jobs import load_pipeline_version
+
+    (tmp_path / ".env").write_text("PIPELINE_VERSION=33\n", encoding="utf-8")
+    (tmp_path / ".env.example").write_text("PIPELINE_VERSION=38\n", encoding="utf-8")
+
+    assert load_pipeline_version({"PIPELINE_VERSION": "36"}, tmp_path) == "36"
+    assert load_pipeline_version({}, tmp_path) == "33"
+    (tmp_path / ".env").unlink()
+    assert load_pipeline_version({}, tmp_path) == "38"
 
 
 def test_environment_example_covers_settings_without_runtime_config_drift():
@@ -197,6 +211,7 @@ def test_environment_example_covers_settings_without_runtime_config_drift():
         "POSTGRES_USER",
         "POSTGRES_PASSWORD",
         "POSTGRES_DB",
+        "PIPELINE_VERSION",
         "LOG_LEVEL",
     }
 

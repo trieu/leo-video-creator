@@ -1,8 +1,6 @@
 
 {
   "author": "Trieu",
-  "email": "trieu@leocdp.com",
-  "website": "https://leocdp.com",
 
   "final_title": "Predictive Reality: Bộ não kiến tạo hiện thực?",
   "call_to_action": "Bạn đang thấy thế giới, hay chỉ thấy mô hình của não bộ?",
@@ -29,17 +27,17 @@
 
   "source_notes": "MỤC TIÊU\nTạo video giáo dục ngắn bằng tiếng Việt, giải thích mối quan hệ giữa ba khái niệm Data, Consciousness và Reality. Nội dung dễ hiểu, có chiều sâu khoa học và triết học.\n\nLUẬN ĐIỂM TRUNG TÂM\nMỗi cá nhân trải nghiệm một mô hình thực tại được bộ não liên tục kiến tạo. Não bộ kết hợp dữ liệu giác quan với ký ức, niềm tin, kinh nghiệm và dự đoán để diễn giải thế giới.\n\nBA KHÁI NIỆM CỐT LÕI\n1. DATA: Dữ liệu từ thế giới bên ngoài được tiếp nhận qua các giác quan. Đây là đầu vào cho quá trình nhận thức.\n2. CONSCIOUSNESS: Ý thức và các quá trình nhận thức liên quan giúp chúng ta diễn giải, tích hợp thông tin và trải nghiệm thế giới. Bộ não sử dụng dự đoán và kinh nghiệm để xây dựng mô hình nhận thức.\n3. REALITY: Phân biệt Objective Reality (thực tại khách quan) với Subjective Reality (thực tại chủ quan mà mỗi người trải nghiệm). Trải nghiệm chủ quan không nhất thiết phản ánh đầy đủ thế giới khách quan.\n\nCẤU TRÚC VIDEO SHORT-FORM\n1. HOOK: Đặt câu hỏi gây tò mò: Nếu hai người nhìn cùng một thế giới nhưng trải nghiệm khác nhau, đâu mới là hiện thực?\n2. DATA: Giải thích ngắn gọn dữ liệu giác quan là đầu vào của não bộ.\n3. CONSCIOUSNESS: Minh họa cách não bộ kết hợp dữ liệu, ký ức, niềm tin và dự đoán để diễn giải thế giới.\n4. REALITY: Giải thích vì sao mỗi người có thể trải nghiệm một phiên bản thực tại khác nhau.\n5. MATRIX ANALOGY: Sử dụng Matrix làm phép ẩn dụ cho mô hình thực tại được kiến tạo, không khẳng định thế giới vật lý thực sự là chương trình máy tính.\n6. KEY TAKEAWAYS: Tóm tắt ba ý tưởng:\n   - Data là đầu vào từ thế giới.\n   - Consciousness là trải nghiệm và quá trình diễn giải của não bộ.\n   - Reality là điều chúng ta trải nghiệm, không nhất thiết là toàn bộ thực tại khách quan.\n7. CALL TO ACTION: Kết thúc bằng câu hỏi ngắn, khuyến khích người xem suy nghĩ và bình luận.\n\nSTORYTELLING\n- Mở đầu bằng một câu hỏi hoặc nghịch lý gây tò mò.\n- Mỗi cảnh chỉ truyền tải một ý tưởng chính.\n- Ưu tiên ví dụ đời thường và hình ảnh trực quan.\n- Chuyển cảnh logic từ Data đến Consciousness rồi Reality.\n- Sử dụng Matrix như một phép ẩn dụ xuyên suốt.\n- Narration ngắn, tự nhiên, tránh giải thích dài dòng.\n- Không lặp lại cùng một luận điểm ở nhiều cảnh.\n- Tập trung vào một thông điệp duy nhất thay vì mở rộng quá nhiều chủ đề.\n\nVISUAL DIRECTION\nPhong cách khoa học, công nghệ và triết học hiện đại. Thiết kế tối giản, typography rõ ràng, tương phản tốt và dễ đọc trên điện thoại. Sử dụng hình ảnh nguồn Predictive Reality / Matrix đúng một lần trong phần nội dung chính. Các cảnh còn lại có thể sử dụng hình ảnh minh họa riêng cho Data, bộ não, Consciousness và Reality.\n\nĐỘ CHÍNH XÁC\nSử dụng Predictive Processing và Predictive Coding làm nền tảng khoa học. Phân biệt Objective Reality, Subjective Experience và Predictive Model. Không khẳng định ý thức hoàn toàn là ảo giác, hoặc thế giới vật lý chắc chắn là một chương trình mô phỏng. Không bịa nghiên cứu, số liệu hoặc trích dẫn.\n\nTHÔNG ĐIỆP KẾT THÚC\nChúng ta không chỉ nhìn thế giới. Chúng ta diễn giải thế giới thông qua mô hình mà bộ não liên tục kiến tạo.",
 
-  "output": "../output4/predictive_reality1.mp4",
+  "output": "../output4/predictive_reality-en.mp4",
 
   "content_type": "learning",
   "distribution_type": "short_form",
   "summary_enabled": true,
-  "language": "vi",
+  "language": "en",
   "voice": null,
   "provider": null,
   "tts_provider": null,
 
-  "revision": "predictive-reality-v3",
+  "revision": "predictive-reality-v4",
   "overwrite": false,
   "job_id": null,
 

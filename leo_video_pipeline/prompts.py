@@ -8,6 +8,7 @@ import re
 import unicodedata
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Generic, TypeVar
 
@@ -24,6 +25,7 @@ from .models import (
     KeyTakeawayResult,
     NarrationPlan,
     SummaryPlan,
+    SummaryScene,
     VisionResult,
     VisualPlan,
 )
@@ -31,7 +33,6 @@ from .text import bullet_lines, localize_spoken_numbers, split_sentences, valida
 
 log = logging.getLogger(__name__)
 R = TypeVar("R", bound=BaseModel)
-SUMMARY_TEXT_WORD_LIMIT = 20
 
 SUMMARY_OVERVIEW_TITLES = {
     "de": "Kernaussagen",
@@ -470,37 +471,62 @@ class PromptStrategy:
         distribution_cls = DISTRIBUTION_STRATEGIES[request.distribution_type]
         return cls(content_cls(request, settings), distribution_cls())
 
-
 class SummaryVisualPlanner:
     """Prompt guidance for summary cards rendered inside the existing 9:16 compositor."""
 
     @staticmethod
     def guidance(request: JobSpec, strategy: PromptStrategy) -> str:
-        distribution = strategy.distribution
-        title_limit = f"at most {distribution.title_limit + 4}"
-        caption_limit = f"at most {SUMMARY_TEXT_WORD_LIMIT}"
+        del strategy
         overview_title = SUMMARY_OVERVIEW_TITLES[request.language]
         recap_title = SUMMARY_RECAP_TITLES[request.language]
+
         return (
-            f"Design for a 9:16 mobile frame with one dominant headline, strong contrast, consistent "
-            f"typography and spacing, and clear safe-zone placement. Write every title, caption, "
-            f"highlight, and bullet in {request.language_name}; translate English phrases instead of "
-            f"mixing source-language copy. The internal visual direction may use established design "
-            f"terminology when needed because it is never rendered or narrated. Use {title_limit} words "
-            "in titles and "
-            f"{caption_limit} words in captions when that length preserves the complete meaning. "
-            "Never cut a thought mid-clause just to satisfy brevity. Every visual_prompt must leave "
-            f"subtitles clear at the bottom. Scene 1 uses the exact localized header {overview_title!r} "
-            "with a natural introductory sentence immediately below it, followed by exactly three "
-            f"newline-separated bullets. Generate the intro dynamically in {request.language_name}; "
-            'it must naturally communicate "In summary, there are three important ideas to remember." '
-            "Tailor the wording to the video when that preserves this complete meaning. The intro and "
-            "all bullets use one left-aligned text column. "
-            "Each bullet is a complete, human-readable idea, normally 5-12 words. "
-            f"Scene 2 uses the exact localized header {recap_title!r}, "
-            "with one concise attention question above the exact highest-ranked idea as its answer. "
-            "Show the question as the highlighted line and the answer as the main caption. Keep the "
-            f"intro, question, answer, and every bullet at no more than {SUMMARY_TEXT_WORD_LIMIT} words."
+            "SUMMARY VISUAL DESIGN\n"
+            "Design both scenes for the existing 9:16 mobile compositor. "
+            "Use strong contrast, consistent typography, balanced spacing, "
+            "clear visual hierarchy, and sufficient subtitle-safe space at the bottom. "
+            "Keep text readable, but never truncate a thought, clause, fact, relationship, "
+            "or supported nuance to satisfy a word or duration target. Increase scene length "
+            "or adapt the visual hierarchy when more space is needed.\n\n"
+
+            "LANGUAGE AND TYPOGRAPHY\n"
+            f"Write every title, intro, caption, highlight, and bullet in {request.language_name}. "
+            "Translate English phrases instead of mixing languages unnecessarily. "
+            "Keep established technical terms and proper names in English when appropriate. "
+            "The visual_prompt is internal design guidance and may use established design "
+            "terminology in English because it is not rendered or narrated.\n\n"
+
+            f"SCENE 1 — {overview_title}\n"
+            f"Use the exact localized header {overview_title!r}. "
+            "Place a natural introductory sentence immediately below the header, "
+            "followed by exactly three newline-separated bullet points in ranked importance order. "
+            "The intro must naturally communicate: "
+            "'In summary, there are three important ideas to remember.' "
+            "Adapt the wording to the video context without changing its meaning. "
+            "Use one left-aligned text column for the intro and all three bullets. "
+            "Give each bullet sufficient spacing and make every idea independently readable. "
+            "Each bullet should be a complete, human-readable thought, normally 5-12 words. "
+            "Avoid decorative elements that compete with the content.\n\n"
+
+            f"SCENE 2 — {recap_title}\n"
+            f"Use the exact localized header {recap_title!r}. "
+            "Present two clearly distinguishable text elements below the header:\n"
+            "1. CENTRAL QUESTION: one concise, video-specific attention question. "
+            "Display it as the highlighted line with strong visual emphasis.\n"
+            "2. SYNTHESIZED ANSWER: one concise, complete answer displayed as the main caption. "
+            "It must communicate how the important ideas connect, not simply repeat "
+            "the highest-ranked takeaway or list the three bullets again.\n"
+            "The answer should integrate at least two distinct takeaways, preferably all three "
+            "when they form a coherent explanation. Preserve their combined meaning without "
+            "introducing unsupported claims. "
+            "Give the answer greater visual prominence than secondary decorative elements. "
+            "Maintain comfortable spacing between the question and answer. "
+            "Do not create unnecessary text blocks, icons, illustrations, or visual clutter.\n\n"
+
+            "TEXT READABILITY\n"
+            "Prefer natural sentence structure and complete meaning over aggressive shortening. "
+            "Text may exceed ordinary short-form targets when complete semantics require it. "
+            "Adapt spacing and duration so all approved text remains readable and no subtitle overlaps."
         )
 
 
@@ -510,31 +536,70 @@ class SummaryNarrationGenerator:
     @staticmethod
     def guidance(request: JobSpec, strategy: PromptStrategy) -> str:
         return (
-            f"Write narration in {request.language_name} ({request.locale}) with natural "
-            f"{request.language_name} speech. Keep sentences {strategy.distribution.sentence_target}. "
-            "Spell numbers, dates, percentages, units, and symbols naturally; never copy unintended OCR "
-            "language into speech. Keep narration concise, preserve attribution and uncertainty, and "
-            "communicate the same supported meaning as the displayed text without repeating the whole "
-            "editorial narration. Scene 1 narration must contain exactly four sentences in visual "
-            "order: the introductory subtitle first, then each bullet sentence. The narration intro "
-            'must preserve the complete meaning of "In summary, there are three important ideas to '
-            'remember." and use the same language and meaning as the displayed introductory subtitle. '
-            "Scene 2 narration must contain exactly two sentences in visual order: the attention "
-            "question, then the highest-ranked takeaway as the answer."
+            f"Write narration in fluent, natural {request.language_name} "
+            f"({request.locale}). Keep sentences {strategy.distribution.sentence_target}. "
+            "Use clear spoken language suitable for educational video narration. "
+            "Spell numbers, dates, percentages, units, and symbols naturally. "
+            "Never copy unintended OCR language into speech. "
+            "Preserve attribution, factual accuracy, and uncertainty. "
+            "Completeness and semantic fidelity take priority over a short duration. "
+            "Avoid repeating the primary editorial narration verbatim.\n\n"
+
+            "SCENE 1 — KEY TAKEAWAYS NARRATION\n"
+            "Generate exactly four sentences in visual order:\n"
+            "1. The introductory subtitle.\n"
+            "2. The first ranked takeaway bullet.\n"
+            "3. The second ranked takeaway bullet.\n"
+            "4. The third ranked takeaway bullet.\n"
+            "Each spoken sentence must preserve the complete meaning of its corresponding "
+            "displayed text. The introductory sentence must communicate the meaning of "
+            "'In summary, there are three important ideas to remember.' "
+            "Use the same language and meaning as the displayed subtitle. "
+            "Do not add transitions, explanations, or additional claims.\n\n"
+
+            "SCENE 2 — QUESTION AND SYNTHESIZED ANSWER NARRATION\n"
+            "Generate exactly TWO sentences in visual order:\n"
+            "1. The exact attention question displayed in intro.\n"
+            "2. The complete synthesized answer displayed in caption.\n\n"
+
+            "The answer must communicate how the important takeaways connect. "
+            "It must integrate at least two distinct supported ideas and preferably "
+            "all three when they form a coherent explanation. "
+            "Explain their relationship, mechanism, sequence, contrast, or implication "
+            "when supported by the source material.\n\n"
+
+            "Do not replace the synthesized answer with takeaway rank 1. "
+            "Do not simply concatenate the three original bullets. "
+            "Do not introduce unsupported causal relationships, interpretations, "
+            "examples, or additional claims. "
+            "Preserve the complete meaning of the displayed synthesized answer.\n\n"
+
+            "NARRATION AND SUBTITLE SYNCHRONIZATION\n"
+            "Maintain a one-to-one correspondence between spoken sentences and "
+            "displayed text elements. Keep the question and answer as separate sentences. "
+            "Do not add greetings, filler, introductory transitions, or closing remarks. "
+            "Prefer natural spoken rhythm and clear sentence boundaries. "
+            "Never shorten narration by omitting words, clauses, qualifiers, relationships, "
+            "facts, or supported nuance."
         )
 
     @staticmethod
     def normalize(request: JobSpec, scene_number: int, text: str) -> str:
         normalized = localize_spoken_numbers(text, request.language)
+
         try:
             validate_spoken_language(normalized, request.language)
         except ValueError as error:
-            raise ValueError(f"Summary scene {scene_number}: {error}") from error
+            raise ValueError(
+                f"Summary scene {scene_number}: {error}"
+            ) from error
+
         if any(character.isdigit() for character in normalized):
             raise ValueError(
-                f"Summary scene {scene_number} still contains digits that cannot be converted safely "
-                f"to {request.language_name}"
+                f"Summary scene {scene_number} still contains digits that "
+                f"cannot be converted safely to {request.language_name}"
             )
+
         return normalized
 
 
@@ -812,12 +877,6 @@ class KeyTakeawayExtractor(PromptTask[KeyTakeawayResult]):
                 raise ValueError(f"Key takeaway {idea.rank} has no supporting evidence")
             if not idea.title.strip() or not idea.explanation.strip() or not idea.highlight.strip():
                 raise ValueError(f"Key takeaway {idea.rank} is incomplete")
-            highlight_words = len(idea.highlight.split())
-            if highlight_words > SUMMARY_TEXT_WORD_LIMIT:
-                raise ValueError(
-                    f"Key takeaway {idea.rank} highlight exceeds the word limit: "
-                    f"{highlight_words} words (maximum {SUMMARY_TEXT_WORD_LIMIT})"
-                )
             self._validate_visible_text(idea.title, f"takeaway {idea.rank} title")
             self._validate_visible_text(idea.highlight, f"takeaway {idea.rank} highlight")
             self._validate_visible_text(idea.explanation, f"takeaway {idea.rank} explanation")
@@ -876,7 +935,13 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
     def shortcut(self):
         if self.request.summary_enabled:
             return None
-        return SummaryPlan(enabled=False, language=self.request.language, scenes=[])
+        return SummaryPlan.model_validate(
+            {
+                "enabled": False,
+                "language": self.request.language,
+                "scenes": [],
+            }
+        )
 
     def _localized_takeaways(self) -> dict[int, KeyTakeaway]:
         localized = {}
@@ -891,6 +956,80 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
 
     def _localized_takeaway_highlights(self) -> dict[int, str]:
         return {rank: idea.highlight.strip() for rank, idea in self._localized_takeaways().items()}
+
+    @staticmethod
+    def _displayed_narration_items(scene: SummaryScene) -> list[str]:
+        if scene.scene_number == 1:
+            return [scene.intro, *bullet_lines(scene.caption)]
+        return [scene.intro, scene.caption]
+
+    def _canonical_scene_narration(self, scene: SummaryScene) -> str:
+        return " ".join(
+            _with_sentence_terminal(item, self.request.language)
+            for item in self._displayed_narration_items(scene)
+        )
+
+    def _scene_narration_matches_display(self, scene: SummaryScene, narration: str) -> bool:
+        spoken = split_sentences(narration)
+        displayed = self._displayed_narration_items(scene)
+        return len(spoken) == len(displayed) and all(
+            _displayed_text(sentence) == _displayed_text(item)
+            for sentence, item in zip(spoken, displayed)
+        )
+
+    def _validate_scene_narration(self, scene: SummaryScene) -> None:
+        if not scene.narration.strip():
+            raise ValueError(f"Summary scene {scene.scene_number} has empty narration")
+        if self._scene_narration_matches_display(scene, scene.narration):
+            return
+        if scene.scene_number == 1:
+            raise ValueError(
+                "Summary scene 1 narration must follow the intro and all three bullets in visual order"
+            )
+        raise ValueError(
+            "One-line recap narration must follow the attention question and answer in visual order"
+        )
+
+    def _supported_takeaway_ranks(self, answer: str) -> set[int]:
+        ideas = self._localized_takeaways()
+        answer_terms = _meaningful_terms(answer)
+        terms_by_rank = {
+            rank: _meaningful_terms(
+                " ".join(
+                    (
+                        idea.title,
+                        idea.highlight,
+                        idea.explanation,
+                    )
+                )
+            )
+            for rank, idea in ideas.items()
+        }
+        supported = set()
+        for rank, terms in terms_by_rank.items():
+            other_terms = set().union(
+                *(candidate for other_rank, candidate in terms_by_rank.items() if other_rank != rank)
+            )
+            distinctive_terms = terms - other_terms
+            if (
+                answer_terms & distinctive_terms
+                or not distinctive_terms
+                and len(answer_terms & terms) >= min(2, len(terms))
+            ):
+                supported.add(rank)
+        return supported
+
+    def _fallback_synthesis(self) -> str | None:
+        """Build a complete synthesis without truncating any supported takeaway."""
+        ranked = self._localized_takeaways()
+        if set(ranked) != {1, 2, 3}:
+            return None
+        terminal = "。" if self.request.language in {"ja", "zh"} else "."
+        complete_thoughts = [
+            ranked[rank].highlight.strip().rstrip(".:!?。！？")
+            for rank in range(1, 4)
+        ]
+        return f"{'; '.join(complete_thoughts)}{terminal}"
 
     def repair(self, result: SummaryPlan, error: ValueError) -> SummaryPlan | None:
         del error
@@ -917,10 +1056,7 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
             overview.takeaway_rank = None
             overview.evidence_gap = False
             if overview.intro.strip():
-                canonical_narration = " ".join(
-                    sentence.rstrip(".。") + ("。" if self.request.language in {"ja", "zh"} else ".")
-                    for sentence in [overview.intro.rstrip(":.：。"), *normalized_bullets]
-                )
+                canonical_narration = self._canonical_scene_narration(overview)
                 if overview.narration != canonical_narration:
                     overview.narration = canonical_narration
                     repaired = True
@@ -929,26 +1065,25 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
             if recap.title.strip() != recap_title:
                 recap.title = recap_title
                 repaired = True
-            strongest = ranked.get(1)
-            if strongest and recap.highlight.strip() != strongest:
-                recap.highlight = strongest
+            synthesis = self._fallback_synthesis()
+            if synthesis and len(self._supported_takeaway_ranks(recap.caption)) < 2:
+                recap.caption = synthesis
                 repaired = True
-            if strongest and _displayed_text(recap.caption) != _displayed_text(strongest):
-                recap.caption = strongest
+            if recap.caption.strip() and not _same_displayed_meaning(
+                recap.highlight,
+                recap.caption,
+            ):
+                recap.highlight = recap.caption.strip().rstrip(":.!?。！？")
                 repaired = True
-            if strongest and recap.intro.strip():
-                canonical_recap_narration = " ".join(
-                    (
-                        _with_sentence_terminal(recap.intro, self.request.language),
-                        _with_sentence_terminal(strongest, self.request.language),
-                    )
-                )
+            if recap.takeaway_rank is not None:
+                recap.takeaway_rank = None
+                repaired = True
+            recap.evidence_gap = False
+            if recap.intro.strip() and recap.caption.strip():
+                canonical_recap_narration = self._canonical_scene_narration(recap)
                 if recap.narration != canonical_recap_narration:
                     recap.narration = canonical_recap_narration
                     repaired = True
-                repaired = True
-            recap.takeaway_rank = 1 if strongest else None
-            recap.evidence_gap = strongest is None
         return result if repaired else None
 
     def validate(self, result):
@@ -965,7 +1100,7 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
         if len(result.scenes) != 2:
             raise ValueError("An enabled summary plan requires exactly two scenes")
         distribution = self.strategy.distribution
-        minimum, maximum = distribution.duration_range
+        minimum, _ = distribution.duration_range
         ideas_by_rank = self._localized_takeaways()
         overview = result.scenes[0]
         recap = result.scenes[1]
@@ -1007,74 +1142,40 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
             raise ValueError("Summary scene 1 intro must be one sentence")
         if overview.evidence_note.strip():
             raise ValueError("Summary scene 1 must not contain an evidence note")
-        if not overview.narration.strip():
-            raise ValueError("Summary scene 1 has empty narration")
-        narration_sentences = split_sentences(overview.narration)
-        spoken_sequence = [overview.intro.rstrip(":.!?。！？"), *expected_bullets]
-        if len(narration_sentences) != len(spoken_sequence) or any(
-            sentence.rstrip(":.!?。！？").strip().casefold()
-            != expected.rstrip(":.!?。！？").strip().casefold()
-            for sentence, expected in zip(narration_sentences, spoken_sequence)
-        ):
-            raise ValueError(
-                "Summary scene 1 narration must follow the intro and all three bullets in visual order"
-            )
+        self._validate_scene_narration(overview)
         if len(split_sentences(recap.caption)) != 1:
             raise ValueError("One-line recap must contain exactly one concise sentence")
-        if not recap.narration.strip():
-            raise ValueError("Summary scene 2 has empty narration")
-        recap_narration = split_sentences(recap.narration)
-        if len(recap_narration) != 2 or any(
-            spoken.rstrip(":.!?。！？").strip().casefold()
-            != displayed.rstrip(":.!?。！？").strip().casefold()
-            for spoken, displayed in zip(recap_narration, (recap.intro, recap.caption))
+        self._validate_scene_narration(recap)
+        if any(
+            _displayed_text(recap.caption) == _displayed_text(idea.highlight)
+            for idea in ideas_by_rank.values()
         ):
+            raise ValueError("One-line recap answer must synthesize multiple takeaways")
+        supported_ranks = self._supported_takeaway_ranks(recap.caption)
+        if len(supported_ranks) < 2:
             raise ValueError(
-                "One-line recap narration must follow the attention question and answer in visual order"
+                "One-line recap answer must connect evidence from at least two ranked takeaways"
             )
-        recap_caption_words = len(recap.caption.split())
-        if recap_caption_words > SUMMARY_TEXT_WORD_LIMIT:
-            raise ValueError(
-                "Summary scene 2 caption exceeds the word limit: "
-                f"{recap_caption_words} words (maximum {SUMMARY_TEXT_WORD_LIMIT})"
-            )
-        if expected_bullets:
-            if recap.takeaway_rank not in (None, 1):
-                recap.takeaway_rank = 1
-            recap.takeaway_rank = 1
-            recap.evidence_gap = False
-            strongest = ideas_by_rank[1]
-            if _displayed_text(recap.caption) != _displayed_text(strongest.highlight):
-                raise ValueError("One-line recap answer must be the highest-ranked takeaway")
-            recap.highlight = strongest.highlight
-        else:
-            recap.takeaway_rank = None
-            recap.evidence_gap = True
+        if not recap.highlight.strip():
+            raise ValueError("Summary scene 2 has no synthesis highlight")
+        if not _same_displayed_meaning(recap.highlight, recap.caption):
+            log.warning("Summary scene 2 highlight normalized to the synthesized answer")
+            recap.highlight = recap.caption.strip().rstrip(":.!?。！？")
+        recap.takeaway_rank = None
+        recap.evidence_gap = False
         overview.takeaway_rank = None
         overview.evidence_gap = len(expected_bullets) < 3
         for scene in result.scenes:
-            visible_items = (
-                [scene.intro, *expected_bullets]
-                if scene.scene_number == 1
-                else [scene.intro, scene.caption]
-            )
-            caption_words = max((len(item.split()) for item in visible_items), default=0)
-            valid_caption = caption_words <= SUMMARY_TEXT_WORD_LIMIT
-            if not valid_caption:
-                raise ValueError(
-                    f"Summary scene {scene.scene_number} visible text exceeds the word limit: "
-                    f"{caption_words} words (maximum {SUMMARY_TEXT_WORD_LIMIT})"
-                )
             if scene.scene_number == 1:
                 for bullet_index, bullet in enumerate(expected_bullets, 1):
                     if self.request.language in {"de", "en", "es", "fr", "id", "vi"} and len(bullet.split()) < 4:
                         raise ValueError(
                             f"Summary overview bullet {bullet_index} is a fragment; write a complete thought"
                         )
-            if not minimum <= scene.duration <= maximum:
+            if scene.duration < minimum:
                 raise ValueError(
-                    f"Summary scene {scene.scene_number} duration {scene.duration:.1f}s is outside "
-                    f"the {minimum:g}-{maximum:g}s {self.request.distribution_type} range"
+                    f"Summary scene {scene.scene_number} duration {scene.duration:.1f}s "
+                    f"is below the {minimum:g}s minimum"
                 )
             if not scene.visual_prompt.strip():
                 raise ValueError(f"Summary scene {scene.scene_number} has no visual direction")
@@ -1151,8 +1252,21 @@ class SummarySceneGenerator(PromptTask[SummaryPlan]):
         )
 
 
+@dataclass(frozen=True)
+class SummaryRuntimeConflict:
+    scene_number: int
+    measured_duration: float
+    maximum_duration: float
+
+    def describe(self) -> str:
+        return (
+            f"scene {self.scene_number}: measured {self.measured_duration:.1f}s, "
+            f"estimated maximum {self.maximum_duration:g}s"
+        )
+
+
 class SummaryRuntimeRepair(SummarySceneGenerator):
-    """Shorten measured-overlong summary narration without changing the approved presentation."""
+    """Preserve approved narration when measured duration exceeds an estimate."""
 
     label = "summary_runtime_repair"
 
@@ -1168,89 +1282,72 @@ class SummaryRuntimeRepair(SummarySceneGenerator):
     ):
         super().__init__(request, settings, takeaways, content, narration)
         self.summary = summary
-        self.conflicts = conflicts
+        self.conflicts = tuple(
+            SummaryRuntimeConflict(scene_number, measured, maximum)
+            for scene_number, measured, maximum in conflicts
+        )
+        self.affected_scene_numbers = frozenset(
+            conflict.scene_number for conflict in self.conflicts
+        )
+
+        approved_scene_numbers = {scene.scene_number for scene in summary.scenes}
+        unknown = self.affected_scene_numbers - approved_scene_numbers
+        if unknown:
+            raise ValueError(
+                f"Runtime conflicts reference unknown summary scenes: {sorted(unknown)}"
+            )
+
+    def _describe_conflicts(self) -> str:
+        return ", ".join(conflict.describe() for conflict in self.conflicts)
 
     def render(self):
-        conflict_text = ", ".join(
-            f"scene {scene_number}: measured {duration:.1f}s, hard maximum {maximum:g}s, "
-            f"target at or below {maximum * 0.85:.1f}s"
-            for scene_number, duration, maximum in self.conflicts
-        )
         return render_prompt(
             "summary_runtime_repair.txt",
             base=super().render(),
-            conflicts=conflict_text,
+            conflicts=self._describe_conflicts(),
             summary=to_json(self.summary),
         )
 
-    def validate(self, result):
-        affected = {scene_number for scene_number, _, _ in self.conflicts}
+    def _validate_plan_contract(self, result: SummaryPlan) -> None:
         if len(result.scenes) != len(self.summary.scenes):
             raise ValueError("Runtime repair changed the summary scene count")
         result.language = _normalize_generated_language(result.language, self.request)
         if result.enabled != self.summary.enabled or result.language != self.summary.language:
             raise ValueError("Runtime repair changed the approved summary contract")
+
+    def _validate_affected_scene(self, original: SummaryScene, repaired: SummaryScene) -> None:
+        if original.scene_number != repaired.scene_number:
+            raise ValueError("Runtime repair changed summary scene order")
+        original_fields = original.model_dump(exclude={"narration"})
+        repaired_fields = repaired.model_dump(exclude={"narration"})
+        if repaired_fields != original_fields:
+            raise ValueError(f"Runtime repair changed presentation metadata for scene {original.scene_number}")
+        repaired.narration = SummaryNarrationGenerator.normalize(
+            self.request,
+            repaired.scene_number,
+            repaired.narration,
+        )
+        self._validate_scene_narration(repaired)
+
+    def validate(self, result):
+        self._validate_plan_contract(result)
         for original, repaired in zip(self.summary.scenes, result.scenes):
-            if original.scene_number not in affected:
+            if original.scene_number not in self.affected_scene_numbers:
                 if repaired != original:
                     raise ValueError(f"Runtime repair changed unaffected summary scene {original.scene_number}")
                 continue
-            original_fields = original.model_dump(exclude={"narration"})
-            repaired_fields = repaired.model_dump(exclude={"narration"})
-            if repaired_fields != original_fields:
-                raise ValueError(f"Runtime repair changed presentation metadata for scene {original.scene_number}")
-            repaired.narration = SummaryNarrationGenerator.normalize(
-                self.request,
-                repaired.scene_number,
-                repaired.narration,
-            )
-            if not repaired.narration.strip():
-                raise ValueError(f"Summary scene {repaired.scene_number} has empty narration")
-            if repaired.scene_number == 1:
-                expected = [
-                    repaired.intro,
-                    *(idea.highlight for idea in sorted(
-                        self._localized_takeaways().values(),
-                        key=lambda idea: idea.rank,
-                    )),
-                ]
-                actual = split_sentences(repaired.narration)
-                if len(actual) != 4 or any(
-                    not _same_displayed_meaning(spoken, displayed)
-                    for spoken, displayed in zip(actual, expected)
-                ):
-                    raise ValueError(
-                        "Summary scene 1 narration must follow the intro and all three bullets in visual order"
-                    )
-            else:
-                idea = self._localized_takeaways().get(1)
-                expected = [repaired.intro, idea.highlight if idea is not None else repaired.caption]
-                actual = split_sentences(repaired.narration)
-                if len(actual) != 2 or any(
-                    not _same_displayed_meaning(spoken, displayed)
-                    for spoken, displayed in zip(actual, expected)
-                ):
-                    raise ValueError(
-                        "One-line recap narration must follow the attention question and answer in visual order"
-                    )
+            self._validate_affected_scene(original, repaired)
 
     def repair(self, result: SummaryPlan, error: ValueError) -> SummaryPlan | None:
-        """Keep approved presentation fields while retaining provider-shortened narration."""
+        """Restore the approved plan instead of accepting provider-shortened narration."""
         del error
         if len(result.scenes) != len(self.summary.scenes):
             return None
 
-        affected = {scene_number for scene_number, _, _ in self.conflicts}
         repaired = self.summary.model_copy(deep=True)
-        generated = {scene.scene_number: scene for scene in result.scenes}
-        ranked = self._localized_takeaways()
-        for scene in repaired.scenes:
-            if scene.scene_number in affected and scene.scene_number in generated:
-                if ranked:
-                    scene.narration = generated[scene.scene_number].narration
         log.warning(
             "Summary runtime repair restored approved presentation metadata for scenes %s",
-            sorted(affected),
+            sorted(self.affected_scene_numbers),
         )
         return repaired
 
@@ -1316,6 +1413,18 @@ class NarrationPrompt(PromptTask[NarrationPlan]):
             raise ValueError("Narration segment 1 must have purpose=hook")
         if any(segment.purpose == "hook" for segment in result.segments[1:]):
             raise ValueError("Only narration segment 1 can have purpose=hook")
+        for field_name in ("closing_title", "closing_call_to_action"):
+            value = getattr(result, field_name).strip()
+            if not value:
+                raise ValueError(f"Narration plan {field_name} must not be empty")
+            if self.request.language != "vi" and len(
+                re.findall(r"[ăđơưĂĐƠƯạấầẩẫậắằẳẵặẹếềểễệịọốồổỗộớờởỡợụứừửữựỳỷỹỵ]", value)
+            ) >= 2:
+                raise ValueError(
+                    f"Narration plan {field_name} must be translated into "
+                    f"{self.request.language_name}"
+                )
+            setattr(result, field_name, value)
 
     def render(self):
         r, strategy = self.request, self.strategy

@@ -530,13 +530,13 @@ class VideoPipeline:
         conflicts: list[tuple[int, float, float]],
     ) -> SummaryPlan:
         takeaways = self.load("extract_takeaways", KeyTakeawayResult)
-        ranked = sorted(takeaways.ideas, key=lambda idea: idea.rank)
-        if [idea.rank for idea in ranked] != [1, 2, 3]:
-            raise RuntimeError("Summary narration fallback requires exactly three supported takeaways")
         repaired = summary.model_copy(deep=True)
         conflicted = {scene_number for scene_number, _, _ in conflicts}
 
         if 1 in conflicted:
+            ranked = sorted(takeaways.ideas, key=lambda idea: idea.rank)
+            if [idea.rank for idea in ranked] != [1, 2, 3]:
+                raise RuntimeError("Summary narration fallback requires exactly three supported takeaways")
             scene = repaired.scenes[0]
             if not scene.intro.strip():
                 raise RuntimeError("Summary narration fallback requires an introductory subtitle")
@@ -551,10 +551,12 @@ class VideoPipeline:
             punctuation = "。" if self.spec.language in {"ja", "zh"} else "."
             if not scene.intro.strip():
                 raise RuntimeError("Summary recap fallback requires an attention question")
+            if not scene.caption.strip():
+                raise RuntimeError("Summary recap fallback requires a synthesized answer")
             scene.narration = " ".join(
                 (
                     scene.intro.strip(),
-                    ranked[0].highlight.strip().rstrip(".:。：") + punctuation,
+                    scene.caption.strip().rstrip(".:。：") + punctuation,
                 )
             )
 
@@ -587,11 +589,20 @@ class VideoPipeline:
 
     def render_scenes(self) -> None:
         s = self.settings
-        _, plan = self.presentation_plans()
+        localized_narration, plan = self.presentation_plans()
         narration = self.narration(Path("unused.wav"))
         scenes = {x.segment_id: x for x in plan.scenes}
         composer = FrameComposer(s, FontProvider(self.spec.language, s.card_font_path))
-        renderer = SceneRenderer(s, composer, self.ffmpeg, self.spec.source_metadata)
+        closing_metadata = self.spec.source_metadata.model_copy(
+            update={
+                "final_title": localized_narration.closing_title or self.spec.source_metadata.final_title,
+                "call_to_action": (
+                    localized_narration.closing_call_to_action
+                    or self.spec.source_metadata.call_to_action
+                ),
+            }
+        )
+        renderer = SceneRenderer(s, composer, self.ffmpeg, closing_metadata)
         keys = []
         with self.workdir() as work:
             images = self.images(work)

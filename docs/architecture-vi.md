@@ -268,8 +268,9 @@ thông tin nguồn, lựa chọn tóm tắt, các cài đặt ảnh hưởng đ�
 Thông tin đăng nhập, địa chỉ dịch vụ, mã dự án/khu vực trên nền tảng đám mây, thời gian chờ HTTP, số
 lần thử lại và giới hạn chạy đồng thời của TTS/dựng video không ảnh hưởng đến mã này.
 
-Đổi `revision` nếu muốn tạo video mới từ cùng đầu vào. Tăng `PIPELINE_VERSION` khi thay đổi mã hoặc
-chỉ dẫn cho AI khiến kết quả cũ không còn phù hợp để dùng lại.
+Đổi `revision` nếu muốn tạo video mới từ cùng đầu vào. Cấu hình `PIPELINE_VERSION` trong môi trường
+hoặc `.env` (theo mặc định mẫu trong `.env.example`) khi thay đổi mã hoặc chỉ dẫn cho AI khiến kết quả
+cũ không còn phù hợp để dùng lại.
 
 ## Mô hình dữ liệu
 

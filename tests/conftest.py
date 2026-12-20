@@ -154,16 +154,20 @@ def responses() -> dict:
             SummaryScene(
                 scene_number=2,
                 title="One-line recap",
-                intro="What is the strongest benefit of unified customer context?",
-                caption="Unified customer context improves decisions.",
-                highlight="Unified customer context improves decisions",
+                intro="How do unified context and a trusted profile improve customer decisions?",
+                caption=(
+                    "Unified context and a trusted profile connect customer data to more "
+                    "consistent decisions."
+                ),
+                highlight="Connected context makes customer decisions more consistent and practical",
                 visual_prompt="A single dominant statement centered in a clean 9:16 composition.",
                 narration=(
-                    "What is the strongest benefit of unified customer context? "
-                    "Unified customer context improves decisions."
+                    "How do unified context and a trusted profile improve customer decisions? "
+                    "Unified context and a trusted profile connect customer data to more "
+                    "consistent decisions."
                 ),
                 duration=8.0,
-                takeaway_rank=1,
+                takeaway_rank=None,
                 evidence_gap=False,
                 evidence_note="",
             ),
@@ -207,7 +211,13 @@ def responses() -> dict:
             closing_takeaway="Build a trusted customer profile.",
         ),
         NarrationPlan: NarrationPlan(
-            title="t", thesis="t", language="en", final_recap="r", segments=[segment(1), segment(2), segment(3)]
+            title="t",
+            thesis="t",
+            language="en",
+            final_recap="r",
+            closing_title="LEO Video Creator",
+            closing_call_to_action="Learn more about the topic.",
+            segments=[segment(1), segment(2), segment(3)],
         ),
         KeyTakeawayResult: takeaways,
         SummaryPlan: summary,

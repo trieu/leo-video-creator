@@ -118,7 +118,9 @@ class SummaryScene(Schema):
     narration: str
     duration: float
     takeaway_rank: int | None = Field(
-        description="Ranked takeaway reinforced by this scene; null when unavailable",
+        description=(
+            "Ranked takeaway reference for legacy plans; synthesized summary scenes use null"
+        ),
     )
     evidence_gap: bool
     evidence_note: str
@@ -180,6 +182,14 @@ class NarrationPlan(Schema):
     language: str
     segments: list[NarrationSegment]
     final_recap: str
+    closing_title: str = Field(
+        default="",
+        description="Closing title translated into the narration language.",
+    )
+    closing_call_to_action: str = Field(
+        default="",
+        description="Closing call to action translated into the narration language.",
+    )
 
     @model_validator(mode="before")
     @classmethod

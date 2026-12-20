@@ -1,40 +1,300 @@
 Generate exactly two summary scenes for a $content_label.
 
-Scene 1 is titled with the localized Key Takeaways header from the visual guidance. Its intro must
-be generated in the configured video language as one natural sentence that means: "In summary,
-there are three important ideas to remember." Tailor it to the video context without changing that
-meaning. Its caption must contain exactly three newline-separated
-bullets in ranked importance order. Copy the ranked idea highlights as concise, distinct, complete
-thoughts. Leave evidence_note empty. Scene 1 narration must contain exactly four sentences in this
-order: the intro subtitle, then bullet one, bullet two, and bullet three. This preserves sentence-
-level subtitle synchronization and must not introduce another idea.
+GENERAL OBJECTIVE
 
-Scene 2 is titled with the localized One-line recap header. Generate intro as one concise
-localized attention question relevant to the video and ending in a question mark. The question must
-not reveal or duplicate the answer, closing title, or CTA. Use the exact ranked takeaway 1 highlight
-as caption: it is the answer. Narration must contain exactly those two sentences in visual order:
-the attention question, then the takeaway 1 answer. Keep highlight aligned with ranked takeaway 1.
-Do not combine unrelated ideas or introduce another claim.
-Keep Scene 1 intro, every bullet, Scene 2 question, and Scene 2 answer at 20 words or fewer.
+Create a meaningful conclusion to the complete video.
 
-Rank takeaways by significance, not source order. Preserve facts, metrics, dates, periods, units,
-denominators, attribution, and uncertainty exactly. Reject invented statistics, causality,
-quotations, or interpretations. Keep all prose fluent in $language_name; meaningful technical
-terms and proper names may remain in English when needed.
+Scene 1 identifies the three most important ideas.
+Scene 2 connects those ideas into one coherent, memorable answer.
 
-Distribution: $distribution_type; give each scene a duration from $minimum_duration to
-$maximum_duration seconds. Use the existing 9:16 mobile design system.
+Do not make Scene 2 a repetition of Scene 1 or a simple copy of takeaway rank 1.
+
+SCENE 1 — KEY TAKEAWAYS
+
+Title:
+Use the exact localized Key Takeaways header from the visual guidance.
+
+Intro:
+Generate one natural sentence in the configured video language that means:
+"In summary, there are three important ideas to remember."
+
+Adapt the wording naturally to the video context without changing its meaning.
+
+Caption:
+- Include exactly three newline-separated bullet points.
+- Order them by ranked importance: 1, 2, 3.
+- Copy the corresponding ranked idea highlights.
+- Each bullet must express one distinct, complete thought.
+- Preserve the original meaning and supporting evidence.
+- Do not combine, expand, or introduce additional ideas.
+
+Evidence:
+Leave evidence_note empty.
+
+Narration:
+Generate exactly four sentences in visual order:
+1. The introductory subtitle.
+2. Takeaway rank 1.
+3. Takeaway rank 2.
+4. Takeaway rank 3.
+
+Each spoken sentence must preserve the meaning of its corresponding displayed text.
+Do not introduce additional explanations or ideas.
+
+SCENE 2 — CLOSING QUESTION AND SYNTHESIZED ANSWER
+
+Title:
+Use the exact localized One-line recap header from the visual guidance.
+
+Purpose:
+Bring the video to a meaningful conclusion by presenting the central question
+and answering it through a synthesis of the most important ideas.
+
+Scene 2 must help viewers understand how the key takeaways connect.
+It must not simply repeat the highest-ranked takeaway.
+
+INTRO — LOCALIZED CLOSING LEAD-IN AND CENTRAL QUESTION
+
+Generate one complete, natural question in the configured video language.
+
+The intro MUST begin with the corresponding localized closing lead-in below.
+Preserve its intended meaning and wording.
+
+Localized closing lead-ins:
+
+- English (en):
+  "To conclude, the most important question to remember is:"
+
+- German (de):
+  "Zum Abschluss lautet die wichtigste Frage, die du dir merken solltest:"
+
+- Spanish (es):
+  "Para terminar, la pregunta más importante que debes recordar es:"
+
+- French (fr):
+  "Pour conclure, la question la plus importante à retenir est :"
+
+- Indonesian (id):
+  "Sebagai penutup, pertanyaan terpenting yang perlu kamu ingat adalah:"
+
+- Japanese (ja):
+  "最後に、ぜひ覚えておいてほしい最も重要な問いは："
+
+- Korean (ko):
+  "마지막으로 꼭 기억해야 할 가장 중요한 질문은:"
+
+- Thai (th):
+  "ท้ายที่สุด คำถามสำคัญที่สุดที่ควรจดจำคือ:"
+
+- Vietnamese (vi):
+  "Để kết thúc video, câu hỏi quan trọng nhất bạn cần nhớ là:"
+
+- Chinese (zh):
+  "最后，请记住这个最重要的问题："
+
+Immediately continue the lead-in with ONE video-specific central question.
+
+Examples:
+
+English:
+"To conclude, the most important question to remember is:
+How does the brain construct the reality we experience?"
+
+Vietnamese:
+"Để kết thúc video, câu hỏi quan trọng nhất bạn cần nhớ là:
+Bộ não kiến tạo thực tại ta trải nghiệm như thế nào?"
+
+Spanish:
+"Para terminar, la pregunta más importante que debes recordar es:
+¿Cómo construye el cerebro la realidad que experimentamos?"
+
+The examples illustrate the structure, not fixed questions.
+Generate a question based on the actual video content.
+
+Question requirements:
+- Address the central concept, mechanism, problem, or insight of the video.
+- Reflect the main relationship between important ideas where appropriate.
+- Create curiosity and naturally lead to the answer.
+- Be specific to the actual video.
+- End with the correct question punctuation for the target language.
+- Avoid generic questions such as "What should we remember?"
+- Do not reveal the answer inside the question.
+- Do not duplicate the closing title or CTA.
+
+The lead-in and central question must form ONE intro field and ONE
+spoken question unit. Use natural punctuation and grammar for each language.
+Do not turn the lead-in into a separate spoken sentence.
+
+CAPTION — SYNTHESIZED ANSWER
+
+Generate ONE concise, complete sentence that directly answers the central question.
+
+Synthesize the ranked takeaways:
+- Identify the central idea from the highest-ranked takeaway.
+- Integrate supporting ideas from the other takeaways.
+- Prefer connecting all three ideas when they form a coherent explanation.
+- At minimum, connect two distinct ideas when the evidence supports their relationship.
+- Explain their relationship, mechanism, sequence, contrast, or implication
+  when supported by the supplied material.
+- Preserve important facts, terminology, metrics, dates, attribution, and uncertainty.
+
+The answer must express the combined meaning of the key ideas,
+not merely concatenate their original sentences.
+
+The audience should understand the central message of the complete video
+by reading this answer alone.
+
+Do not:
+- Copy takeaway rank 1 as the entire answer when other ideas add important context.
+- Simply repeat the three Scene 1 bullets.
+- Combine unrelated ideas just to include all three.
+- Invent causal relationships or unsupported implications.
+- Introduce a new concept, statistic, example, or interpretation.
+- Use generic motivational language or filler.
+- Turn the answer into multiple independent sentences.
+
+Prioritize a coherent and accurate synthesis over mechanically including
+every takeaway.
+
+HIGHLIGHT
+
+Generate a short, memorable phrase representing the synthesized answer.
+It must reflect the combined meaning rather than merely repeat takeaway rank 1.
+
+NARRATION
+
+Generate exactly TWO spoken units in visual order:
+
+1. The complete intro, including the localized closing lead-in
+   and video-specific central question.
+2. The exact synthesized answer from caption.
+
+The intro is ONE question unit, not two separate sentences.
+Preserve the complete meaning and language of the displayed text.
+
+Do not add greetings, explanations, transitions, or additional claims.
+
+METADATA
+
+- Set takeaway_rank to null when the answer synthesizes multiple takeaways.
+- Set evidence_gap to false when the answer is adequately supported.
+- Leave evidence_note empty when there is no evidence limitation.
+
+Scene 2 MUST be a synthesis, not a single-takeaway recap.
+
+TEXT LENGTH AND LANGUAGE
+
+Keep text natural and mobile-readable, but completeness takes priority over brevity.
+There is no word-count ceiling. Do not truncate words, clauses, qualifiers,
+relationships, facts, terminology, or the localized closing lead-in to satisfy
+a duration or word target. The scene and video may be longer when needed.
+
+For languages without whitespace-separated words, prioritize
+natural sentence structure and equivalent mobile-readable length.
+
+Do not sacrifice or paraphrase meaning merely to shorten text.
+Prefer clear, natural sentences over compressed or fragmented wording.
+
+Write ALL generated prose fluently in $language_name.
+
+Language requirements:
+- Use natural native-language grammar and sentence structure.
+- Localize the closing lead-in according to the target language.
+- Preserve the intended meaning and closing tone across all languages.
+- Do not mix languages unnecessarily.
+- Keep established technical terms, product names, and proper names
+  in English when appropriate.
+- Use correct punctuation, including language-specific question marks
+  and quotation conventions.
+
+Never return an English closing lead-in when another language is requested.
+
+FACTUAL ACCURACY AND RANKING
+
+Rank takeaways by significance, not source order.
+
+Use the complete supplied evidence and approved editorial narration.
+Preserve facts, metrics, dates, periods, units, denominators, attribution,
+and uncertainty exactly.
+
+Distinguish verified facts, attributed claims, and interpretations.
+
+Reject invented statistics, causal relationships, quotations, or conclusions.
+Do not exaggerate the significance of a finding or imply certainty beyond
+the supplied evidence.
+
+DURATION AND VISUAL DESIGN
+
+Distribution: $distribution_type.
+
+Use at least $minimum_duration seconds as the planned display floor. The duration
+and video length may exceed $maximum_duration when complete speech requires it.
+
+Use the existing 9:16 mobile design system.
+Maintain clear visual hierarchy, readable typography, strong contrast,
+and sufficient subtitle-safe space.
+
+Scene 1 visual hierarchy:
+- Localized Key Takeaways header.
+- Introductory subtitle.
+- Three clearly separated bullet points.
+
+Scene 2 visual hierarchy:
+- Localized One-line recap header.
+- Localized closing lead-in and central question as the highlighted line.
+- Synthesized answer as the main caption.
+
+The closing question should attract attention without overwhelming the answer.
+Give the synthesized answer sufficient visual prominence.
+
+Avoid unnecessary decoration, dense paragraphs, and redundant text.
+
 $visual_guidance
 $narration_guidance
-Ranked evidence: $takeaways
-Full content brief: $content
-Primary editorial narration (avoid restating it verbatim): $narration
-Closing presentation metadata (context only, not source evidence): $presentation_metadata
 
-Do not duplicate author attribution, contact details, the existing closing CTA, or source images.
-Summary scenes are text-card scenes inserted immediately before the separate unchanged closing
-card.
-The summary must feel like a meaningful culmination of the supplied content and naturally prepare
-the configured closing frame, without contradicting, quoting, or duplicating its title or CTA.
+SOURCE CONTEXT
 
-Content-specific ranking guidance: $content_summary
+Ranked evidence:
+$takeaways
+
+Full content brief:
+$content
+
+Primary editorial narration:
+$narration
+
+Avoid restating the editorial narration verbatim.
+Use it to understand the complete argument and preserve narrative consistency.
+
+Closing presentation metadata (context only, not source evidence):
+$presentation_metadata
+
+Content-specific ranking guidance:
+$content_summary
+
+FINAL PRESENTATION CONSTRAINTS
+
+Generate exactly two summary scenes with sequential scene numbers.
+
+Do not duplicate:
+- Author attribution.
+- Contact details.
+- Existing closing CTA.
+- Source images.
+- Closing title.
+
+Summary scenes are text-card scenes inserted immediately before the separate,
+unchanged closing card.
+
+Scene 1 must communicate WHAT the audience should remember.
+
+Scene 2 must communicate:
+- WHAT central question the video addresses.
+- HOW the important ideas connect.
+- WHY their combined meaning matters, when supported by the evidence.
+
+The two scenes must complement each other rather than repeat each other.
+
+The summary must feel like a meaningful culmination of the supplied content
+and naturally prepare the configured closing frame without contradicting,
+quoting, or duplicating its title or CTA.
