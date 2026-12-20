@@ -38,6 +38,7 @@ class VideoInput(BaseModel):
         description="Original file name; must not contain path separators.",
     )
     content: StrictBytes = Field(
+        min_length=1,
         description="Raw file bytes. Files are stored and hashed without temporary disk copies.",
     )
 
@@ -65,7 +66,10 @@ class VideoJobRequest(BaseModel):
     )
     images: tuple[VideoInput, ...] = Field(
         default=(),
-        description="Source images used for vision analysis and scene backgrounds. Duplicate names are rejected.",
+        description=(
+            "Source images used for vision analysis and scene backgrounds. "
+            "Names must be unique; supported extensions are JPG, JPEG, PNG, WebP, BMP, TIFF, TIF, and AVIF."
+        ),
     )
     keywords: tuple[StrictStr, ...] = Field(
         default=(),
@@ -81,11 +85,14 @@ class VideoJobRequest(BaseModel):
     )
     summary_enabled: StrictBool = Field(
         default=True,
-        description="Generate the two-scene key-takeaways section before the closing card.",
+        description="Generate exactly two localized key-takeaways scenes before the closing card.",
     )
     language: StrictStr = Field(
         default="vi",
-        description="Canonical narration language code. Supported aliases include `vn` for Vietnamese.",
+        description=(
+            "Canonical language for narration, subtitles, summaries, scene text, and the localized closing card. "
+            "Supported aliases include `vn` for Vietnamese."
+        ),
         examples=["en", "vi", "ja"],
     )
     source_notes: StrictStr = Field(
@@ -99,7 +106,10 @@ class VideoJobRequest(BaseModel):
     )
     source_metadata: SourceMetadata = Field(
         default_factory=SourceMetadata.load,
-        description="Author attribution and closing scene content persisted with the job.",
+        description=(
+            "Author attribution, optional contact details, closing title/CTA, and optional default music. "
+            "The closing title and CTA are localized to the request language during generation."
+        ),
     )
     music: VideoInput | None = Field(
         default=None,
@@ -171,7 +181,11 @@ class VideoJobRequest(BaseModel):
         music_path: str | Path | None = None,
         **fields,
     ) -> VideoJobRequest:
-        """Build a request from local files, matching the shell workflow."""
+        """Build a request from supported images in a local directory.
+
+        Files are ordered by name. ``music_path`` is read once into an in-memory
+        :class:`VideoInput`, so execution does not depend on later filesystem changes.
+        """
         directory = Path(input_dir).expanduser().resolve()
         if not directory.is_dir():
             raise FileNotFoundError(f"Input directory not found: {directory}")
@@ -198,7 +212,10 @@ class VideoJobRequest(BaseModel):
         return VideoInput(name=source.name, content=source.read_bytes())
 
     def submission_fields(self) -> dict[str, object]:
-        """Translate this request to the internal application-service contract."""
+        """Convert the public request into arguments accepted by :class:`VideoService`.
+
+        Null provider overrides are omitted so environment-derived providers remain active.
+        """
         fields = self.model_dump(exclude={"images", "music"}, exclude_none=True)
         fields["source_metadata"] = self.source_metadata
         provider = fields.pop("provider", None)
@@ -233,7 +250,7 @@ __all__ = [
 
 
 class VideoJobSubmission(BaseModel):
-    """Result of registering a job."""
+    """Result of registering an immutable, deterministic job."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -243,7 +260,7 @@ class VideoJobSubmission(BaseModel):
 
 
 class VideoJobResult(BaseModel):
-    """Completed job information containing artifact locations."""
+    """Completed job information containing store keys or delivered artifact paths."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -266,8 +283,16 @@ class VideoJobResult(BaseModel):
         ge=0,
         description="Narrated key-takeaways segments.",
     )
-    opening_scenes: int = Field(default=1, ge=0)
-    closing_scenes: int = Field(default=1, ge=0)
+    opening_scenes: int = Field(
+        default=1,
+        ge=0,
+        description="Number of opening visual scenes.",
+    )
+    closing_scenes: int = Field(
+        default=1,
+        ge=0,
+        description="Number of renderer-owned closing visual scenes.",
+    )
     rendered_scenes: int = Field(
         default=0,
         ge=0,
@@ -296,7 +321,7 @@ class VideoJobResult(BaseModel):
 
 
 class VideoCreator:
-    """Object-oriented facade for submitting, executing, and resuming jobs."""
+    """Stable facade for submitting, executing, resuming, and delivering jobs."""
 
     def __init__(self, service: VideoService):
         self._service = service
@@ -307,6 +332,7 @@ class VideoCreator:
         return self._service
 
     def submit(self, request: RequestLike) -> VideoJobSubmission:
+        """Validate and persist a request, returning its deterministic job ID."""
         validated = self._validate_request(request)
         fields = validated.submission_fields()
         images = cast(list[tuple[str, bytes]], fields.pop("images"))
@@ -319,19 +345,22 @@ class VideoCreator:
         })
 
     def execute(self, job_id: str) -> VideoJobResult:
+        """Execute, resume, or return a validated cached result for ``job_id``."""
         if not isinstance(job_id, str) or not job_id.strip():
             raise ValueError("job_id must not be empty")
-        result = self._service.execute(job_id)
-        return VideoJobResult(job_id=job_id, **result)
+        normalized = job_id.strip()
+        result = self._service.execute(normalized)
+        return VideoJobResult(job_id=normalized, **result)
 
     def run(self, request: RequestLike) -> VideoJobResult:
+        """Submit a request and synchronously execute the resulting job."""
         submission = self.submit(request)
         return self.execute(submission.job_id)
 
     def deliver(self, job_id: str, output: str | Path) -> VideoJobResult:
         """Execute a job and atomically copy its final files to a requested path."""
-        result = self.execute(job_id)
         paths = DeliveryPaths.from_output(Path(output))
+        result = self.execute(job_id)
         atomic_deliver(self._service.store, result.video, paths.video)
         atomic_deliver(self._service.store, result.voiceover, paths.voiceover)
         return result.model_copy(update={
@@ -358,7 +387,11 @@ def open_creator(
     database_url: str | None = None,
     artifact_dir: str | os.PathLike[str] | None = None,
 ) -> Generator[VideoCreator, None, None]:
-    """Open an embeddable creator with correctly scoped database resources."""
+    """Open an embeddable creator with scoped job, artifact, and checkpoint resources.
+
+    ``setting_overrides`` are applied to an immutable :class:`Settings` copy before
+    provider and storage services are constructed.
+    """
     configured = replace(settings or Settings.from_env(), **dict(setting_overrides or {}))
     with open_service(
         settings=configured,

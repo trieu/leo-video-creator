@@ -100,6 +100,8 @@ def test_public_request_schema_and_validation():
     assert "content_type" in schema["properties"]
     assert "type" not in schema["properties"]
     assert "SourceMetadata" in str(schema)
+    assert "localized closing card" in schema["properties"]["language"]["description"]
+    assert "exactly two" in schema["properties"]["summary_enabled"]["description"]
 
     with pytest.raises(Exception, match="topic must not be empty"):
         VideoJobRequest(topic="  ", images=())

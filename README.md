@@ -3,7 +3,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/leo-video-creator.svg)](https://pypi.org/project/leo-video-creator/)
 [![Python versions](https://img.shields.io/pypi/pyversions/leo-video-creator.svg)](https://pypi.org/project/leo-video-creator/)
 
-An audio-first, fact-grounded Python library for turning a topic and a set of source images into a
+An audio-first, fact-grounded Python library for turning a topic and optional source images into a
 narrated, captioned video.
 
 LEO analyzes source material, builds an evidence-aware narrative, writes narration in the requested
@@ -52,8 +52,8 @@ narration**, then produces **exactly three supported ideas** in two summary scen
 
 1. **Key Takeaways** — localized title, introductory subtitle, and exactly three concise,
    ranked bullets.
-2. **One-line recap** — one attention question followed by the highest-ranked idea as the
-   answer.
+2. **One-line recap** — one attention question followed by a concise synthesis connecting at
+   least two supported takeaways.
 
 **Evidence-first behavior**
 
@@ -70,7 +70,7 @@ narration**, then produces **exactly three supported ideas** in two summary scen
 
 - Designed for 9:16 viewing with safe margins and clear hierarchy.
 - Does not reuse source images or duplicate author, contact, or closing-CTA content.
-- Inserts both scenes immediately before the unchanged closing scene.
+- Inserts both scenes immediately before the separately rendered closing scene.
 - Disable with `--no-summary` or `summary_enabled=False`.
 
 **Scene structure**
@@ -88,13 +88,13 @@ Key Takeaways
         v
 One-line recap
   Attention question
-  Highest-ranked answer
+  Synthesized answer
         |
         v
-Unchanged Closing Scene
+Localized Closing Title + CTA
 ```
 
-> Summary count is always **2 scenes**, regardless of content type.
+> When summaries are enabled, the count is always **2 scenes**, regardless of content type.
 
 ### 🔎 Evidence-grounded generation
 
@@ -114,7 +114,8 @@ Unchanged Closing Scene
 - Narration is generated and validated before visual planning.
 - Supports long-form explanations and short-form social content.
 - Editorial segment limits remain separate from summary and closing presentation scenes.
-- Summary intro, bullets, attention question, and recap answer are each limited to 20 words.
+- Summary text prioritizes complete, natural thoughts; there is no fixed 20-word ceiling that
+  forces supported facts or qualifications to be truncated.
 - Seven built-in content strategies:
   - `learning`
   - `creative_ad`
@@ -124,10 +125,12 @@ Unchanged Closing Scene
   - `documentary`
   - `news_analysis`
 - Opens with a meaningful text hook, assigns exactly one narration explanation to each input
-  image, adds two evidence-grounded summary scenes by default, and renders a separate
-  closing CTA card.
+  image when images are supplied, adds two evidence-grounded summary scenes by default, and renders
+  a separate closing CTA card.
 - Binds image-backed narration to a `source_image_index`, so audio, subtitles, and visuals explain
   the same evidence. Additional image-free explanation scenes render as text cards.
+- Practical image counts depend on the distribution: short form supports up to 5 source images;
+  long form supports up to 12, even though the general file-ingestion limit is configurable.
 - Extracts exactly three highest-value ideas from the complete content brief and evidence inventory,
   and rejects the summary rather than inventing unsupported takeaways.
 - Returns explicit `editorial_segments`, `editorial_content_segments`, `summary_segments`,
@@ -242,8 +245,8 @@ Every job runs through a fixed, ordered ten-stage workflow:
 2. enrich the evidence brief;
 3. verify and correct the brief;
 4. write narration;
-5. extract exactly three ranked key takeaways;
-6. generate the summary scenes;
+5. extract exactly three ranked key takeaways when summaries are enabled;
+6. generate exactly two summary scenes, or a validated empty plan when summaries are disabled;
 7. plan editorial visuals;
 8. create narration audio;
 9. render editorial, summary, and closing scenes;
@@ -309,25 +312,28 @@ Choose storage according to deployment scope:
   - `deliver(job_id, output)`
 - Atomic MP4 and MP3 delivery.
 - `VideoJobRequest.from_directory(...)` for local-file workflows.
-- The same request model is shared by CLI, JSON metadata, Python, FastAPI, Dagster, and Airflow
-  adapters.
+- The same request model can be reused by application, HTTP, and orchestration adapters.
 - Public imports and PEP 561 typing metadata are regression-tested.
-- Source metadata keeps author, contact, website, final title, CTA, and optional default music in
-  the reproducible job specification.
+- Source metadata keeps author, optional contact and website, final title, CTA, and optional default
+  music in the reproducible job specification.
+- Blank or null `email` and `website` values do not render credit rows.
+- Closing `final_title` and `call_to_action` are localized into the configured `language` before
+  rendering, keeping the narration, summary, and closing card consistent.
 
 ### 🤖 Automation and deployment integrations
 
-- Run one process locally, submit/execute through FastAPI, or enqueue workers with an orchestrator.
-- The repository includes Dagster and Airflow adapter examples.
+- Run one process locally, or embed the public API in FastAPI and orchestration workers.
+- The repository documents integration patterns; application-specific service adapters remain the
+  host application's responsibility.
 - Durable workflows can use SQLite for single-host execution or PostgreSQL plus a shared artifact
   mount for multiple workers.
-- CLI JSON metadata, local-file directories, in-memory uploads, and resumed job IDs all enter
-  through the same validated request boundary.
+- CLI JSON metadata, local-file directories, and in-memory uploads enter through the same
+  validated request model; persisted job IDs resume through `execute(job_id)`.
 - `open_creator` scopes database resources and LangGraph checkpoint lifecycle safely.
 
 ## Requirements
 
-- Python 3.11 or newer
+- Python 3.11 or newer; package metadata currently declares classifiers through Python 3.13
 - FFmpeg and `ffprobe`
 - FFmpeg built with `libass`
 - Credentials for at least one configured AI provider
@@ -394,22 +400,34 @@ Force a new deterministic revision after changing code, prompts, settings, or so
 
 ## Python usage
 
-Install the current `0.2.5` release:
+Install or upgrade to the latest published release:
 
 ```bash
-python -m pip install "leo-video-creator==0.2.5"
+python -m pip install --upgrade leo-video-creator
 ```
 
-To install the latest published release instead, omit the version constraint:
+The repository package version is currently `0.2.10`. Pin it for a reproducible deployment:
 
 ```bash
-python -m pip install leo-video-creator
+python -m pip install "leo-video-creator==0.2.10"
 ```
 
-Create from a local directory:
+Load environment configuration and create a request from a local directory:
 
 ```python
-from leo_video_creator import VideoJobRequest, open_creator
+from dotenv import load_dotenv
+
+from leo_video_creator import SourceMetadata, VideoJobRequest, open_creator
+
+load_dotenv()
+
+source_metadata = SourceMetadata(
+    author="Trieu",
+    email=None,
+    website=None,
+    final_title="Top skills for the future of work",
+    call_to_action="Which skill will you develop next?",
+)
 
 request = VideoJobRequest.from_directory(
     "sample/input1",
@@ -418,6 +436,7 @@ request = VideoJobRequest.from_directory(
     distribution_type="short_form",
     language="vi",
     source_notes="Explain only supported WEF figures and distinguish percentages from net points.",
+    source_metadata=source_metadata,
 )
 
 with open_creator() as creator:
@@ -445,6 +464,10 @@ with open_creator() as creator:
 - `output/final-video.mp4`
 - `output/narration_full.mp3`
 
+`email` and `website` are optional. Omit them or pass `None`/blank values to suppress those rows in
+the opening credit. `language` controls narration, summaries, subtitles, and the closing card:
+`final_title` and `call_to_action` are translated into that language before `render_scenes`.
+
 ## CLI
 
 ```bash
@@ -470,7 +493,7 @@ Common options:
 | `--content-type TYPE` | Editorial strategy |
 | `--distribution-type TYPE` | `long_form` or `short_form` |
 | `--no-summary` | Disable the default two-scene key-takeaways section |
-| `--language CODE` | Narration and scene language |
+| `--language CODE` | Narration, summary, subtitle, scene, and closing-card language |
 | `--provider NAME` | LLM/vision provider override |
 | `--tts-provider NAME` | Speech provider override |
 | `--storage-backend NAME` | `memory`, `sqlite`, or `postgres` |
@@ -483,14 +506,15 @@ Videos follow this presentation order:
 
 1. **Opening** — meaningful text-only hook with a specific title and caption.
 2. **Details** — exactly one evidence-matched explanation for each input image.
-3. **Summary 1** — `Key Takeaways` with up to three ranked bullet points and an explicit evidence note when needed.
-4. **Summary 2** — `One-line recap` containing only the strongest supported insight.
+3. **Summary 1** — `Key Takeaways` with exactly three supported ranked bullet points.
+4. **Summary 2** — `One-line recap` synthesizing at least two supported takeaways into one answer.
 5. **Final** — separately rendered title and CTA card.
 
-For a three-image request, LEO creates one opening, three image explanation scenes, two summary
-scenes, and one closing card. Summary scenes use text cards and never reuse source images. The same
-source-image index is persisted through editorial narration, visual planning, rendering, and
-subtitles.
+For a three-image request, each image receives one explanation scene after the opening. The
+distribution may add image-free editorial text cards to satisfy its segment range, then two summary
+scenes and one closing card follow when summaries are enabled. Summary scenes never reuse source
+images. The same source-image index is persisted through editorial narration, visual planning,
+rendering, and subtitles.
 
 Visual safe zones can be configured:
 
@@ -514,7 +538,8 @@ The test suite covers:
 - provider payloads and structured outputs;
 - retries, recovery, and artifact integrity;
 - all seven content types combined with both distribution formats;
-- up to three ranked ideas, evidence gaps, and exactly two summary scenes;
+- exactly three ranked ideas and exactly two summary scenes when summaries are enabled, plus
+  disabled-summary compatibility;
 - summary ordering, scene counts, narration timing, and disabled-summary compatibility;
 - multilingual narration and Vietnamese number pronunciation;
 - image-to-audio/subtitle consistency;

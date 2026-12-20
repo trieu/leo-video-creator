@@ -1,5 +1,7 @@
 """Build real SDK request objects against fake clients, so signature mistakes surface offline."""
 import json
+import os
+from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -10,6 +12,7 @@ from PIL import Image
 from leo_video_pipeline.ai import create_llm, create_tts
 from leo_video_pipeline.ai.google import GoogleLLM, GoogleTTS, _ensure_adc
 from leo_video_pipeline.cli import (
+    CliApplication,
     apply_overrides,
     atomic_deliver,
     build_parser,
@@ -144,6 +147,131 @@ def test_cli_reads_inputs(tmp_path):
     fields = read_inputs(args)
     assert fields["keywords"] == ("a", "b") and [n for n, _ in fields["images"]] == ["a.png"]
     assert "voice" not in fields
+
+
+def test_cli_help_documents_public_workflow_and_optional_contact_fields():
+    help_text = build_parser().format_help()
+
+    assert help_text.startswith("usage: leo-video-creator")
+    assert "content and metadata" in help_text
+    assert "--clear-email" in help_text
+    assert "--clear-website" in help_text
+    assert "--summary" in help_text
+    assert "--no-summary" in help_text
+    assert "--job-id" in help_text
+    assert "--version" in help_text
+
+
+def test_cli_version_falls_back_during_development(monkeypatch):
+    monkeypatch.setattr(
+        "leo_video_pipeline.cli.version",
+        lambda _: (_ for _ in ()).throw(PackageNotFoundError()),
+    )
+
+    with pytest.raises(SystemExit):
+        build_parser().parse_args(["--version"])
+
+
+def test_cli_application_normalizes_job_id(monkeypatch, tmp_path):
+    from leo_video_pipeline.cli import CliApplication
+    from leo_video_pipeline.core_api import VideoJobResult
+
+    result = VideoJobResult(
+        job_id="vid-test",
+        video="artifact/video.mp4",
+        voiceover="artifact/voice.mp3",
+        segments=1,
+        duration=1.0,
+        av_delta_seconds=0.0,
+    )
+    creator = SimpleNamespace(execute=lambda job_id: result)
+    service = SimpleNamespace(settings=Settings(), store=SimpleNamespace())
+
+    class ServiceContext:
+        def __enter__(self):
+            return service
+
+        def __exit__(self, *args):
+            return None
+
+    monkeypatch.setattr("leo_video_pipeline.cli.open_service", lambda: ServiceContext())
+    monkeypatch.setattr("leo_video_pipeline.cli.VideoCreator", lambda _: creator)
+    monkeypatch.setattr("leo_video_pipeline.cli.atomic_deliver", lambda *_: None)
+    monkeypatch.setattr(
+        "leo_video_pipeline.cli.validate_delivery_paths",
+        lambda _: (tmp_path / "video.mp4", tmp_path / "narration_full.mp3"),
+    )
+
+    payload = CliApplication().run([
+        "--job-id",
+        "  vid-test  ",
+        "--output",
+        str(tmp_path / "video.mp4"),
+    ])
+
+    assert payload["job_id"] == "vid-test"
+
+
+@pytest.mark.parametrize(
+    "argv,message",
+    [
+        (["--job-id", "   "], "--job-id must not be empty"),
+        (["--job-id", "vid-test", "--overwrite"], "cannot be used with --job-id"),
+    ],
+)
+def test_cli_application_rejects_inconsistent_mode_combinations(argv, message, capsys):
+    with pytest.raises(SystemExit) as error:
+        CliApplication().run(argv)
+
+    assert error.value.code == 2
+    assert message in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("missing_field", ["input_dir", "topic"])
+def test_cli_application_requires_creation_inputs(tmp_path, missing_field, capsys):
+    config = tmp_path / "project.json"
+    values = {
+        "author": "Trieu",
+        "final_title": "Title",
+        "call_to_action": "Learn more",
+        "input_dir": str(tmp_path),
+        "topic": "Topic",
+    }
+    values[missing_field] = None
+    config.write_text(json.dumps(values))
+
+    with pytest.raises(SystemExit) as error:
+        CliApplication().run(["--source-metadata", str(config)])
+
+    assert error.value.code == 2
+    assert "--input-dir and --topic" in capsys.readouterr().err
+
+
+def test_cli_can_clear_optional_contacts_and_restore_summary(tmp_path):
+    (tmp_path / "a.png").write_bytes(b"png")
+    config = tmp_path / "project.json"
+    config.write_text(json.dumps({
+        "author": "Trieu",
+        "email": "trieu@example.com",
+        "website": "https://example.com",
+        "final_title": "Title",
+        "call_to_action": "Learn more",
+        "summary_enabled": False,
+        "input_dir": ".",
+        "topic": "Topic",
+    }))
+    args = build_parser().parse_args([
+        "--source-metadata", str(config),
+        "--clear-email",
+        "--clear-website",
+        "--summary",
+    ])
+
+    fields = read_inputs(args)
+
+    assert fields["source_metadata"].email is None
+    assert fields["source_metadata"].website is None
+    assert fields["summary_enabled"] is True
 
 
 def test_cli_result_includes_usage_and_model_metadata(tmp_path):
@@ -321,6 +449,35 @@ def test_relative_cli_path_uses_working_directory(monkeypatch, tmp_path):
     fields = read_inputs(args)
 
     assert [name for name, _ in fields["images"]] == ["a.png"]
+
+
+def test_resolve_request_is_idempotent(tmp_path):
+    (tmp_path / "a.png").write_bytes(b"png")
+    args = build_parser().parse_args([
+        "--input-dir",
+        str(tmp_path),
+        "--topic",
+        "Topic",
+    ])
+
+    resolved = resolve_request(args)
+
+    assert resolve_request(resolved) is resolved
+
+
+@pytest.mark.parametrize(
+    "update,message",
+    [
+        ({"input_dir": None}, "input_dir is required"),
+        ({"topic": None}, "topic is required"),
+    ],
+)
+def test_request_from_pipeline_requires_creation_inputs(update, message):
+    request = PipelineRequest.resolve(cli_overrides={"topic": "Topic"})
+    invalid = request.model_copy(update=update)
+
+    with pytest.raises(ValueError, match=message):
+        request_from_pipeline(invalid)
 
 
 def test_cli_can_repair_invalid_metadata_before_validation(tmp_path):
@@ -550,6 +707,167 @@ def test_delivery_rejects_package_module_entry_point():
     args = resolve_request(args)
     with pytest.raises(ValueError, match="protected"):
         validate_delivery_paths(args)
+
+
+def test_delivery_rejects_directory_targets(tmp_path):
+    input_dir = tmp_path / "photos"
+    input_dir.mkdir()
+    (input_dir / "a.png").write_bytes(b"png")
+    output = tmp_path / "output"
+    output.mkdir()
+    args = resolve_request(build_parser().parse_args([
+        "--input-dir",
+        str(input_dir),
+        "--topic",
+        "T",
+        "--output",
+        str(output),
+    ]))
+
+    with pytest.raises(ValueError, match="directory"):
+        validate_delivery_paths(args)
+
+
+def test_delivery_creates_parent_directories_and_protects_metadata(tmp_path):
+    input_dir = tmp_path / "photos"
+    input_dir.mkdir()
+    (input_dir / "a.png").write_bytes(b"png")
+    metadata = tmp_path / "metadata.json"
+    metadata.write_text("{}")
+    output = tmp_path / "nested" / "video.mp4"
+    args = resolve_request(build_parser().parse_args([
+        "--source-metadata",
+        str(metadata),
+        "--input-dir",
+        str(input_dir),
+        "--topic",
+        "T",
+        "--output",
+        str(output),
+    ]))
+
+    actual_video, actual_voiceover = validate_delivery_paths(args)
+
+    assert actual_video.parent.is_dir()
+    assert actual_voiceover.parent.is_dir()
+    assert actual_voiceover.name == "narration_full.mp3"
+
+    overwrite_metadata = args
+    overwrite_metadata.output = metadata
+    with pytest.raises(ValueError, match="protected"):
+        validate_delivery_paths(overwrite_metadata)
+
+
+def test_runtime_configuration_clears_stale_database_url(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://stale")
+    args = resolve_request(build_parser().parse_args([
+        "--storage-backend",
+        "sqlite",
+        "--sqlite-path",
+        ".video_store/test.sqlite3",
+    ]))
+
+    CliApplication._configure_runtime(args)
+
+    assert os.environ["STORAGE_BACKEND"] == "sqlite"
+    assert "DATABASE_URL" not in os.environ
+
+
+def test_runtime_configuration_sets_database_url(monkeypatch):
+    args = resolve_request(build_parser().parse_args([
+        "--storage-backend",
+        "postgres",
+        "--database-url",
+        "postgresql://localhost/video",
+    ]))
+
+    CliApplication._configure_runtime(args)
+
+    assert os.environ["STORAGE_BACKEND"] == "postgres"
+    assert os.environ["DATABASE_URL"] == "postgresql://localhost/video"
+
+
+def test_cli_new_job_path_submits_and_executes(monkeypatch, tmp_path):
+    from leo_video_pipeline.core_api import VideoJobResult
+
+    input_dir = tmp_path / "photos"
+    input_dir.mkdir()
+    (input_dir / "a.png").write_bytes(b"png")
+    submission = SimpleNamespace(job_id="vid-new", created=True, status="queued")
+    result = VideoJobResult(
+        job_id="vid-new",
+        video="artifact/video.mp4",
+        voiceover="artifact/voice.mp3",
+        segments=1,
+        duration=1.0,
+        av_delta_seconds=0.0,
+    )
+    creator = SimpleNamespace(
+        submit=lambda request: submission,
+        execute=lambda job_id: result,
+    )
+    seen = []
+    args = resolve_request(build_parser().parse_args([
+        "--input-dir",
+        str(input_dir),
+        "--topic",
+        "Topic",
+        "--overwrite",
+    ]))
+
+    monkeypatch.setattr(
+        "leo_video_pipeline.cli.logging.info",
+        lambda message, *values: seen.append((message, values)),
+    )
+
+    job_id, completed = CliApplication._execute(creator, args)
+
+    assert (job_id, completed) == ("vid-new", result)
+    assert any(message == "Overwrite requested: created a fresh job revision" for message, _ in seen)
+
+
+def test_cli_existing_job_submission_logs_cached_status(monkeypatch, tmp_path):
+    from leo_video_pipeline.core_api import VideoJobResult
+
+    input_dir = tmp_path / "photos"
+    input_dir.mkdir()
+    (input_dir / "a.png").write_bytes(b"png")
+    submission = SimpleNamespace(job_id="vid-existing", created=False, status="succeeded")
+    result = VideoJobResult(
+        job_id="vid-existing",
+        video="artifact/video.mp4",
+        voiceover="artifact/voice.mp3",
+        segments=1,
+        duration=1.0,
+        av_delta_seconds=0.0,
+    )
+    creator = SimpleNamespace(submit=lambda request: submission, execute=lambda job_id: result)
+    args = resolve_request(build_parser().parse_args([
+        "--input-dir",
+        str(input_dir),
+        "--topic",
+        "Topic",
+    ]))
+    seen = []
+    monkeypatch.setattr(
+        "leo_video_pipeline.cli.logging.info",
+        lambda message, *values: seen.append((message, values)),
+    )
+
+    CliApplication._execute(creator, args)
+
+    assert any(values == ("vid-existing", "already exists", "succeeded") for _, values in seen)
+
+
+def test_main_loads_environment_and_prints_json(monkeypatch, capsys):
+    from leo_video_pipeline import cli
+
+    monkeypatch.setattr(cli, "load_dotenv", lambda: None)
+    monkeypatch.setattr(cli.CliApplication, "run", lambda self, argv: {"job_id": argv[0]})
+
+    cli.main(["vid-test"])
+
+    assert json.loads(capsys.readouterr().out) == {"job_id": "vid-test"}
 
 
 def test_atomic_deliver_replaces_output(tmp_path):

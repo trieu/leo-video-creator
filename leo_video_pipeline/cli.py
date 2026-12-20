@@ -7,6 +7,7 @@ import logging
 import os
 import uuid
 from dataclasses import replace
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -20,36 +21,80 @@ from .runtime import open_service
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="LEO Video Creator - AI narration-to-video pipeline")
-    p.add_argument("--source-metadata", type=Path, help="JSON file containing metadata and CLI defaults")
-    p.add_argument("--input-dir", type=Path)
-    p.add_argument("--topic")
-    p.add_argument("--keywords", nargs="*")
-    p.add_argument("--source-notes")
-    p.add_argument("--output", type=Path)
-    p.add_argument("--content-type", dest="content_type", choices=CONTENT_TYPES)
-    p.add_argument("--distribution-type", dest="distribution_type",
-                   choices=DISTRIBUTION_TYPES)
-    p.add_argument("--no-summary", dest="summary_enabled", action="store_false", default=None,
-                       help="disable the two-scene key-takeaways section")
-    p.add_argument("--language", choices=[*LANGUAGES, *LANGUAGE_ALIASES], type=normalize_language)
-    p.add_argument("--voice")
-    p.add_argument("--music", "--background-music", type=Path,
-                   help="override background_music from source-metadata.json")
-    p.add_argument("--author")
-    p.add_argument("--email")
-    p.add_argument("--website")
-    p.add_argument("--final-title")
-    p.add_argument("--call-to-action", "--cal-to-action", dest="call_to_action")
-    p.add_argument("--provider", choices=list(LLM_PROVIDERS), help="overrides AI_PROVIDER")
-    p.add_argument("--tts-provider", choices=list(TTS_PROVIDERS), help="overrides TTS_PROVIDER")
-    p.add_argument("--storage-backend", choices=["memory", "sqlite", "postgres"])
-    p.add_argument("--sqlite-path", type=Path)
-    p.add_argument("--database-url")
-    p.add_argument("--revision", help="change to force a new video from the same inputs")
-    p.add_argument("-f", "--force", "--overwrite", dest="overwrite", action="store_true",
-                   default=None, help="rerender and replace the output even when the identical request succeeded before")
-    p.add_argument("--job-id", help="execute or resume an already submitted job")
+    try:
+        package_version = version("leo-video-creator")
+    except PackageNotFoundError:
+        package_version = "development"
+
+    p = argparse.ArgumentParser(
+        prog="leo-video-creator",
+        description="Create an evidence-grounded, narrated MP4 with LEO Video Creator.",
+        epilog=(
+            "Precedence: explicit CLI options override source-metadata JSON, which overrides "
+            "packaged/sample defaults. Provider null/omitted values retain environment defaults."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p.add_argument("--version", action="version", version=f"%(prog)s {package_version}")
+
+    source = p.add_argument_group("content and metadata")
+    source.add_argument(
+        "--source-metadata",
+        type=Path,
+        metavar="FILE",
+        help="JSON file containing source metadata and request defaults",
+    )
+    source.add_argument("--input-dir", type=Path, metavar="DIR", help="directory of source images")
+    source.add_argument("--topic", metavar="TEXT", help="required topic for a new video")
+    source.add_argument("--keywords", nargs="*", metavar="TERM", help="optional terms guiding content selection")
+    source.add_argument("--source-notes", metavar="TEXT", help="high-priority evidence and constraints")
+    source.add_argument("--music", "--background-music", type=Path, metavar="FILE",
+                    help="override source metadata background_music")
+    source.add_argument("--author", metavar="TEXT", help="opening-credit author name")
+    email = source.add_mutually_exclusive_group()
+    email.add_argument("--email", metavar="ADDRESS", help="optional opening-credit email")
+    email.add_argument("--clear-email", dest="email", action="store_const", const="",
+                   help="omit the email row even when source metadata supplies one")
+    website = source.add_mutually_exclusive_group()
+    website.add_argument("--website", metavar="URL", help="optional opening-credit HTTP(S) URL")
+    website.add_argument("--clear-website", dest="website", action="store_const", const="",
+                     help="omit the website row even when source metadata supplies one")
+    source.add_argument("--final-title", metavar="TEXT", help="closing title, localized during generation")
+    source.add_argument("--call-to-action", "--cal-to-action", dest="call_to_action", metavar="TEXT",
+                    help="closing CTA, localized during generation")
+
+    strategy = p.add_argument_group("content and rendering strategy")
+    strategy.add_argument("--content-type", choices=CONTENT_TYPES, help="editorial content strategy")
+    strategy.add_argument("--distribution-type", choices=DISTRIBUTION_TYPES,
+                      help="long_form or short_form scene-count and duration strategy")
+    summary = strategy.add_mutually_exclusive_group()
+    summary.add_argument("--summary", dest="summary_enabled", action="store_true", default=None,
+                     help="enable exactly two summary scenes")
+    summary.add_argument("--no-summary", dest="summary_enabled", action="store_false", default=None,
+                     help="disable summary extraction and summary scenes")
+    strategy.add_argument("--language", choices=[*LANGUAGES, *LANGUAGE_ALIASES],
+                       type=normalize_language, metavar="CODE",
+                       help="narration, summary, subtitle, scene, and closing-card language; vn normalizes to vi")
+    strategy.add_argument("--voice", metavar="NAME", help="provider-compatible TTS voice override")
+
+    providers = p.add_argument_group("provider overrides")
+    providers.add_argument("--provider", choices=list(LLM_PROVIDERS), help="override environment AI_PROVIDER")
+    providers.add_argument("--tts-provider", choices=list(TTS_PROVIDERS),
+                       help="override environment TTS_PROVIDER independently")
+
+    storage = p.add_argument_group("storage and identity")
+    storage.add_argument("--storage-backend", choices=["memory", "sqlite", "postgres"],
+                     help="override the configured job/checkpoint backend")
+    storage.add_argument("--sqlite-path", type=Path, metavar="FILE", help="SQLite job-state path")
+    storage.add_argument("--database-url", metavar="URL", help="PostgreSQL connection URL")
+    storage.add_argument("--revision", metavar="TEXT", help="force a distinct job identity")
+    storage.add_argument("-f", "--force", "--overwrite", dest="overwrite", action="store_true",
+                     default=None, help="create a fresh revision and replace the requested output")
+    storage.add_argument("--job-id", metavar="ID", help="execute or resume an existing job instead of submitting")
+
+    output = p.add_argument_group("delivery")
+    output.add_argument("--output", type=Path, metavar="FILE",
+                    help="MP4 path; narration_full.mp3 is written beside it")
     return p
 
 
@@ -215,8 +260,14 @@ class CliApplication:
     def run(self, argv: list[str] | None = None) -> dict:
         args = resolve_request(self.parser.parse_args(argv))
         self._configure_runtime(args)
+        if args.job_id is not None:
+            args.job_id = args.job_id.strip()
+            if not args.job_id:
+                self.parser.error("--job-id must not be empty")
         if not args.job_id and not (args.input_dir and args.topic):
             self.parser.error("--input-dir and --topic are required unless --job-id is given")
+        if args.job_id and args.overwrite:
+            self.parser.error("--overwrite/--force cannot be used with --job-id")
         output, voiceover = validate_delivery_paths(args)
         with open_service() as service:
             service.settings = apply_overrides(service.settings, args)
@@ -246,6 +297,8 @@ class CliApplication:
         os.environ["SQLITE_PATH"] = config.sqlite_path
         if config.database_url:
             os.environ["DATABASE_URL"] = config.database_url
+        else:
+            os.environ.pop("DATABASE_URL", None)
 
     @staticmethod
     def _execute(creator: VideoCreator, args: argparse.Namespace) -> tuple[str, VideoJobResult]:

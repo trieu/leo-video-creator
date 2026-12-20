@@ -49,6 +49,14 @@ def test_video_input_rejects_non_bytes_and_extra_fields():
             "content": b"png",
             "unexpected": True,
         })
+    with pytest.raises(ValidationError):
+        VideoInput(name="cover.png", content=b"")
+
+
+@pytest.mark.parametrize("name", ["", ".", "..", "../cover.png", r"folder\cover.png"])
+def test_video_input_rejects_unsafe_names(name):
+    with pytest.raises(ValidationError):
+        VideoInput(name=name, content=b"png")
 
 
 @pytest.mark.parametrize(
@@ -84,11 +92,62 @@ def test_from_directory_loads_supported_inputs_deterministically(tmp_path):
     assert request.music == VideoInput(name="music.mp3", content=b"mp3")
 
 
+def test_from_directory_allows_no_optional_music(tmp_path):
+    (tmp_path / "cover.png").write_bytes(b"png")
+
+    request = VideoJobRequest.from_directory(tmp_path, topic="No music")
+
+    assert request.music is None
+
+
 def test_from_directory_reports_missing_directory(tmp_path):
     missing = tmp_path / "missing"
 
     with pytest.raises(FileNotFoundError, match="Input directory"):
         VideoJobRequest.from_directory(missing, topic="test")
+
+
+def test_from_directory_reports_missing_music(tmp_path):
+    (tmp_path / "cover.png").write_bytes(b"png")
+
+    with pytest.raises(FileNotFoundError, match="Background music"):
+        VideoJobRequest.from_directory(
+            tmp_path,
+            topic="test",
+            music_path=tmp_path / "missing.mp3",
+        )
+
+
+def test_request_rejects_duplicate_image_names():
+    with pytest.raises(ValidationError, match="unique"):
+        VideoJobRequest(
+            topic="test",
+            images=[
+                ("cover.png", b"first"),
+                ("cover.png", b"second"),
+            ],
+        )
+
+
+def test_request_accepts_image_free_video():
+    request = VideoJobRequest(topic="Image-free request")
+
+    assert request.images == ()
+    assert request.submission_fields()["images"] == []
+
+
+@pytest.mark.parametrize(
+    "values,message",
+    [
+        ({"topic": "   "}, "topic must not be empty"),
+        ({"topic": "test", "language": "xx"}, "Unsupported language"),
+        ({"topic": "test", "images": "cover.png"}, "tuple"),
+        ({"topic": "test", "images": [("cover.txt", b"text")]}, "Unsupported image extensions"),
+    ],
+)
+def test_request_reports_actionable_field_validation(values, message):
+    with pytest.raises(ValidationError, match=message):
+        VideoJobRequest.model_validate(values)
 
 
 def test_submission_fields_are_clean_service_arguments():
@@ -136,10 +195,85 @@ def test_creator_accepts_mapping_request(env):
     assert submission.created and submission.status == "queued"
 
 
+def test_creator_submit_accepts_existing_request_instance(env, monkeypatch):
+    creator = VideoCreator(env.service())
+    request = VideoJobRequest(topic="Validated request")
+    submitted = []
+    monkeypatch.setattr(
+        creator._service,
+        "submit",
+        lambda **kwargs: submitted.append(kwargs) or (
+            SimpleNamespace(job_id="vid-test", status="queued"),
+            True,
+        ),
+    )
+
+    result = creator.submit(request)
+
+    assert result.job_id == "vid-test"
+    assert submitted[0]["topic"] == "Validated request"
+
+
+def test_creator_run_submits_then_executes(env, monkeypatch):
+    creator = VideoCreator(env.service())
+    submission = SimpleNamespace(job_id="vid-test")
+    result = VideoJobResult(
+        job_id="vid-test",
+        video="video.mp4",
+        voiceover="voice.mp3",
+        segments=1,
+        duration=1.0,
+        av_delta_seconds=0.0,
+    )
+    submitted = []
+    executed = []
+    monkeypatch.setattr(
+        creator,
+        "submit",
+        lambda request: submitted.append(request) or submission,
+    )
+    monkeypatch.setattr(
+        creator,
+        "execute",
+        lambda job_id: executed.append(job_id) or result,
+    )
+    request = VideoJobRequest(topic="Run request")
+
+    completed = creator.run(request)
+
+    assert submitted == [request]
+    assert executed == ["vid-test"]
+    assert completed is result
+
+
 @pytest.mark.parametrize("job_id", ["", " ", "\t"])
 def test_creator_rejects_empty_job_id(env, job_id):
     with pytest.raises(ValueError, match="job_id"):
         VideoCreator(env.service()).execute(job_id)
+
+
+@pytest.mark.parametrize("job_id", [None, 1, Path("vid-test")])
+def test_creator_rejects_non_string_job_id(env, job_id):
+    with pytest.raises(ValueError, match="job_id"):
+        VideoCreator(env.service()).execute(cast(Any, job_id))
+
+
+def test_creator_normalizes_surrounding_job_id_whitespace(env, monkeypatch):
+    creator = VideoCreator(env.service())
+    result = {
+        "video": "jobs/vid-test/video.mp4",
+        "voiceover": "jobs/vid-test/audio/narration_full.mp3",
+        "segments": 1,
+        "duration": 1.0,
+        "av_delta_seconds": 0.0,
+    }
+    seen = []
+    monkeypatch.setattr(creator._service, "execute", lambda job_id: seen.append(job_id) or result)
+
+    completed = creator.execute("  vid-test  ")
+
+    assert seen == ["vid-test"]
+    assert completed.job_id == "vid-test"
 
 
 def test_job_result_rejects_contract_drift():
@@ -180,6 +314,21 @@ def test_creator_delivers_artifacts_and_returns_resolved_paths(tmp_path, env, mo
     assert delivered.actual_text_model == ""
     assert delivered.actual_tts_model == ""
     assert delivered.total_cost is None
+
+
+def test_creator_delivery_rejects_reserved_voiceover_name(env, monkeypatch):
+    creator = VideoCreator(env.service())
+    execute = SimpleNamespace(called=False)
+    monkeypatch.setattr(
+        creator,
+        "execute",
+        lambda job_id: setattr(execute, "called", True),
+    )
+
+    with pytest.raises(ValueError, match="narration_full.mp3"):
+        creator.deliver("vid-test", "narration_full.mp3")
+
+    assert execute.called is False
 
 
 def test_service_hydrates_usage_metadata_for_legacy_result(env):

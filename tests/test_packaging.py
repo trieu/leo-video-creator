@@ -35,9 +35,16 @@ def test_readme_and_cli_use_leo_identity():
     root = Path(__file__).resolve().parents[1]
     readme = (root / "README.md").read_text(encoding="utf-8")
     cli = (root / "leo_video_pipeline/cli.py").read_text(encoding="utf-8")
+    pyproject = (root / "pyproject.toml").read_text(encoding="utf-8")
+    current_version = re.search(r'^version = "([^"]+)"$', pyproject, re.MULTILINE).group(1)
 
     assert readme.startswith("# LEO Video Creator")
     assert "LEO Video Creator" in cli
+    assert "python -m pip install --upgrade leo-video-creator" in readme
+    assert f'leo-video-creator=={current_version}' in readme
+    assert "each limited to 20 words" not in readme
+    assert "Highest-ranked answer" not in readme
+    assert "containing only the strongest supported insight" not in readme
 
 
 def test_implementation_package_uses_leo_name():
@@ -154,6 +161,7 @@ def test_real_quick_start_sample_is_complete():
 
 def test_environment_example_is_parseable_and_has_no_duplicate_keys():
     from dotenv import dotenv_values
+
     from leo_video_pipeline.jobs import PIPELINE_VERSION
 
     root = Path(__file__).resolve().parents[1]
