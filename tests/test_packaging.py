@@ -1,8 +1,11 @@
 import re
 import subprocess
+import tomllib
 from dataclasses import fields
 from importlib import resources
 from pathlib import Path
+
+from packaging.requirements import Requirement
 
 import leo_video_creator
 from leo_video_pipeline.config import _ENV_NAMES, Settings
@@ -17,6 +20,38 @@ def test_distribution_name_and_console_entry_points():
     assert 'requires-python = ">=3.12,<3.13"' in text
     assert 'leo-video-creator = "leo_video_pipeline.cli:main"' in text
     assert 'leo-create-video = "leo_video_pipeline.cli:main"' in text
+
+
+def _requirements(path: Path) -> dict[str, str]:
+    requirements = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        requirement = line.strip()
+        if not requirement or requirement.startswith(("#", "-r ")):
+            continue
+        parsed = Requirement(requirement)
+        requirements[parsed.name.casefold()] = str(parsed)
+    return requirements
+
+
+def test_pyproject_dependencies_match_requirements_files():
+    root = Path(__file__).resolve().parents[1]
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+
+    expected = _requirements(root / "requirements.txt")
+    actual = {
+        parsed.name.casefold(): str(parsed)
+        for parsed in map(Requirement, project["dependencies"])
+    }
+    assert actual == expected
+
+    assert {
+        parsed.name.casefold(): str(parsed)
+        for parsed in map(Requirement, project["optional-dependencies"]["dev"])
+    } == _requirements(root / "requirements-dev.txt")
+    assert {
+        parsed.name.casefold(): str(parsed)
+        for parsed in map(Requirement, project["optional-dependencies"]["app"])
+    } == _requirements(root / "requirements-app.txt")
 
 
 def test_alias_package_exposes_public_api():
