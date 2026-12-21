@@ -34,25 +34,23 @@ while [[ $# -gt 0 ]]; do
     shift
 done
 
-require_python_311() {
+require_python_312() {
     local python="$1"
     if [[ ! -x "$python" ]] && ! command -v "$python" >/dev/null 2>&1; then
         return 1
     fi
-    "$python" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1
+    "$python" -c 'import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 12) else 1)' >/dev/null 2>&1
 }
 
-if [[ -n "${PYTHON:-}" ]] && require_python_311 "$PYTHON"; then
+if [[ -n "${PYTHON:-}" ]] && require_python_312 "$PYTHON"; then
     :
 elif [[ -n "${PYTHON:-}" ]]; then
-    echo "ERROR: PYTHON must run Python 3.11 or newer: $PYTHON" >&2
+    echo "ERROR: PYTHON must run Python 3.12: $PYTHON" >&2
     exit 1
-elif command -v python3.12 >/dev/null 2>&1 && require_python_311 python3.12; then
+elif require_python_312 python3.12; then
     PYTHON="python3.12"
-elif command -v python3.11 >/dev/null 2>&1 && require_python_311 python3.11; then
-    PYTHON="python3.11"
 else
-    echo "ERROR: Python 3.11 or newer is required" >&2
+    echo "ERROR: Python 3.12 is required. Run ./shell/setup-dev.sh to install it." >&2
     exit 1
 fi
 

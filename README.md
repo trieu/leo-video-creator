@@ -146,8 +146,9 @@ Localized Closing Title + CTA
 - OCR and image text in another language remain evidence; they are not copied into the spoken
   script.
 - Detects and rejects source-language narration mixed into the requested language.
-- Normalizes Vietnamese integers, decimals, percentages, dates, year ranges, and compound
-  number words before TTS.
+- Normalizes integers, decimals, percentages, date ranges, and technical tokens before TTS in
+  every supported language. English and Vietnamese use full cardinal-number rules; the other
+  registered languages use their own localized cardinal and digit pronunciations.
 - Example: `82%` becomes `tám mươi hai phần trăm`; `2027–2032` is rendered as a natural
   Vietnamese spoken range.
 
@@ -361,7 +362,7 @@ Choose storage according to deployment scope:
 
 ## Requirements
 
-- Python 3.11 or newer; package metadata currently declares classifiers through Python 3.13
+- Python 3.12 (required for development and production)
 - FFmpeg and `ffprobe`
 - FFmpeg built with `libass`
 - Credentials for at least one configured AI provider
@@ -425,6 +426,23 @@ Force a new deterministic revision after changing code, prompts, settings, or so
   --source-metadata sample/input1/source-metadata.json \
   --overwrite
 ```
+
+Convert a readable Markdown metadata document into the JSON consumed by the pipeline:
+
+```bash
+./shell/create-video.sh \
+  --create-metadata-json sample/input6/video-metadata.md
+```
+
+This writes `sample/input6/source-metadata.json`. To create a browser preview instead:
+
+```bash
+./shell/create-video.sh \
+  --create-metadata-html sample/input6/video-metadata.md
+```
+
+This writes `sample/input6/source-metadata.html`. Both commands validate the Markdown document
+against the video-job schema before writing the output.
 
 ## Python usage
 
@@ -515,6 +533,8 @@ Common options:
 | Option | Purpose |
 |---|---|
 | `--source-metadata FILE` | Load metadata and request defaults |
+| `--create-metadata-json MARKDOWN` | Create `source-metadata.json` beside the Markdown file |
+| `--create-metadata-html MARKDOWN` | Create `source-metadata.html` beside the Markdown file |
 | `--input-dir DIR` | Source image directory |
 | `--topic TEXT` | Required generation topic |
 | `--source-notes TEXT` | High-priority evidence and constraints |

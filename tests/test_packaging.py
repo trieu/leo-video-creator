@@ -14,6 +14,7 @@ def test_distribution_name_and_console_entry_points():
 
     assert re.search(r'^name = "leo-video-creator"$', text, re.MULTILINE)
     assert re.search(r'^version = "[^"]+"$', text, re.MULTILINE)
+    assert 'requires-python = ">=3.12,<3.13"' in text
     assert 'leo-video-creator = "leo_video_pipeline.cli:main"' in text
     assert 'leo-create-video = "leo_video_pipeline.cli:main"' in text
 

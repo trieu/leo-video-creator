@@ -1,7 +1,11 @@
 """Vertex AI Gemini and Google Cloud Text-to-Speech. SDKs are imported lazily."""
 from __future__ import annotations
 
+import logging
+
 from .base import LLMProvider, LLMResponse, TTSProvider, image_content, speech_direction
+
+log = logging.getLogger(__name__)
 
 _SUPPORTED_IMAGES = frozenset({
     "image/avif", "image/bmp", "image/jpeg", "image/png", "image/tiff", "image/webp",
@@ -152,10 +156,41 @@ class GoogleTTS(TTSProvider):
     def _speak(self, text, locale, voice, style):
         try:
             from google.cloud import texttospeech
-            response = self.client.synthesize_speech(
-                input=texttospeech.SynthesisInput(text=text, prompt=speech_direction(style, locale)),
-                voice=texttospeech.VoiceSelectionParams(language_code=locale, name=voice, model_name=self.model),
-                audio_config=texttospeech.AudioConfig(audio_encoding=texttospeech.AudioEncoding.LINEAR16))
+            voice_selection = texttospeech.VoiceSelectionParams(
+                language_code=locale,
+                name=voice,
+                model_name=self.model,
+            )
+            audio_config = texttospeech.AudioConfig(
+                audio_encoding=texttospeech.AudioEncoding.LINEAR16
+            )
+
+            def synthesize(include_prompt: bool):
+                input_request = (
+                    texttospeech.SynthesisInput(
+                        text=text,
+                        prompt=speech_direction(style, locale),
+                    )
+                    if include_prompt
+                    else texttospeech.SynthesisInput(text=text)
+                )
+                return self.client.synthesize_speech(
+                    input=input_request,
+                    voice=voice_selection,
+                    audio_config=audio_config,
+                )
+
+            try:
+                response = synthesize(include_prompt=True)
+            except Exception as error:
+                from google.api_core.exceptions import InvalidArgument
+
+                if not isinstance(error, InvalidArgument):
+                    raise
+                log.warning(
+                    "Google TTS rejected the style prompt; retrying the same narration as plain speech text"
+                )
+                response = synthesize(include_prompt=False)
             return response.audio_content
         except Exception as error:
             if error.__class__.__name__ == "RefreshError":

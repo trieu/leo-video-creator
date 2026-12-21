@@ -39,6 +39,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--version", action="version", version=f"%(prog)s {package_version}")
 
     source = p.add_argument_group("content and metadata")
+    metadata = source.add_mutually_exclusive_group()
+    metadata.add_argument(
+        "--create-metadata-json",
+        type=Path,
+        metavar="MARKDOWN",
+        help="convert Markdown metadata to source-metadata.json in the same directory and exit",
+    )
+    metadata.add_argument(
+        "--create-metadata-html",
+        type=Path,
+        metavar="MARKDOWN",
+        help="convert Markdown metadata to source-metadata.html in the same directory and exit",
+    )
     source.add_argument(
         "--source-metadata",
         type=Path,
@@ -264,7 +277,11 @@ class CliApplication:
         self.parser = parser or build_parser()
 
     def run(self, argv: list[str] | None = None) -> dict:
-        args = resolve_request(self.parser.parse_args(argv))
+        parsed = self.parser.parse_args(argv)
+        if parsed.create_metadata_json or parsed.create_metadata_html:
+            return self._create_metadata(parsed)
+
+        args = resolve_request(parsed)
         self._configure_runtime(args)
         if args.job_id is not None:
             args.job_id = args.job_id.strip()
@@ -282,6 +299,26 @@ class CliApplication:
             atomic_deliver(service.store, result.video, output)
             atomic_deliver(service.store, result.voiceover, voiceover)
         return self._output_payload(job_id, result, output, voiceover)
+
+    def _create_metadata(self, args: argparse.Namespace) -> dict:
+        from .schema.jsonmd import MetadataFileConverter
+
+        if args.create_metadata_json:
+            command = "md2json"
+            source = args.create_metadata_json
+            output_format = "json"
+        else:
+            command = "md2html"
+            source = args.create_metadata_html
+            output_format = "html"
+        try:
+            target = MetadataFileConverter().convert(command, source)
+        except (OSError, ValueError) as exc:
+            self.parser.error(str(exc))
+        return {
+            "metadata": str(target),
+            "format": output_format,
+        }
 
     @staticmethod
     def _output_payload(

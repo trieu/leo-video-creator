@@ -7,7 +7,7 @@ name = "leo-video-creator"
 version = "0.2.11"
 description = "LEO Video Creator: an audio-first, fact-grounded AI video creation pipeline"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12,<3.13"
 authors = [
     { name = "Trieu", email = "trieu@leocdp.com" },
 ]
@@ -23,9 +23,7 @@ classifiers = [
     "Intended Audience :: Developers",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
-    "Programming Language :: Python :: 3.13",
     "Topic :: Multimedia :: Video",
     "Typing :: Typed",
 ]
@@ -41,8 +39,10 @@ dependencies = [
     "Pillow>=11.0.0",
     "typing-extensions>=4.12.0",
     "httpx>=0.28",
+    "jsonschema>=4.26.0",
     "langgraph-checkpoint-postgres>=3.0",
     "langgraph-checkpoint-sqlite>=3.0",
+    "markdown-it-py>=4.4.0",
     "psycopg[binary]>=3.2",
 ]
 
@@ -71,6 +71,7 @@ leo-create-video = "leo_video_pipeline.cli:main"
 
 [tool.setuptools]
 include-package-data = false
+py-modules = ["jobmd"]
 
 [tool.setuptools.packages.find]
 where = ["."]
@@ -78,6 +79,7 @@ include = [
     "leo_video_creator",
     "storage",
     "leo_video_pipeline",
+    "leo_video_pipeline.schema",
     "leo_video_pipeline.ai",
     "leo_video_pipeline.ai_prompts",
 ]
@@ -86,6 +88,7 @@ namespaces = false
 [tool.setuptools.package-data]
 leo_video_creator = ["resources/*.json", "py.typed"]
 leo_video_pipeline = ["py.typed", "ai_prompts/*.txt"]
+"leo_video_pipeline.schema" = ["job.schema.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -95,7 +98,7 @@ markers = ["integration: runs real FFmpeg (deselect with -m 'not integration')"]
 
 [tool.ruff]
 line-length = 120
-target-version = "py311"
+target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]

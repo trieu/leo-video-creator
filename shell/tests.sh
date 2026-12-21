@@ -8,9 +8,14 @@ cd "$ROOT_DIR"
 
 PYTHON="${PYTHON:-$ROOT_DIR/.venv/bin/python}"
 
-if [[ ! -x "$PYTHON" ]]; then
+if [[ ! -x "$PYTHON" ]] && ! command -v "$PYTHON" >/dev/null 2>&1; then
     echo "ERROR: Python executable not found: $PYTHON" >&2
     echo "Run ./shell/setup-dev.sh first, or set PYTHON=/path/to/python." >&2
+    exit 1
+fi
+
+if ! "$PYTHON" -c 'import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 12) else 1)' >/dev/null 2>&1; then
+    echo "ERROR: PYTHON must run Python 3.12: $PYTHON" >&2
     exit 1
 fi
 

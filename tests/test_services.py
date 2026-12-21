@@ -660,6 +660,26 @@ def test_narration_accepts_digit_based_output_after_normalization(request_factor
     assert len(usage) == 1
 
 
+def test_narration_normalizes_english_technical_digits(request_factory):
+    request = request_factory(language="en")
+    plan = responses()[NarrationPlan].model_copy(deep=True, update={"language": "en"})
+    for segment in plan.segments:
+        segment.narration = "The pipeline stores verified artifacts."
+    plan.segments[1].narration = (
+        "The 10-stage workflow checks SHA-256 receipts and produces MP3 narration."
+    )
+    llm, usage = FakeLLM({NarrationPlan: plan}), []
+    task = NarrationPrompt(request, Settings(), responses()[ContentResult])
+
+    result = PromptRunner(llm, usage).run(task)
+
+    assert result.segments[1].narration == (
+        "The ten-stage workflow checks SHA-two hundred fifty-six receipts and produces MP three narration."
+    )
+    assert len(llm.prompts) == 1
+    assert len(usage) == 1
+
+
 def test_content_prompt_localizes_ocr_evidence_for_target_language(request_factory):
     prompt = ContentPrompt(
         request_factory(language="vi"),

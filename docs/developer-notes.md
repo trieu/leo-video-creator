@@ -8,7 +8,7 @@ data flow, see [Architecture](architecture.md).
 
 ## Requirements
 
-- Python 3.11 or newer
+- Python 3.12 (required for development and production)
 - FFmpeg and `ffprobe`, with FFmpeg's `libass` subtitles filter
 - Credentials for at least one configured AI provider
 - Docker Compose only for the optional PostgreSQL backend
@@ -25,6 +25,8 @@ job. Set `MAX_IMAGES` in `.env.example` or the environment to change it.
 
 The setup script:
 
+- requires Python 3.12 and installs 3.12.16 as `python3.12` using `make altinstall` if unavailable,
+  without replacing the operating system's default `python3`;
 - creates `.env` from `.env.example` when needed;
 - creates `.venv`;
 - installs the package in editable mode with development dependencies;
@@ -590,7 +592,7 @@ docker compose up -d
 Install development dependencies and run tests:
 
 ```bash
-python3.11 -m venv .venv
+python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements-dev.txt
 pytest

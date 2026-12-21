@@ -17,32 +17,53 @@ fail() {
 
 log "Workspace: $ROOT_DIR"
 
-require_python_311() {
+require_python_312() {
     local python="$1"
     if ! command -v "$python" >/dev/null 2>&1 && [[ ! -x "$python" ]]; then
         return 1
     fi
-    "$python" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1
+    "$python" -c 'import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 12) else 1)' >/dev/null 2>&1
 }
 
-resolve_python() {
-    if [[ -n "${PYTHON:-}" ]]; then
-        if require_python_311 "$PYTHON"; then
-            printf '%s\n' "$PYTHON"
-            return 0
-        fi
-        fail "PYTHON must run Python 3.11 or newer: $PYTHON"
+install_python_312() {
+    log "Python 3.12 was not found; installing Python 3.12.16 from source"
+
+    sudo apt update
+    sudo apt install -y \
+        build-essential \
+        wget \
+        libssl-dev \
+        zlib1g-dev \
+        libbz2-dev \
+        libreadline-dev \
+        libsqlite3-dev \
+        libncursesw5-dev \
+        xz-utils \
+        tk-dev \
+        libffi-dev \
+        liblzma-dev \
+        uuid-dev
+
+    (
+        cd /tmp
+        wget https://www.python.org/ftp/python/3.12.16/Python-3.12.16.tgz
+        tar -xzf Python-3.12.16.tgz
+        cd Python-3.12.16
+        ./configure --enable-optimizations --with-ensurepip=install
+        make -j"$(nproc)"
+        # altinstall preserves the operating system's default python/python3 binaries.
+        sudo make altinstall
+    )
+
+    require_python_312 python3.12 || fail "Python 3.12 installation did not complete successfully"
+}
+
+ensure_python_312() {
+    if require_python_312 python3.12; then
+        return
     fi
 
-    local candidate
-    for candidate in python3.12 python3.13 python3.11 python3 python; do
-        if command -v "$candidate" >/dev/null 2>&1 && require_python_311 "$candidate"; then
-            printf '%s\n' "$candidate"
-            return 0
-        fi
-    done
-
-    fail "Python 3.11 or newer is required. Set PYTHON=/path/to/python."
+    install_python_312
 }
 
 if [[ ! -f .env ]]; then
@@ -208,14 +229,14 @@ check_media_tools() {
 
 check_media_tools
 
+ensure_python_312
 if [[ ! -d .venv ]]; then
     log "Creating Python virtual environment .venv"
-    BOOTSTRAP_PYTHON="$(resolve_python)"
-    "$BOOTSTRAP_PYTHON" -m venv .venv
+    python3.12 -m venv .venv
 else
     log "Python virtual environment .venv already exists"
-    if ! require_python_311 .venv/bin/python; then
-        fail "Existing .venv uses Python below 3.11. Recreate it with Python 3.11 or newer."
+    if ! require_python_312 .venv/bin/python; then
+        fail "Existing .venv does not use Python 3.12. Recreate it with Python 3.12."
     fi
 fi
 

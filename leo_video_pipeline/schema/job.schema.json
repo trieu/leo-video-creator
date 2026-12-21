@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://leocdp.com/schemas/leo-video-job.schema.json",
+  "title": "LEO Video Creator Job Metadata",
+  "description": "Execution-ready source metadata accepted by the LEO Video Creator pipeline.",
+  "$comment": "input_dir and topic are required here for new-video metadata, although PipelineRequest permits null values while composing defaults or resuming a job.",
+  "x-markdown": {
+    "title_property": "final_title",
+    "call_to_action_property": "call_to_action",
+    "keywords_property": "keywords",
+    "settings_headings": ["Settings", "Configuration"]
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["author", "final_title", "call_to_action", "input_dir", "topic"],
+  "properties": {
+    "author": {
+      "description": "Author name shown in the opening source-credit card.",
+      "$ref": "#/$defs/nonBlank"
+    },
+    "email": {
+      "description": "Optional contact email shown in the opening source-credit card.",
+      "type": ["string", "null"],
+      "pattern": "^\\s*(?:.*@.*)?\\s*$",
+      "default": null
+    },
+    "website": {
+      "description": "Optional HTTP(S) website URL shown in the opening source-credit card.",
+      "type": ["string", "null"],
+      "pattern": "^\\s*(?:https?://.*)?\\s*$",
+      "default": null
+    },
+    "final_title": { "$ref": "#/$defs/nonBlank" },
+    "call_to_action": { "$ref": "#/$defs/nonBlank" },
+    "background_music": { "type": "string", "default": "" },
+    "input_dir": { "$ref": "#/$defs/nonBlank" },
+    "topic": {
+      "$ref": "#/$defs/nonBlank",
+      "x-markdown": { "section": "Topic", "format": "text" }
+    },
+    "keywords": {
+      "type": "array",
+      "items": { "type": "string" },
+      "default": [],
+      "x-markdown": { "section": "Keywords", "format": "list" }
+    },
+    "source_notes": {
+      "type": "string",
+      "default": "",
+      "x-markdown": { "section": "Source notes", "format": "text" }
+    },
+    "output": { "type": "string", "format": "path", "default": "output/video.mp4" },
+    "content_type": {
+      "enum": ["learning", "creative_ad", "business_report", "book_summary", "promotional", "documentary", "news_analysis"],
+      "default": "learning"
+    },
+    "distribution_type": { "enum": ["long_form", "short_form"], "default": "long_form" },
+    "summary_enabled": { "type": "boolean", "default": true },
+    "language": {
+      "enum": ["vi", "en", "ja", "ko", "zh", "fr", "de", "es", "th", "id", "vn"],
+      "default": "vi"
+    },
+    "voice": { "type": ["string", "null"], "default": null },
+    "provider": {
+      "type": ["string", "null"],
+      "enum": ["anthropic", "google", "openai", "openrouter", null],
+      "default": null
+    },
+    "tts_provider": {
+      "type": ["string", "null"],
+      "enum": ["google", "openai", "openrouter", null],
+      "default": null
+    },
+    "revision": { "type": "string", "default": "" },
+    "overwrite": { "type": "boolean", "default": false },
+    "job_id": { "type": ["string", "null"], "default": null },
+    "storage_backend": { "enum": ["memory", "sqlite", "postgres"], "default": "sqlite" },
+    "sqlite_path": { "type": "string", "default": ".video_store/state.sqlite3" },
+    "database_url": { "type": ["string", "null"], "default": null }
+  },
+  "$defs": {
+    "nonBlank": { "type": "string", "pattern": "\\S" }
+  }
+}

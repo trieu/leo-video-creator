@@ -141,6 +141,27 @@ def test_tts_adapter_requests_lossless_audio():
     assert seen["input"].prompt.endswith("calm")
 
 
+def test_tts_adapter_retries_without_prompt_after_usage_policy_rejection():
+    from google.api_core.exceptions import InvalidArgument
+
+    inputs = []
+
+    def synthesize_speech(**kwargs):
+        inputs.append(kwargs["input"])
+        if len(inputs) == 1:
+            raise InvalidArgument("input text or prompt violates usage guidelines")
+        return SimpleNamespace(audio_content=wav_bytes(0.1))
+
+    provider = GoogleTTS(SimpleNamespace(synthesize_speech=synthesize_speech), "tts")
+
+    audio = provider.synthesize("The approved narration.", "en-US", "Kore", "calm")
+
+    assert audio
+    assert inputs[0].prompt
+    assert not inputs[1].prompt
+    assert inputs[0].text == inputs[1].text == "The approved narration."
+
+
 def test_cli_reads_inputs(tmp_path):
     Image.new("RGB", (8, 8)).save(tmp_path / "a.png")
     args = build_parser().parse_args(["--input-dir", str(tmp_path), "--topic", "T", "--keywords", "a", "b"])
