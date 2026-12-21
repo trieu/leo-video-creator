@@ -229,6 +229,8 @@ Distribution: $distribution_type.
 
 Use at least $minimum_duration seconds as the planned display floor. The duration
 and video length may exceed $maximum_duration when complete speech requires it.
+Every duration value MUST be a number strictly greater than zero. Never return 0,
+negative values, null, or a quoted string for duration.
 
 Use the existing 9:16 mobile design system.
 Maintain clear visual hierarchy, readable typography, strong contrast,

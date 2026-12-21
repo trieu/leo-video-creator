@@ -45,8 +45,16 @@ def test_summary_model_rejects_non_positive_duration():
     scene = responses()[SummaryPlan].scenes[0].model_dump()
     scene["duration"] = 0
 
-    with pytest.raises(ValueError, match="greater than zero"):
+    with pytest.raises(ValueError, match="greater than or equal to 0.01"):
         type(responses()[SummaryPlan].scenes[0]).model_validate(scene)
+
+
+def test_summary_duration_schema_requires_a_positive_number():
+    schema = SummaryPlan.model_json_schema()
+    duration = schema["$defs"]["SummaryScene"]["properties"]["duration"]
+
+    assert duration["type"] == "number"
+    assert duration["minimum"] == 0.01
 
 
 @pytest.mark.parametrize(

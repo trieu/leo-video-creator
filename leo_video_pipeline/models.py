@@ -116,7 +116,10 @@ class SummaryScene(Schema):
     highlight: str
     visual_prompt: str
     narration: str
-    duration: float
+    duration: float = Field(
+        ge=0.01,
+        description="Planned display duration in seconds; must be at least 0.01",
+    )
     takeaway_rank: int | None = Field(
         description=(
             "Ranked takeaway reference for legacy plans; synthesized summary scenes use null"
