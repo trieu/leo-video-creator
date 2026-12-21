@@ -1385,6 +1385,28 @@ class NarrationPrompt(PromptTask[NarrationPlan]):
             raise ValueError("Narration segment IDs must be sequential from 1")
         if any(not segment.narration.strip() for segment in result.segments):
             raise ValueError("Empty narration segment")
+        opening_title = result.title.strip()
+        if len(opening_title.split()) < 2:
+            raise ValueError("Narration title must be a specific, descriptive opening hook")
+        if opening_title.casefold() in {
+            "hook",
+            "introduction",
+            "intro",
+            "video",
+            "welcome",
+            "mở đầu",
+            "phần mở đầu",
+            "giới thiệu",
+            "nội dung",
+        }:
+            raise ValueError("Narration title is generic and has no human meaning")
+        validate_spoken_language(opening_title, self.request.language)
+        if _displayed_text(opening_title) in {
+            _displayed_text(self.request.source_metadata.final_title),
+            _displayed_text(self.request.source_metadata.call_to_action),
+        }:
+            raise ValueError("Narration opening title must not copy closing presentation metadata")
+        result.title = opening_title
         if self.request.images:
             if result.segments[0].source_image_index is not None:
                 raise ValueError("Narration opening segment must not reference a source image")
@@ -1417,6 +1439,18 @@ class NarrationPrompt(PromptTask[NarrationPlan]):
             value = getattr(result, field_name).strip()
             if not value:
                 raise ValueError(f"Narration plan {field_name} must not be empty")
+            source_name = (
+                "final_title" if field_name == "closing_title" else "call_to_action"
+            )
+            source_value = getattr(self.request.source_metadata, source_name)
+            if _displayed_text(value) == _displayed_text(source_value):
+                try:
+                    validate_spoken_language(source_value, self.request.language)
+                except ValueError as error:
+                    raise ValueError(
+                        f"Narration plan {field_name} must be translated into "
+                        f"{self.request.language_name}"
+                    ) from error
             if self.request.language != "vi" and len(
                 re.findall(r"[ăđơưĂĐƠƯạấầẩẫậắằẳẵặẹếềểễệịọốồổỗộớờởỡợụứừửữựỳỷỹỵ]", value)
             ) >= 2:
@@ -1425,6 +1459,8 @@ class NarrationPrompt(PromptTask[NarrationPlan]):
                     f"{self.request.language_name}"
                 )
             setattr(result, field_name, value)
+        if _displayed_text(result.title) == _displayed_text(result.closing_title):
+            raise ValueError("Narration opening title must be distinct from the closing title")
 
     def render(self):
         r, strategy = self.request, self.strategy
@@ -1544,6 +1580,10 @@ class VisualPlanPrompt(PromptTask[VisualPlan]):
                 raise ValueError("The opening hook title is generic and has no human meaning")
             if len(opening.title.split()) < 2:
                 raise ValueError("The opening hook scene must have a specific, descriptive title")
+            approved_title = self.narration.title.strip()
+            if opening.title.strip() != approved_title:
+                log.warning("Opening hook title normalized to the approved narration title")
+                opening.title = approved_title
             if not opening.caption.strip():
                 raise ValueError("The opening hook scene must include a factual supporting caption")
         for scene in result.scenes:
@@ -1563,6 +1603,8 @@ class VisualPlanPrompt(PromptTask[VisualPlan]):
                 raise ValueError(f"Invalid image index in segment {scene.segment_id}")
             if len(scene.visual_reason.strip()) < 20:
                 raise ValueError(f"Segment {scene.segment_id} must explain how its visual supports the narration")
+            for field_name in ("title", "caption", "highlight"):
+                validate_spoken_language(getattr(scene, field_name), self.request.language)
 
         image_scenes = [scene for scene in result.scenes if scene.visual_type == "image"]
         if self.assets:
@@ -1628,6 +1670,10 @@ class VisualPlanPrompt(PromptTask[VisualPlan]):
     def render(self):
         strategy = self.strategy
         narration_images = [segment.source_image_index for segment in self.narration.segments[1:]]
+        visual_narration = self.narration.model_dump(
+            mode="json",
+            exclude={"closing_title", "closing_call_to_action"},
+        )
         image_binding_instruction = (
             "For each integer in this segment-ordered mapping, visual_type MUST be image and "
             f"image_index MUST match: {narration_images}. Each null mapping MUST be a text_card "
@@ -1648,8 +1694,7 @@ class VisualPlanPrompt(PromptTask[VisualPlan]):
             opening=opening,
             image_binding_instruction=image_binding_instruction,
             language_name=self.request.language_name,
-            narration=to_json(self.narration),
+            narration=to_json(visual_narration),
             vision=to_json(self.vision),
             manifest=to_json([asset.manifest() for asset in self.assets]),
-            presentation_metadata=_presentation_metadata(self.request),
         )

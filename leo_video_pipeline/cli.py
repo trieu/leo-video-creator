@@ -16,6 +16,7 @@ from .ai import LLM_PROVIDERS, TTS_PROVIDERS
 from .config import CONTENT_TYPES, DISTRIBUTION_TYPES, LANGUAGE_ALIASES, LANGUAGES, Settings, normalize_language
 from .core_api import VideoCreator, VideoJobRequest, VideoJobResult
 from .delivery import DeliveryPaths, atomic_deliver
+from .image import ensure_topic_image
 from .jobs import DEFAULT_SOURCE_METADATA, PipelineRequest
 from .runtime import open_service
 
@@ -178,12 +179,17 @@ def resolve_request(args: argparse.Namespace) -> argparse.Namespace:
     return resolved
 
 
-def request_from_pipeline(request: PipelineRequest) -> VideoJobRequest:
+def request_from_pipeline(
+    request: PipelineRequest,
+    settings: Settings | None = None,
+) -> VideoJobRequest:
     """Adapt merged CLI/JSON settings to the transport-independent request model."""
     if request.input_dir is None:
         raise ValueError("input_dir is required when creating a video")
     if not request.topic:
         raise ValueError("topic is required when creating a video")
+    if settings is not None:
+        ensure_topic_image(request.input_dir, request.topic, settings)
     revision = request.revision
     if request.overwrite:
         revision = f"overwrite-{uuid.uuid4().hex}"
@@ -272,7 +278,7 @@ class CliApplication:
         with open_service() as service:
             service.settings = apply_overrides(service.settings, args)
             creator = VideoCreator(service)
-            job_id, result = self._execute(creator, args)
+            job_id, result = self._execute(creator, args, service.settings)
             atomic_deliver(service.store, result.video, output)
             atomic_deliver(service.store, result.voiceover, voiceover)
         return self._output_payload(job_id, result, output, voiceover)
@@ -301,10 +307,14 @@ class CliApplication:
             os.environ.pop("DATABASE_URL", None)
 
     @staticmethod
-    def _execute(creator: VideoCreator, args: argparse.Namespace) -> tuple[str, VideoJobResult]:
+    def _execute(
+        creator: VideoCreator,
+        args: argparse.Namespace,
+        settings: Settings | None = None,
+    ) -> tuple[str, VideoJobResult]:
         if args.job_id:
             return args.job_id, creator.execute(args.job_id)
-        request = request_from_pipeline(args.request_config)
+        request = request_from_pipeline(args.request_config, settings)
         submission = creator.submit(request)
         if args.overwrite:
             logging.info("Overwrite requested: created a fresh job revision")

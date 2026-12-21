@@ -4,6 +4,10 @@ Content visual strategy: $content_visuals
 Distribution visual strategy: $distribution_visual_strategy$opening
 Scene 1 is a text-only hook with a specific title and factual supporting caption. It must communicate
 a real question, conflict, takeaway, or consequence—not generic labels such as "Introduction".
+The scene-1 title MUST exactly equal `narration.title`. Treat that approved title as the opening
+headline and do not rewrite, expand, combine, translate, or replace it. Derive the opening caption
+and highlight only from the first narration segment's hook so the card has one coherent human
+message. Do not derive scene 1 from image evidence, source notes, keywords, or closing metadata.
 When a narration segment has a source_image_index, its scene must use the source-image detail layout
 and the same image_index. When a detail segment has null source_image_index, render it as a concise
 text_card. Use every input image exactly once; do not reuse images. Assign each image according to
@@ -21,9 +25,8 @@ Never place the full narration on screen or invent source information.
 Narration: $narration
 Image evidence: $vision
 Image manifest: $manifest
-Closing presentation metadata (context only, not source evidence): $presentation_metadata
 The opening source attribution, contact details, and credits are rendered automatically in a dedicated lower-third card. Never include author attribution, email, website, or credit labels in
 scene text; the closing call to action is also rendered separately. Return exactly one scene per
 narration segment, preserving IDs and order.
 Visuals must remain semantically connected to the approved narration and the configured closing
-context. Favor a clear creative concept over generic decoration, without inventing source facts.
+editorial arc. Favor a clear creative concept over generic decoration, without inventing source facts.

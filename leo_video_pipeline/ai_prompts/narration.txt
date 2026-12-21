@@ -11,6 +11,10 @@ Voice direction: $voice_direction $content_voice
 Content strategy: $content_narration
 Distribution strategy: $distribution_strategy
 Hook: $hook_guidance$opening
+The output field `title` is the exact human-facing title displayed on opening scene 1. Make it a
+clear, specific, engaging hook about the topic above—not a generic label, not a translation exercise,
+and not a copy of the closing `final_title`. It should make a viewer want to understand the central
+tension, question, consequence, or payoff. Keep it concise and phone-readable.
 Content brief: $content
 Image evidence for segment assignment: $vision
 Source notes (context and constraints, not independent verification): $source_notes
@@ -19,7 +23,9 @@ In the output fields `closing_title` and `closing_call_to_action`, translate and
 localize the presentation metadata's `final_title` and `call_to_action` into $language_name.
 Preserve names, product terms, URLs, facts, punctuation intent, and the original persuasive
 meaning. Use the target language consistently; do not copy an unintended source-language
-sentence into either field.
+sentence into either field. Localize idiomatically for a fluent human reader rather than doing a
+literal word-for-word translation. If the supplied metadata is already in $language_name, preserve
+its meaning and improve only obviously awkward phrasing.
 $segment_instruction These $minimum_segments-$maximum_segments editorial
 limits include the opening hook and detail segments, but exclude the two generated summary scenes
 and the separately rendered closing card. Each editorial segment should normally take

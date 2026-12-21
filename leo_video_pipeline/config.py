@@ -127,8 +127,12 @@ class Settings:
     gemini_location: str = "global"
     gemini_model: str = "gemini-3.5-flash-lite"
     gemini_text_model_id: str = "gemini-3.5-flash-lite"
+    gemini_image_model_id: str = "gemini-2.5-flash-image"
     gemini_thinking_level: str = "LOW"      # vision + visual planning
     narration_thinking_level: str = "MEDIUM"  # content + narration
+    image_provider: str = ""                # empty = same as ai_provider
+    openai_image_model: str = "gpt-image-1"
+    openrouter_image_model: str = "meta/muse-image-2"
     tts_model: str = "gemini-3.1-flash-tts-preview"
     tts_region: str = "global"
     tts_voice: str = "Kore"
@@ -186,6 +190,10 @@ class Settings:
                 "must be >= 1; "
                 "final_scene_seconds must be > 0; scene_transition_seconds and "
                 "render concurrency limits must be >= 0"
+            )
+        if self.image_provider not in ("", "google", "openai", "openrouter"):
+            raise ValueError(
+                "Image provider must be google, openai, openrouter, or blank to use AI_PROVIDER"
             )
         for level in (self.gemini_thinking_level, self.narration_thinking_level):
             if level not in THINKING_LEVELS:

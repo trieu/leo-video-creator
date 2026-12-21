@@ -704,7 +704,7 @@ def test_source_claims_keep_attribution_through_narration(request_factory):
     assert "https://example.com/report" in brief
 
 
-def test_generation_prompts_share_closing_metadata_as_presentation_context(request_factory):
+def test_content_and_narration_prompts_share_closing_metadata_as_presentation_context(request_factory):
     request = request_factory()
     table = responses()
     prompts = [
@@ -716,13 +716,6 @@ def test_generation_prompts_share_closing_metadata_as_presentation_context(reque
             table[VisionResult],
         ).render(),
         NarrationPrompt(request, Settings(), table[ContentResult]).render(),
-        VisualPlanPrompt(
-            request,
-            Settings(),
-            table[NarrationPlan],
-            table[VisionResult],
-            [_Asset()],
-        ).render(),
     ]
 
     for prompt in prompts:
@@ -730,6 +723,19 @@ def test_generation_prompts_share_closing_metadata_as_presentation_context(reque
         assert request.source_metadata.call_to_action in prompt
         assert "context only, not source evidence" in prompt
         assert "closing" in prompt.casefold()
+
+    visual = VisualPlanPrompt(
+        request,
+        Settings(),
+        table[NarrationPlan],
+        table[VisionResult],
+        [_Asset()],
+    ).render()
+    assert request.source_metadata.final_title not in visual
+    assert request.source_metadata.call_to_action not in visual
+    assert "exactly equal `narration.title`" in visual
+    assert table[NarrationPlan].closing_title not in visual
+    assert table[NarrationPlan].closing_call_to_action not in visual
 
 
 @pytest.mark.parametrize("content_type", ["creative_ad", "promotional", "news_analysis"])

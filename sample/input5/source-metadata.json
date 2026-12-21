@@ -1,0 +1,54 @@
+{
+  "author": "Trieu",
+
+  "final_title": "What Is an AI Agent for Smart City? | From Smart City to Agentic City",
+  "call_to_action": "What if your city could think, coordinate, and act on its own?",
+
+  "background_music": "../../sounds/bensound-sunray.mp3",
+
+  "input_dir": ".",
+
+  "topic": "What is an AI Agent for Smart City? Explore how autonomous AI agents transform traditional smart cities into intelligent, adaptive urban ecosystems. Discover how AI agents use real-time data, reasoning, tools, and coordination to manage traffic, energy, public services, environmental monitoring, and urban infrastructure. Understand the evolution from connected devices and centralized dashboards to agentic systems that can perceive situations, make decisions, coordinate actions, and continuously improve city operations.",
+
+  "keywords": [
+    "AI Agent",
+    "Smart City",
+    "Agentic AI",
+    "Agentic City",
+    "Autonomous Systems",
+    "Multi-Agent Systems",
+    "Urban Intelligence",
+    "City Digital Twin",
+    "Internet of Things",
+    "Real-Time Data",
+    "AI Orchestration",
+    "Intelligent Transportation",
+    "Smart Energy",
+    "Urban Mobility",
+    "Predictive Analytics",
+    "Public Services",
+    "Urban Sustainability",
+    "Human-Centric AI"
+  ],
+
+  "source_notes": "OBJECTIVE\nCreate an educational short-form video explaining what AI Agents are and how they can transform the way cities operate. Make the concepts accessible to a general audience while maintaining technical accuracy and a forward-looking perspective.\n\nCENTRAL THESIS\nA traditional Smart City collects data and provides information. An Agentic City goes further: AI agents interpret real-world conditions, reason about objectives, coordinate with other systems, and execute authorized actions.\n\nA smart city is not simply a city with more sensors. It is a city that can turn information into coordinated action while keeping humans accountable for important decisions.\n\nFIVE CORE CONCEPTS\n\n1. SMART CITY — THE CONNECTED CITY\nA Smart City uses IoT sensors, connected infrastructure, cloud platforms, and data analytics to understand urban conditions.\nExamples:\n- Traffic cameras and road sensors.\n- Smart electricity and water meters.\n- Environmental monitoring stations.\n- Connected public transportation.\n- Digital government services.\nThe limitation: collecting and visualizing data does not automatically create intelligent coordination or action.\n\n2. AI AGENT — THE INTELLIGENT ACTOR\nAn AI Agent is a software system that can pursue a defined goal by observing information, reasoning about possible actions, using tools, and evaluating results.\nA practical agent architecture includes:\n- Perception: Receive information from sensors, APIs, databases, and other systems.\n- Reasoning: Interpret context and determine what needs to happen.\n- Planning: Break objectives into executable steps.\n- Action: Use authorized tools and APIs to perform tasks.\n- Feedback: Observe outcomes and adjust subsequent actions.\nImportant distinction: An AI chatbot primarily responds to requests. An AI agent can execute multi-step workflows toward a goal, subject to its permissions and constraints.\n\n3. MULTI-AGENT SYSTEM — THE COORDINATED CITY\nDifferent specialized agents can collaborate to manage interconnected urban systems.\nExamples:\n- Traffic Agent: Analyzes congestion and recommends signal adjustments.\n- Energy Agent: Forecasts electricity demand and coordinates energy resources.\n- Environment Agent: Monitors air quality and identifies pollution hotspots.\n- Public Service Agent: Routes citizen requests to the appropriate departments.\n- Emergency Response Agent: Coordinates information and authorized response workflows.\nAgents communicate through defined interfaces, shared context, and orchestration mechanisms. They do not need to operate as independent or unrestricted autonomous entities.\n\n4. CITY DIGITAL TWIN — THE VIRTUAL MODEL\nA City Digital Twin is a digital representation of urban assets, infrastructure, and processes, connected to real-world data.\nIt can help AI agents:\n- Understand relationships between urban systems.\n- Simulate potential scenarios.\n- Evaluate the consequences of proposed decisions.\n- Support planning before real-world implementation.\nA digital twin is not necessarily a complete real-time replica of a city. Its accuracy depends on available data, model quality, and update frequency.\n\n5. HUMAN-CENTRIC GOVERNANCE — THE CONTROL LAYER\nAn intelligent city must remain accountable to its citizens.\nEssential principles:\n- Human oversight for high-impact decisions.\n- Privacy and responsible data governance.\n- Cybersecurity and access control.\n- Transparency and auditability.\n- Reliability and fail-safe mechanisms.\n- Clear boundaries on what agents can execute autonomously.\nAI should support public institutions, not replace human responsibility or democratic governance.\n\nVIDEO STRUCTURE — SHORT-FORM STORYTELLING\n\n1. HOOK — A CITY THAT CAN THINK?\nOpening question: What if your city could detect traffic congestion, predict electricity demand, coordinate public services, and respond to problems automatically?\nVisual: A futuristic city transitioning from disconnected data streams into a coordinated intelligent ecosystem.\n\n2. THE SMART CITY TODAY\nExplain how sensors, IoT devices, cameras, and connected infrastructure generate massive amounts of urban data.\nKey message: We have built cities that can see and measure almost everything, but collecting data is only the beginning.\n\n3. WHAT IS AN AI AGENT?\nIntroduce the concept of an AI Agent as an intelligent software actor that observes, reasons, plans, and acts toward a specific goal.\nVisual: An agent receiving traffic data, reasoning about congestion, calling an authorized traffic management API, and evaluating the outcome.\n\n4. FROM SMART CITY TO AGENTIC CITY\nCompare traditional data-driven systems with agentic systems.\nTraditional approach:\nSensors → Data Platform → Dashboard → Human Operator → Action.\nAgentic approach:\nSensors → Data Platform → AI Agent → Reasoning → Authorized Action → Feedback.\nClarify that human approval and supervision remain necessary for high-impact operations.\n\n5. MULTI-AGENT CITY IN ACTION\nPresent a practical scenario involving multiple agents.\nExample: A major road becomes congested during heavy rain.\n- Traffic Agent detects unusual congestion.\n- Weather Agent provides updated rainfall information.\n- Public Transport Agent evaluates alternative transport capacity.\n- Emergency Agent checks for potential safety concerns.\n- City Orchestrator coordinates recommendations and authorized actions.\nVisual: Multiple specialized agents communicating through a shared urban intelligence platform.\n\n6. THE DIGITAL TWIN\nShow how a virtual city model helps agents simulate different decisions before applying them to real infrastructure.\nExample: Simulate traffic signal adjustments and evaluate possible effects on congestion and emergency vehicle access.\n\n7. KEY TAKEAWAYS\nSummarize three central ideas:\n- Smart City: Connects infrastructure and collects urban data.\n- AI Agent: Turns data into reasoning, decisions, and authorized actions.\n- Agentic City: Coordinates multiple agents and systems to improve urban operations.\n\n8. CALL TO ACTION\nEnd with a thought-provoking question:\nWhat should an intelligent city optimize first: efficiency, sustainability, or human well-being?\nEncourage viewers to share their perspectives.\n\nSTORYTELLING PRINCIPLES\n- Start with a relatable urban problem.\n- Explain technical concepts through real-world examples.\n- Move logically from Smart City to AI Agent to Multi-Agent System to Agentic City.\n- Each scene should communicate one central idea.\n- Use a consistent fictional city scenario to connect the narrative.\n- Avoid excessive technical terminology in narration.\n- Make the difference between AI assistants, AI agents, and multi-agent systems clear.\n- Avoid repeating explanations across scenes.\n- Keep narration concise, natural, and engaging.\n\nVISUAL DIRECTION\nCreate a premium futuristic urban technology aesthetic.\nVisual language:\n- Modern city infrastructure and aerial city views.\n- IoT sensors, connected vehicles, and digital networks.\n- AI agent nodes represented as intelligent software entities.\n- Multi-agent collaboration visualized through connected nodes.\n- City Digital Twin with layered 3D infrastructure.\n- Real-time data streams and urban dashboards.\n- Human-centered public infrastructure.\n\nDesign requirements:\n- Mobile-first composition.\n- Strong visual hierarchy and readable typography.\n- Minimal text per scene.\n- Professional technology documentary aesthetic.\n- Consistent visual identity throughout the video.\n- Use diagrams to explain system architecture where appropriate.\n- Avoid presenting fictional capabilities as existing real-world deployments.\n\nTECHNICAL ACCURACY\n- Distinguish AI agents from conventional automation and rule-based software.\n- Explain that agents may use LLMs, machine learning, APIs, databases, and external tools, but an LLM is not required for every agent architecture.\n- Do not imply that every AI agent is fully autonomous.\n- Distinguish recommendations from actual execution.\n- Explain that real-world actions require appropriate permissions, validation, and safeguards.\n- Do not claim that cities currently have fully autonomous, unified multi-agent infrastructure unless supported by verifiable evidence.\n- Avoid invented statistics, case studies, research findings, or citations.\n- Treat Digital Twins as models with limitations, not perfect replicas of reality.\n\nFINAL MESSAGE\nThe future of Smart Cities is not just about connecting everything. It is about making connected systems intelligent enough to coordinate, adapt, and act responsibly.\n\nA Smart City collects data. An Agentic City turns intelligence into coordinated action. But the ultimate purpose of an intelligent city is not to serve machines. It is to serve people.",
+
+  "output": "../output5/ai-agent-smart-city-en.mp4",
+
+  "content_type": "learning",
+  "distribution_type": "short_form",
+  "summary_enabled": true,
+
+  "language": "vi",
+  "voice": null,
+  "provider": null,
+  "tts_provider": null,
+
+  "revision": "ai-agent-smart-city-v1",
+  "overwrite": false,
+  "job_id": null,
+
+  "storage_backend": "sqlite",
+  "sqlite_path": "../../.video_store/state.sqlite3",
+  "database_url": null
+}

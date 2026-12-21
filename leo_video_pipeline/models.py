@@ -177,7 +177,12 @@ class NarrationSegment(Schema):
 
 class NarrationPlan(Schema):
     """Complete speech plan for a video."""
-    title: str
+    title: str = Field(
+        description=(
+            "Exact concise, engaging, human-facing title for opening scene 1; "
+            "must not copy the closing title"
+        )
+    )
     thesis: str
     language: str
     segments: list[NarrationSegment]
@@ -190,6 +195,12 @@ class NarrationPlan(Schema):
         default="",
         description="Closing call to action translated into the narration language.",
     )
+
+    @classmethod
+    def __get_pydantic_json_schema__(cls, core_schema, handler):
+        schema = handler(core_schema)
+        schema["required"] = list(schema["properties"])
+        return schema
 
     @model_validator(mode="before")
     @classmethod

@@ -189,6 +189,34 @@ overrides follows `.env`; `--provider` and `--tts-provider` still override it pe
 - Transient transport/provider failures are retried, while invalid response and contract errors fail
   explicitly.
 
+### Automatic topic image
+
+When a CLI `--input-dir` contains no supported images, LEO uses the request `topic` to generate one
+text-free `generated-topic.png` before the job is submitted. The image is cropped to an exact 3:4
+aspect ratio and then follows the same hashing, vision-analysis, narration, and rendering path as a
+user-supplied image. Existing supported images are never replaced.
+
+Image generation uses `AI_PROVIDER` by default. Select a separate provider with `IMAGE_PROVIDER`
+and configure the corresponding model:
+
+```dotenv
+# google
+IMAGE_PROVIDER=google
+GEMINI_IMAGE_MODEL_ID=gemini-2.5-flash-image
+
+# openai
+IMAGE_PROVIDER=openai
+OPENAI_IMAGE_MODEL=gpt-image-2.6-flare
+
+# openrouter
+IMAGE_PROVIDER=openrouter
+OPENROUTER_IMAGE_MODEL=meta/muse-image-2
+```
+
+Google output is requested directly at 3:4. OpenAI-compatible outputs use a portrait generation
+size and are center-cropped locally to 3:4. Python/API requests remain image-free unless the caller
+supplies image bytes; automatic directory generation is a local CLI behavior.
+
 ### 🖼️ Content-aware visual rendering
 
 Each source image is classified before layout is chosen:
@@ -406,10 +434,10 @@ Install or upgrade to the latest published release:
 python -m pip install --upgrade leo-video-creator
 ```
 
-The repository package version is currently `0.2.10`. Pin it for a reproducible deployment:
+The repository package version is currently `0.2.11`. Pin it for a reproducible deployment:
 
 ```bash
-python -m pip install "leo-video-creator==0.2.10"
+python -m pip install "leo-video-creator==0.2.11"
 ```
 
 Load environment configuration and create a request from a local directory:

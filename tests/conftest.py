@@ -211,7 +211,7 @@ def responses() -> dict:
             closing_takeaway="Build a trusted customer profile.",
         ),
         NarrationPlan: NarrationPlan(
-            title="t",
+            title="Unified profile",
             thesis="t",
             language="en",
             final_recap="r",

@@ -4,7 +4,7 @@
 **Purpose:** Define the versioned plan for rendering once and publishing the resulting video to
 YouTube Shorts and TikTok through a testable Python core, CLI, and web application.
 
-**Current package version:** `0.2.10`
+**Current package version:** `0.2.11`
 
 **Publishing release train:** `0.3.x` (YouTube), `0.4.x` (TikTok), then `0.5.x` (FastAPI web app,
 UI/UX, and application security)

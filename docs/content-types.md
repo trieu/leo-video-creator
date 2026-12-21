@@ -211,8 +211,9 @@ With source images:
   text/evidence;
 - images cannot be reused.
 
-Without source images, the visual plan can use text cards for the narration segments, but the same
-one-scene-per-segment rule still applies.
+For local CLI jobs, an image-free directory first receives one generated 3:4 topic image, so the
+normal source-image editorial contract applies. Truly image-free Python/API requests can use text
+cards for the narration segments, with the same one-scene-per-segment rule.
 
 ### Summary contract
 
