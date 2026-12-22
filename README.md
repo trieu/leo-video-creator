@@ -192,26 +192,75 @@ overrides follows `.env`; `--provider` and `--tts-provider` still override it pe
 
 ### Automatic topic image
 
-When a CLI `--input-dir` contains no supported images, LEO uses the request `topic`,
-`content_type`, and `language` to generate text-free topic images before the job is submitted.
-Set `total_generated_images` in `source-metadata.json` to request a positive number of images; it
-defaults to one when omitted. It can also be overridden with `--total-generated-images COUNT`.
-One image is saved as `generated-topic.png`; a multi-image request
-uses `generated-topic-1.png`, `generated-topic-2.png`, and so on. Images are cropped to an exact
-3:4 aspect ratio and then follow the same hashing, vision-analysis, narration, and rendering path
-as user-supplied images. Existing supported images are never replaced.
+`total_generated_images` in `source-metadata.json`, or `--total-generated-images COUNT` on the
+CLI, is the desired number of AI-generated topic images. It defaults to one. LEO counts images
+named with the managed `generated-topic-*` prefix separately from user-supplied images and only
+creates the missing managed files. For example, `--total-generated-images 3` with `cover.png`
+uses all four images. One managed image is saved as `generated-topic.png`; multi-image requests
+use `generated-topic-1.png`, `generated-topic-2.png`, and so on. Existing user images are never
+replaced. Generated images are cropped to 3:4 and follow the normal pipeline path.
+
+Python directory-based requests support the same contract:
+
+```python
+request = VideoJobRequest.from_directory(
+    "photos",
+    topic="Agentic cities",
+    total_generated_images=3,
+)
+```
+
+This keeps every existing source image and ensures three managed `generated-topic-*` images.
+Pass `generation_settings=Settings(...)` when the API caller needs explicit provider settings;
+otherwise `Settings.from_env()` is used.
 
 When a project does not yet have metadata, generate it and immediately run the video pipeline:
 
 ```bash
 ./shell/create-video.sh --generate-metadata "What is AI" \
   --language vi \
-  --input-dir ./sample/input7/
+  --input-dir ./sample/input7/ \
+  --output-dir ./sample/output7/
 ```
 
 This writes `video-metadata.md` and schema-validated `source-metadata.json` into the input
-directory, then uses that JSON as the request configuration for video creation. Explicit CLI
-options still override generated metadata.
+directory, sets the generated video path to `./sample/output7/video.mp4`, then uses that JSON as
+the request configuration for video creation. Generation mode requires all four values:
+`--generate-metadata`, `--language`, `--input-dir`, and `--output-dir`. Explicit CLI options still
+override generated metadata.
+
+Generate metadata from the main readable content of a public web page:
+
+```bash
+./shell/create-video.sh \
+  --generate-metadata-from-url https://www.bethinking.org/human-life/sapiens-review \
+  --language vi \
+  --input-dir ./sample/input8/ \
+  --output-dir ./sample/output8/ \
+  --content-type book_summary \
+  --total-generated-images 3
+```
+
+The page is fetched as HTML, its navigation and boilerplate are removed, and the extracted
+evidence is used to generate `video-metadata.md` and schema-valid `source-metadata.json`.
+Runnable metadata is written to `--input-dir` and mirrored to `--output-dir`. The output
+directory also receives `web-content.md` and `web-content.json` with the extracted source.
+The normal command options override generated metadata. Python callers can use the same workflow:
+
+```python
+from leo_video_creator import generate_metadata_from_url
+
+generated = generate_metadata_from_url(
+    "https://www.bethinking.org/human-life/sapiens-review",
+    "sample/input8",
+    "sample/output8",
+    language="vi",
+    overrides={
+        "content_type": "book_summary",
+        "total_generated_images": 3,
+    },
+)
+```
 
 Image generation uses `AI_PROVIDER` by default. Select a separate provider with `IMAGE_PROVIDER`
 and configure the corresponding model:
@@ -349,19 +398,21 @@ Choose storage according to deployment scope:
 - Stable `leo_video_creator` import surface with PEP 561 typing markers.
 - Immutable Pydantic request and result models.
 - CLI, JSON metadata, Python, and web applications use the same `VideoJobRequest`.
-- Scoped `open_creator` context manager manages database and checkpoint resources.
+- `VideoCreator.open(...)` and `open_creator(...)` manage scoped database and checkpoint resources.
 - Lifecycle methods:
   - `submit(request)`
   - `execute(job_id)`
-  - `run(request)`
+  - `run(request, output=...)`
   - `deliver(job_id, output)`
 - Atomic MP4 and MP3 delivery.
 - `VideoJobRequest.from_directory(...)` for local-file workflows.
 - The same request model can be reused by application, HTTP, and orchestration adapters.
 - Public imports and PEP 561 typing metadata are regression-tested.
-- Source metadata keeps author, optional contact and website, final title, CTA, and optional default
-  music in the reproducible job specification.
-- Blank or null `email` and `website` values do not render credit rows.
+- Source metadata keeps author, optional contact/publisher website, canonical `source_url`, final
+  title, CTA, and optional default music in the reproducible job specification.
+- URL-generated metadata always stores the original canonical page in `source_url`. The opening
+  card displays this compactly as `SOURCE URL`; it does not render the publisher website.
+- Blank or null `email` and `source_url` values do not render credit rows.
 - Closing `final_title` and `call_to_action` are localized into the configured `language` before
   rendering, keeping the narration, summary, and closing card consistent.
 
@@ -479,7 +530,7 @@ Load environment configuration and create a request from a local directory:
 ```python
 from dotenv import load_dotenv
 
-from leo_video_creator import SourceMetadata, VideoJobRequest, open_creator
+from leo_video_creator import SourceMetadata, VideoCreator, VideoJobRequest
 
 load_dotenv()
 
@@ -501,15 +552,20 @@ request = VideoJobRequest.from_directory(
     source_metadata=source_metadata,
 )
 
-with open_creator() as creator:
-    result = creator.run(request)
+with VideoCreator.open() as creator:
+    result = creator.run(request, output="output/final-video.mp4")
     print(result.model_dump())
 ```
+
+`run(request, output=...)` is the API equivalent of the CLI's create-and-deliver workflow. It
+returns the same `VideoJobResult`, with `video` and `voiceover` replaced by the delivered paths.
+The functional `open_creator(...)` context manager remains available for applications that prefer
+it.
 
 Submit and execute as separate workflow steps:
 
 ```python
-with open_creator(storage_backend="sqlite") as creator:
+with VideoCreator.open(storage_backend="sqlite") as creator:
     submission = creator.submit(request)
     result = creator.execute(submission.job_id)
 ```
@@ -517,7 +573,7 @@ with open_creator(storage_backend="sqlite") as creator:
 Deliver final files to a requested path:
 
 ```python
-with open_creator() as creator:
+with VideoCreator.open() as creator:
     result = creator.deliver("vid-your-job-id", "output/final-video.mp4")
 ```
 

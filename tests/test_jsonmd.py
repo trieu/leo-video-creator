@@ -24,7 +24,9 @@ from leo_video_pipeline.schema.metadata_schema import (
     GeneratedMetadata,
     GeneratedMetadataFiles,
     generate_metadata_files,
+    generate_metadata_from_url,
 )
+from leo_video_pipeline.web_crawler import WebDocument, WebDocumentWriter
 
 BASE = {"author": "Trieu", "final_title": "A title", "call_to_action": "Go",
         "input_dir": ".", "topic": "Agentic city"}
@@ -256,6 +258,7 @@ def test_generate_metadata_files_writes_schema_valid_markdown_and_json(tmp_path)
     result = generate_metadata_files(
         "  What is AI?  ",
         tmp_path / "input7",
+        tmp_path / "output7",
         language="vn",
         overrides={"content_type": "learning"},
         llm=FakeLlm(),
@@ -276,6 +279,7 @@ def test_generate_metadata_files_writes_schema_valid_markdown_and_json(tmp_path)
     assert result.metadata.language == "vi"
     payload = json.loads(result.source_metadata.read_text(encoding="utf-8"))
     assert payload["input_dir"] == "."
+    assert payload["output"] == str((tmp_path / "output7/video.mp4").resolve())
     assert payload["content_type"] == "learning"
     Draft202012Validator(load_job_schema()).validate(payload)
     assert from_markdown(result.markdown.read_text(encoding="utf-8")) == payload
@@ -307,7 +311,8 @@ def test_generate_metadata_files_builds_provider_from_settings(monkeypatch, tmp_
 
     generate_metadata_files(
         "Provider test",
-        tmp_path,
+        tmp_path / "input",
+        tmp_path / "output",
         language="en",
         settings=settings,
     )
@@ -330,6 +335,8 @@ def test_generate_metadata_files_validates_overrides_before_writing(tmp_path):
         generate_metadata_files(
             "Invalid override",
             target,
+            tmp_path / "output7",
+            language="vi",
             overrides={"total_generated_images": 0},
             llm=llm,
         )
@@ -354,10 +361,42 @@ def test_generate_metadata_files_rejects_invalid_request(
     with pytest.raises(ValueError, match=message):
         generate_metadata_files(
             topic,
-            tmp_path,
+            tmp_path / "input",
+            tmp_path / "output",
             language=language,
             llm=SimpleNamespace(generate=lambda *_args, **_kwargs: None),
         )
+
+
+def test_generate_metadata_files_rejects_output_inside_input(tmp_path):
+    with pytest.raises(ValueError, match="must be outside input_dir"):
+        generate_metadata_files(
+            "Topic",
+            tmp_path / "input",
+            tmp_path / "input/output",
+            language="en",
+            llm=SimpleNamespace(generate=lambda *_args, **_kwargs: None),
+        )
+
+
+def test_generate_metadata_files_preserves_two_argument_public_call(tmp_path):
+    generated = GeneratedMetadata.model_validate({
+        **PipelineRequest.resolve().model_dump(mode="json"),
+        "input_dir": ".",
+        "topic": "Backward compatible",
+    })
+
+    result = generate_metadata_files(
+        "Backward compatible",
+        tmp_path / "input",
+        llm=SimpleNamespace(
+            generate=lambda *_args, **_kwargs: (generated, {}),
+        ),
+    )
+
+    payload = json.loads(result.source_metadata.read_text(encoding="utf-8"))
+    assert result.metadata.language == "vi"
+    assert payload["output"] == PipelineRequest.resolve().output.as_posix()
 
 
 def test_public_api_exposes_metadata_generation():
@@ -366,3 +405,69 @@ def test_public_api_exposes_metadata_generation():
     assert leo_video_creator.GeneratedMetadata is GeneratedMetadata
     assert leo_video_creator.GeneratedMetadataFiles is GeneratedMetadataFiles
     assert leo_video_creator.generate_metadata_files is generate_metadata_files
+    assert leo_video_creator.generate_metadata_from_url is generate_metadata_from_url
+
+
+def test_generate_metadata_from_url_uses_extracted_content_as_evidence(tmp_path):
+    generated = GeneratedMetadata.model_validate({
+        **PipelineRequest.resolve().model_dump(mode="json"),
+        "input_dir": ".",
+        "topic": "Sapiens review",
+        "content_type": "book_summary",
+    })
+    document = WebDocument(
+        url="https://example.com/sapiens-review",
+        title="Sapiens review",
+        author="Bethinking",
+        description="A critical review",
+        content="The review evaluates claims about human cooperation and shared stories.",
+    )
+    seen = {}
+
+    class FakeCrawler:
+        def crawl_and_save(self, url, output_dir):
+            seen["url"] = url
+            return document, WebDocumentWriter(output_dir).write(document)
+
+    class FakeLlm:
+        def generate(self, prompt, _schema, **_kwargs):
+            seen["prompt"] = prompt
+            return generated, {}
+
+    result = generate_metadata_from_url(
+        "https://example.com/article",
+        tmp_path / "input8",
+        tmp_path / "output8",
+        language="vi",
+        overrides={
+            "content_type": "book_summary",
+            "total_generated_images": 3,
+        },
+        crawler=FakeCrawler(),
+        llm=FakeLlm(),
+    )
+
+    assert seen["url"] == "https://example.com/article"
+    assert "Canonical URL: https://example.com/sapiens-review" in seen["prompt"]
+    assert "human cooperation and shared stories" in seen["prompt"]
+    assert result.metadata.source_url == "https://example.com/sapiens-review"
+    payload = json.loads(result.source_metadata.read_text(encoding="utf-8"))
+    assert payload["source_url"] == "https://example.com/sapiens-review"
+    assert payload["content_type"] == "book_summary"
+    assert payload["total_generated_images"] == 3
+    assert result.output_markdown == tmp_path / "output8/video-metadata.md"
+    assert result.output_source_metadata == tmp_path / "output8/source-metadata.json"
+    assert result.web_artifacts.markdown == tmp_path / "output8/web-content.md"
+    assert result.web_artifacts.source == tmp_path / "output8/web-content.json"
+    assert result.output_markdown.is_file()
+    assert result.output_source_metadata.is_file()
+    assert result.markdown.is_file()
+    assert result.source_metadata.is_file()
+    assert (
+        result.output_markdown.read_text(encoding="utf-8")
+        == result.markdown.read_text(encoding="utf-8")
+    )
+    assert (
+        result.output_source_metadata.read_text(encoding="utf-8")
+        == result.source_metadata.read_text(encoding="utf-8")
+    )

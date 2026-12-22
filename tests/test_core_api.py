@@ -30,6 +30,12 @@ def test_public_packages_export_the_same_api_surface():
         "VideoJobResult",
         "VideoJobSubmission",
         "VideoService",
+        "WebCrawlArtifacts",
+        "WebCrawler",
+        "WebDocument",
+        "WebDocumentWriter",
+        "generate_metadata_files",
+        "generate_metadata_from_url",
         "open_creator",
         "open_service",
     )
@@ -38,6 +44,7 @@ def test_public_packages_export_the_same_api_surface():
         assert name in leo_video_pipeline.__all__
         assert name in leo_video_creator.__all__
         assert getattr(leo_video_pipeline, name) is getattr(leo_video_creator, name)
+    assert set(leo_video_pipeline.__all__) == set(leo_video_creator.__all__)
 
 
 def test_video_input_rejects_non_bytes_and_extra_fields():
@@ -98,6 +105,56 @@ def test_from_directory_allows_no_optional_music(tmp_path):
     request = VideoJobRequest.from_directory(tmp_path, topic="No music")
 
     assert request.music is None
+
+
+def test_from_directory_generates_requested_topic_images_beside_existing_inputs(
+    tmp_path,
+    monkeypatch,
+):
+    from PIL import Image
+
+    Image.new("RGB", (8, 8)).save(tmp_path / "cover.png")
+    calls = []
+
+    def generated(prompt, settings):
+        calls.append((prompt, settings))
+        return (
+            b"\x89PNG\r\n\x1a\n"
+            + b"\x00" * 32
+        )
+
+    def save_valid(_data, target):
+        Image.new("RGB", (320, 568), "white").save(
+            target,
+            format="PNG",
+        )
+
+    monkeypatch.setattr(
+        "leo_video_pipeline.image.generate_topic_image",
+        generated,
+    )
+    monkeypatch.setattr(
+        "leo_video_pipeline.image._save_image",
+        save_valid,
+    )
+    settings = Settings()
+
+    request = VideoJobRequest.from_directory(
+        tmp_path,
+        topic="Agentic city",
+        language="en",
+        total_generated_images=3,
+        generation_settings=settings,
+    )
+
+    assert len(calls) == 3
+    assert all(seen_settings is settings for _, seen_settings in calls)
+    assert [item.name for item in request.images] == [
+        "cover.png",
+        "generated-topic-1.png",
+        "generated-topic-2.png",
+        "generated-topic-3.png",
+    ]
 
 
 def test_from_directory_reports_missing_directory(tmp_path):
@@ -216,7 +273,7 @@ def test_creator_submit_accepts_existing_request_instance(env, monkeypatch):
 
 def test_creator_run_submits_then_executes(env, monkeypatch):
     creator = VideoCreator(env.service())
-    submission = SimpleNamespace(job_id="vid-test")
+    submission = SimpleNamespace(job_id="vid-test", created=True, status="queued")
     result = VideoJobResult(
         job_id="vid-test",
         video="video.mp4",
@@ -244,6 +301,46 @@ def test_creator_run_submits_then_executes(env, monkeypatch):
     assert submitted == [request]
     assert executed == ["vid-test"]
     assert completed is result
+
+
+def test_creator_run_can_execute_and_deliver_in_one_operation(tmp_path, env, monkeypatch):
+    creator = VideoCreator(env.service())
+    submission = SimpleNamespace(job_id="vid-test", created=True, status="queued")
+    result = VideoJobResult(
+        job_id="vid-test",
+        video="jobs/vid-test/video.mp4",
+        voiceover="jobs/vid-test/audio/narration.mp3",
+        segments=1,
+        duration=1.0,
+        av_delta_seconds=0.0,
+    )
+    env.store.put_bytes(result.video, b"video")
+    env.store.put_bytes(result.voiceover, b"voice")
+    monkeypatch.setattr(creator, "submit", lambda _request: submission)
+    monkeypatch.setattr(creator, "execute", lambda job_id: result)
+    output = tmp_path / "final.mp4"
+
+    completed = creator.run({"topic": "Run and deliver"}, output=output)
+
+    assert completed.video == str(output.resolve())
+    assert completed.voiceover == str(output.resolve().with_name("narration_full.mp3"))
+    assert output.read_bytes() == b"video"
+    assert Path(completed.voiceover).read_bytes() == b"voice"
+
+
+def test_creator_run_rejects_reserved_output_before_submission(env, monkeypatch):
+    creator = VideoCreator(env.service())
+    submitted = []
+    monkeypatch.setattr(
+        creator,
+        "submit",
+        lambda request: submitted.append(request),
+    )
+
+    with pytest.raises(ValueError, match="narration_full.mp3"):
+        creator.run({"topic": "No submission"}, output="narration_full.mp3")
+
+    assert submitted == []
 
 
 @pytest.mark.parametrize("job_id", ["", " ", "\t"])
@@ -331,6 +428,29 @@ def test_creator_delivery_rejects_reserved_voiceover_name(env, monkeypatch):
     assert execute.called is False
 
 
+@pytest.mark.parametrize("target_name", ["video.mp4", "narration_full.mp3"])
+def test_creator_delivery_rejects_directory_targets_before_execution(
+    tmp_path,
+    env,
+    monkeypatch,
+    target_name,
+):
+    creator = VideoCreator(env.service())
+    executed = []
+    monkeypatch.setattr(
+        creator,
+        "execute",
+        lambda job_id: executed.append(job_id),
+    )
+    directory = tmp_path / target_name
+    directory.mkdir()
+
+    with pytest.raises(ValueError, match="directory|narration_full"):
+        creator.deliver("vid-test", directory)
+
+    assert executed == []
+
+
 def test_service_hydrates_usage_metadata_for_legacy_result(env):
     record, _ = env.submit()
     result = {
@@ -381,6 +501,34 @@ def test_open_creator_applies_settings_overrides_before_composition(monkeypatch)
     assert seen["settings"].tts_voice == "Puck"
     assert seen["storage_backend"] == "memory"
     assert settings.tts_voice == "Kore"
+
+
+def test_video_creator_open_forwards_scoped_runtime_configuration(monkeypatch):
+    settings = Settings(tts_voice="Kore")
+    seen = {}
+
+    @contextmanager
+    def fake_open_service(**kwargs):
+        seen.update(kwargs)
+        yield SimpleNamespace(settings=kwargs["settings"])
+
+    monkeypatch.setattr("leo_video_pipeline.core_api.open_service", fake_open_service)
+
+    with VideoCreator.open(
+        settings=settings,
+        setting_overrides={"tts_voice": "Puck"},
+        storage_backend="memory",
+        sqlite_path="state.sqlite3",
+        database_url="postgresql://localhost/video",
+        artifact_dir="artifacts",
+    ) as creator:
+        assert creator.service.settings.tts_voice == "Puck"
+
+    assert seen["settings"].tts_voice == "Puck"
+    assert seen["storage_backend"] == "memory"
+    assert seen["sqlite_path"] == "state.sqlite3"
+    assert seen["database_url"] == "postgresql://localhost/video"
+    assert seen["artifact_dir"] == "artifacts"
 
 
 def test_atomic_delivery_cleans_temporary_file_on_failure(tmp_path):

@@ -12,6 +12,7 @@ from leo_video_pipeline.visuals import (
     FIT_STRATEGIES,
     MOTIONS,
     FontProvider,
+    FrameBox,
     FrameComposer,
     ImageLibrary,
     SceneRenderer,
@@ -51,14 +52,54 @@ def test_content_rich_images_are_fully_contained(tmp_path, size, content_type):
     assert (255, 0, 0) in colours and (0, 0, 255) in colours
 
 
-def test_detail_layout_has_non_overlapping_title_source_and_subtitle_zones():
+@pytest.mark.parametrize(
+    "content_type",
+    [
+        "infographic",
+        "chart",
+        "screenshot",
+        "photography",
+        "illustration",
+        "document",
+    ],
+)
+def test_detail_layout_has_non_overlapping_title_source_and_subtitle_zones(
+    content_type,
+):
     settings = Settings(width=540, height=960)
-    layout = FrameComposer(settings, FontProvider("en")).detail_layout("infographic")
+    layout = FrameComposer(settings, FontProvider("en")).detail_layout(
+        content_type
+    )
 
     assert layout.title.bottom <= layout.source.top
     assert layout.source.bottom <= layout.subtitle.top
-    assert layout.source.left > 0 and layout.source.right < settings.width
+    if content_type == "photography":
+        assert layout.source.left == 0 and layout.source.right == settings.width
+    else:
+        assert layout.source.left > 0 and layout.source.right < settings.width
     assert layout.subtitle.top >= int(settings.height * 0.75)
+
+
+def test_photography_layout_keeps_full_width_without_entering_title_zone():
+    settings = Settings(
+        width=540,
+        height=960,
+        detail_title_zone=0.35,
+        detail_image_bottom=0.80,
+    )
+
+    layout = FrameComposer(
+        settings,
+        FontProvider("en"),
+    ).detail_layout("photography")
+
+    assert layout.source == FrameBox(
+        0,
+        int(settings.height * settings.detail_title_zone),
+        settings.width,
+        int(settings.height * settings.detail_image_bottom),
+    )
+    assert layout.title.bottom == layout.source.top
 
 
 def test_long_vietnamese_detail_text_stays_in_title_zone():
@@ -382,6 +423,49 @@ def test_opening_credit_adds_visible_source_metadata():
     assert result.getbbox()[1] >= int(settings.height * 0.66)
 
 
+def test_opening_credit_displays_readable_source_url_not_website(monkeypatch):
+    settings = Settings(width=270, height=480, supersample=1)
+    composer = FrameComposer(settings, FontProvider("en"))
+    overlay = Image.new("RGBA", composer.size, (0, 0, 0, 0))
+    metadata = SourceMetadata(
+        author="Bethinking",
+        website="https://bethinking.org",
+        source_url=(
+            "https://www.bethinking.org/human-life/"
+            "sapiens-review?utm_source=newsletter#analysis"
+        ),
+        final_title="Sapiens review",
+        call_to_action="Learn more",
+    )
+    drawn_text: list[str] = []
+    delegate = ImageDraw.Draw(overlay)
+    original_draw = ImageDraw.Draw
+
+    class RecordingDraw:
+        def text(self, xy, text, *args, **kwargs):
+            drawn_text.append(str(text))
+            return delegate.text(xy, text, *args, **kwargs)
+
+        def __getattr__(self, name):
+            return getattr(delegate, name)
+
+    monkeypatch.setattr(ImageDraw, "Draw", lambda image: RecordingDraw())
+    result = composer.opening_credit(overlay, metadata)
+    monkeypatch.setattr(ImageDraw, "Draw", original_draw)
+
+    assert "SOURCE URL" in drawn_text
+    assert "WEBSITE" not in drawn_text
+    assert "https://" not in " ".join(drawn_text)
+    assert "utm_source" not in " ".join(drawn_text)
+    source_index = drawn_text.index("SOURCE URL")
+    displayed = "".join(drawn_text[source_index + 1:])
+    assert "bethinking.org/human-life/sapiens-review" == "".join(
+        displayed.split()
+    )
+    assert overlay.getbbox()[3] <= int(settings.height * 0.83)
+    assert result is overlay
+
+
 def test_opening_credit_omits_empty_optional_contact_rows(monkeypatch):
     settings = Settings(width=270, height=480, supersample=1)
     composer = FrameComposer(settings, FontProvider("en"))
@@ -411,7 +495,7 @@ def test_opening_credit_omits_empty_optional_contact_rows(monkeypatch):
 
     assert "AUTHOR" in drawn_text
     assert "EMAIL" not in drawn_text
-    assert "WEBSITE" not in drawn_text
+    assert "SOURCE URL" not in drawn_text
     assert result is overlay
 
 

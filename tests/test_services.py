@@ -906,12 +906,14 @@ def test_source_metadata_optional_contact_fields_are_omitted(empty_value):
         author="Trieu",
         email=empty_value,
         website=empty_value,
+        source_url=empty_value,
         final_title="Title",
         call_to_action="Learn more",
     )
 
     assert metadata.email is None
     assert metadata.website is None
+    assert metadata.source_url is None
     assert metadata.credit_lines() == ("Author: Trieu",)
 
 

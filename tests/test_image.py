@@ -34,15 +34,146 @@ def image_bytes() -> bytes:
     return buffer.getvalue()
 
 
-def test_topic_image_is_not_generated_when_input_has_an_image(tmp_path, monkeypatch):
+def test_topic_images_are_generated_beside_existing_source_images(
+    tmp_path,
+    monkeypatch,
+):
     Image.new("RGB", (10, 10)).save(tmp_path / "source.png")
+    calls = []
+    monkeypatch.setattr(
+        "leo_video_pipeline.image.generate_topic_image",
+        lambda prompt, _settings: calls.append(prompt) or image_bytes(),
+    )
 
-    def unexpected_call(*_args):
-        raise AssertionError("image generation should not run")
+    target = ensure_topic_image(
+        tmp_path,
+        "Smart city",
+        Settings(),
+        total_generated_images=3,
+    )
 
-    monkeypatch.setattr("leo_video_pipeline.image.generate_topic_image", unexpected_call)
+    assert target == tmp_path / "generated-topic-1.png"
+    assert (tmp_path / "source.png").is_file()
+    assert [path.name for path in _source_images(tmp_path)] == [
+        "generated-topic-1.png",
+        "generated-topic-2.png",
+        "generated-topic-3.png",
+        "source.png",
+    ]
+    assert len(calls) == 3
 
-    assert ensure_topic_image(tmp_path, "Smart city", Settings()) is None
+
+def test_existing_generated_topic_images_only_fill_the_missing_count(
+    tmp_path,
+    monkeypatch,
+):
+    Image.new("RGB", (10, 10)).save(tmp_path / "cover.png")
+    Image.new("RGB", (10, 10)).save(
+        tmp_path / "generated-topic-1.png"
+    )
+    calls = []
+    monkeypatch.setattr(
+        "leo_video_pipeline.image.generate_topic_image",
+        lambda prompt, _settings: calls.append(prompt) or image_bytes(),
+    )
+
+    ensure_topic_image(
+        tmp_path,
+        "Smart city",
+        Settings(),
+        total_generated_images=3,
+    )
+
+    assert len(calls) == 2
+    assert [
+        path.name
+        for path in _source_images(tmp_path)
+        if path.name.startswith("generated-topic-")
+    ] == [
+        "generated-topic-1.png",
+        "generated-topic-2.png",
+        "generated-topic-3.png",
+    ]
+    assert (tmp_path / "cover.png").is_file()
+
+
+def test_request_includes_user_and_all_requested_generated_images(
+    tmp_path,
+    monkeypatch,
+):
+    Image.new("RGB", (10, 10)).save(tmp_path / "cover.png")
+    monkeypatch.setattr(
+        "leo_video_pipeline.image.generate_topic_image",
+        lambda _prompt, _settings: image_bytes(),
+    )
+
+    request = request_from_pipeline(
+        PipelineRequest(
+            input_dir=tmp_path,
+            topic="Agentic city",
+            language="en",
+            total_generated_images=3,
+            **SourceMetadata.load().model_dump(),
+        ),
+        Settings(),
+    )
+
+    assert [image.name for image in request.images] == [
+        "cover.png",
+        "generated-topic-1.png",
+        "generated-topic-2.png",
+        "generated-topic-3.png",
+    ]
+
+
+def test_managed_images_are_replenished_when_one_is_missing(
+    tmp_path,
+    monkeypatch,
+):
+    calls = []
+    monkeypatch.setattr(
+        "leo_video_pipeline.image.generate_topic_image",
+        lambda prompt, _settings: calls.append(prompt) or image_bytes(),
+    )
+    ensure_topic_image(
+        tmp_path,
+        "Agentic city",
+        Settings(),
+        total_generated_images=3,
+    )
+    (tmp_path / "generated-topic-2.png").unlink()
+    calls.clear()
+
+    ensure_topic_image(
+        tmp_path,
+        "Agentic city",
+        Settings(),
+        total_generated_images=3,
+    )
+
+    assert len(calls) == 1
+    assert (tmp_path / "generated-topic-2.png").is_file()
+
+
+def test_requested_generated_images_respect_max_image_limit(
+    tmp_path,
+    monkeypatch,
+):
+    Image.new("RGB", (10, 10)).save(tmp_path / "cover.png")
+    monkeypatch.setattr(
+        "leo_video_pipeline.image.generate_topic_image",
+        lambda *_args: (_ for _ in ()).throw(
+            AssertionError("must validate before generation")
+        ),
+    )
+
+    with pytest.raises(ValueError, match="MAX_IMAGES=2"):
+        ensure_topic_image(
+            tmp_path,
+            "Smart city",
+            Settings(max_images=2),
+            total_generated_images=2,
+        )
 
 
 def test_topic_image_is_generated_and_saved_for_an_empty_input(tmp_path, monkeypatch):
@@ -167,6 +298,38 @@ def test_changing_generated_image_count_removes_stale_managed_images(tmp_path, m
     assert (tmp_path / GENERATED_IMAGE_METADATA_NAME).is_file()
 
 
+def test_untracked_excess_generated_images_are_trimmed_to_requested_count(
+    tmp_path,
+    monkeypatch,
+):
+    for index in range(1, 4):
+        Image.new("RGB", (10, 10)).save(
+            tmp_path / f"generated-topic-{index}.png"
+        )
+    monkeypatch.setattr(
+        "leo_video_pipeline.image.generate_topic_image",
+        lambda *_args: (_ for _ in ()).throw(
+            AssertionError("excess images should not trigger generation")
+        ),
+    )
+
+    ensure_topic_image(
+        tmp_path,
+        "Agentic city",
+        Settings(),
+        total_generated_images=2,
+    )
+
+    assert [
+        path.name
+        for path in _source_images(tmp_path)
+        if path.name.startswith("generated-topic-")
+    ] == [
+        "generated-topic-1.png",
+        "generated-topic-2.png",
+    ]
+
+
 def test_existing_generated_name_without_metadata_is_preserved(tmp_path, monkeypatch):
     Image.new("RGB", (320, 568), "white").save(tmp_path / GENERATED_IMAGE_NAME)
     monkeypatch.setattr(
@@ -175,6 +338,29 @@ def test_existing_generated_name_without_metadata_is_preserved(tmp_path, monkeyp
     )
 
     assert ensure_topic_image(tmp_path, "A new topic", Settings()) is None
+    assert (tmp_path / GENERATED_IMAGE_NAME).is_file()
+    assert (tmp_path / GENERATED_IMAGE_METADATA_NAME).is_file()
+
+
+def test_existing_images_cannot_exceed_maximum_before_reconciliation(
+    tmp_path,
+    monkeypatch,
+):
+    Image.new("RGB", (10, 10)).save(tmp_path / "one.png")
+    Image.new("RGB", (10, 10)).save(tmp_path / "two.png")
+    monkeypatch.setattr(
+        "leo_video_pipeline.image.generate_topic_image",
+        lambda *_args: (_ for _ in ()).throw(
+            AssertionError("must validate before generation")
+        ),
+    )
+
+    with pytest.raises(ValueError, match="Input image count 2 exceeds MAX_IMAGES=1"):
+        ensure_topic_image(
+            tmp_path,
+            "Smart city",
+            Settings(max_images=1),
+        )
 
 
 def test_topic_image_prompt_uses_content_purpose_language_and_image_index(

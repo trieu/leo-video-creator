@@ -24,6 +24,9 @@ class DeliveryPaths:
         voiceover = video.with_name("narration_full.mp3")
         if video == voiceover:
             raise ValueError("--output cannot be named narration_full.mp3: it would overwrite the video")
+        directories = [path for path in (video, voiceover) if path.exists() and path.is_dir()]
+        if directories:
+            raise ValueError(f"Output path is a directory: {directories[0]}")
         return cls(video, voiceover)
 
 

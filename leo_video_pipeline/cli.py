@@ -15,10 +15,9 @@ from dotenv import load_dotenv
 from .ai import LLM_PROVIDERS, TTS_PROVIDERS
 from .config import CONTENT_TYPES, DISTRIBUTION_TYPES, LANGUAGE_ALIASES, LANGUAGES, Settings, normalize_language
 from .core_api import VideoCreator, VideoJobRequest, VideoJobResult
-from .delivery import DeliveryPaths, atomic_deliver
+from .delivery import DeliveryPaths
 from .image import ensure_topic_image
 from .jobs import DEFAULT_SOURCE_METADATA, PipelineRequest
-from .runtime import open_service
 
 _METADATA_VALUE_OVERRIDES = (
     "keywords",
@@ -38,6 +37,7 @@ _METADATA_VALUE_OVERRIDES = (
     "author",
     "email",
     "website",
+    "source_url",
     "final_title",
     "call_to_action",
 )
@@ -108,6 +108,11 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="TOPIC",
         help="generate video-metadata.md and source-metadata.json, then create the video",
     )
+    metadata.add_argument(
+        "--generate-metadata-from-url",
+        metavar="URL",
+        help="crawl a public web page, generate metadata from its main content, then create the video",
+    )
     source.add_argument(
         "--source-metadata",
         type=Path,
@@ -129,6 +134,15 @@ def build_parser() -> argparse.ArgumentParser:
     website.add_argument("--website", metavar="URL", help="optional opening-credit HTTP(S) URL")
     website.add_argument("--clear-website", dest="website", action="store_const", const="",
                      help="omit the website row even when source metadata supplies one")
+    source_url = source.add_mutually_exclusive_group()
+    source_url.add_argument("--source-url", metavar="URL", help="canonical original web source URL")
+    source_url.add_argument(
+        "--clear-source-url",
+        dest="source_url",
+        action="store_const",
+        const="",
+        help="omit the source URL row even when source metadata supplies one",
+    )
     source.add_argument("--final-title", metavar="TEXT", help="closing title, localized during generation")
     source.add_argument("--call-to-action", "--cal-to-action", dest="call_to_action", metavar="TEXT",
                     help="closing CTA, localized during generation")
@@ -149,7 +163,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--total-generated-images",
         type=_positive_image_count,
         metavar="COUNT",
-        help="number of topic images to generate when the input directory is empty",
+        help="desired number of managed generated-topic images alongside user images",
     )
     strategy.add_argument("--voice", metavar="NAME", help="provider-compatible TTS voice override")
 
@@ -169,6 +183,12 @@ def build_parser() -> argparse.ArgumentParser:
     storage.add_argument("--job-id", metavar="ID", help="execute or resume an existing job instead of submitting")
 
     output = p.add_argument_group("delivery")
+    output.add_argument(
+        "--output-dir",
+        type=Path,
+        metavar="DIR",
+        help="output directory; required with --generate-metadata",
+    )
     output.add_argument("--output", type=Path, metavar="FILE",
                     help="MP4 path; narration_full.mp3 is written beside it")
     return p
@@ -205,6 +225,7 @@ def resolve_request(args: argparse.Namespace) -> argparse.Namespace:
         ("author", "author"),
         ("email", "email"),
         ("website", "website"),
+        ("source_url", "source_url"),
         ("final_title", "final_title"),
         ("call_to_action", "call_to_action"),
     ):
@@ -334,8 +355,6 @@ def validate_delivery_paths(args: argparse.Namespace) -> tuple[Path, Path]:
             raise ValueError(f"Output path is protected: {target}")
         if any(target.is_relative_to(root) for root in protected_roots):
             raise ValueError(f"Output path must not overwrite the input directory: {target}")
-        if target.exists() and target.is_dir():
-            raise ValueError(f"Output path is a directory: {target}")
 
     output.parent.mkdir(parents=True, exist_ok=True)
     voiceover.parent.mkdir(parents=True, exist_ok=True)
@@ -354,9 +373,19 @@ class CliApplication:
             return self._create_metadata(parsed)
         if parsed.generate_metadata:
             parsed = self._generate_metadata(parsed)
+        elif parsed.generate_metadata_from_url:
+            parsed = self._generate_metadata_from_url(parsed)
 
         args = resolve_request(parsed)
-        self._configure_runtime(args)
+        if (
+            args.output_dir is not None
+            and not args.generate_metadata
+            and not args.generate_metadata_from_url
+        ):
+            self.parser.error(
+                "--output-dir can only be used with --generate-metadata "
+                "or --generate-metadata-from-url"
+            )
         if args.job_id is not None:
             args.job_id = args.job_id.strip()
             if not args.job_id:
@@ -366,30 +395,34 @@ class CliApplication:
         if args.job_id and args.overwrite:
             self.parser.error("--overwrite/--force cannot be used with --job-id")
         output, voiceover = validate_delivery_paths(args)
-        with open_service() as service:
-            service.settings = apply_overrides(service.settings, args)
-            creator = VideoCreator(service)
-            job_id, result = self._execute(creator, args, service.settings)
-            atomic_deliver(service.store, result.video, output)
-            atomic_deliver(service.store, result.voiceover, voiceover)
+        settings = apply_overrides(Settings.from_env(), args)
+        config = args.request_config
+        with VideoCreator.open(
+            settings=settings,
+            storage_backend=config.storage_backend,
+            sqlite_path=config.sqlite_path,
+            database_url=config.database_url,
+        ) as creator:
+            job_id, result = self._execute(
+                creator,
+                args,
+                settings,
+                output=output,
+            )
         return self._output_payload(job_id, result, output, voiceover)
 
     def _generate_metadata(self, args: argparse.Namespace) -> argparse.Namespace:
         from .schema.metadata_schema import generate_metadata_files
 
-        if args.source_metadata is not None:
-            self.parser.error("--generate-metadata cannot be combined with --source-metadata")
-        if args.topic is not None:
-            self.parser.error("use --generate-metadata instead of --topic when generating metadata")
-        if args.input_dir is None:
-            self.parser.error("--input-dir is required with --generate-metadata")
+        self._prepare_metadata_generation(args, "--generate-metadata")
 
         settings = apply_overrides(Settings.from_env(), args)
         try:
             generated = generate_metadata_files(
                 args.generate_metadata,
                 args.input_dir,
-                language=args.language or "vi",
+                args.output_dir,
+                language=args.language,
                 settings=settings,
                 overrides=_metadata_overrides(args),
             )
@@ -398,6 +431,50 @@ class CliApplication:
         resolved = argparse.Namespace(**vars(args))
         resolved.source_metadata = generated.source_metadata
         return resolved
+
+    def _generate_metadata_from_url(self, args: argparse.Namespace) -> argparse.Namespace:
+        from .schema.metadata_schema import generate_metadata_from_url
+
+        self._prepare_metadata_generation(args, "--generate-metadata-from-url")
+
+        settings = apply_overrides(Settings.from_env(), args)
+        try:
+            generated = generate_metadata_from_url(
+                args.generate_metadata_from_url,
+                args.input_dir,
+                args.output_dir,
+                language=args.language,
+                settings=settings,
+                overrides=_metadata_overrides(args),
+            )
+        except (OSError, RuntimeError, ValueError) as error:
+            self.parser.error(str(error))
+        resolved = argparse.Namespace(**vars(args))
+        resolved.source_metadata = generated.source_metadata
+        return resolved
+
+    def _prepare_metadata_generation(
+        self,
+        args: argparse.Namespace,
+        option: str,
+    ) -> None:
+        if args.source_metadata is not None:
+            self.parser.error(f"{option} cannot be combined with --source-metadata")
+        if args.topic is not None:
+            self.parser.error(f"use {option} instead of --topic when generating metadata")
+        if args.input_dir is None:
+            self.parser.error(f"--input-dir is required with {option}")
+        if args.language is None:
+            self.parser.error(f"--language is required with {option}")
+        if args.output_dir is None:
+            self.parser.error(f"--output-dir is required with {option}")
+        if args.output is not None:
+            self.parser.error("--output cannot be combined with --output-dir")
+
+        output_directory = args.output_dir.expanduser()
+        if not output_directory.is_absolute():
+            output_directory = Path.cwd() / output_directory
+        args.output = (output_directory / "video.mp4").resolve()
 
     def _create_metadata(self, args: argparse.Namespace) -> dict:
         from .schema.jsonmd import MetadataFileConverter
@@ -433,34 +510,29 @@ class CliApplication:
         return payload
 
     @staticmethod
-    def _configure_runtime(args: argparse.Namespace) -> None:
-        config = args.request_config
-        os.environ["STORAGE_BACKEND"] = config.storage_backend
-        os.environ["SQLITE_PATH"] = config.sqlite_path
-        if config.database_url:
-            os.environ["DATABASE_URL"] = config.database_url
-        else:
-            os.environ.pop("DATABASE_URL", None)
-
-    @staticmethod
     def _execute(
         creator: VideoCreator,
         args: argparse.Namespace,
         settings: Settings | None = None,
+        *,
+        output: Path | None = None,
     ) -> tuple[str, VideoJobResult]:
         if args.job_id:
-            return args.job_id, creator.execute(args.job_id)
+            result = (
+                creator.deliver(args.job_id, output)
+                if output is not None
+                else creator.execute(args.job_id)
+            )
+            return args.job_id, result
         request = request_from_pipeline(args.request_config, settings)
-        submission = creator.submit(request)
         if args.overwrite:
             logging.info("Overwrite requested: created a fresh job revision")
-        logging.info(
-            "Job %s %s (%s)",
-            submission.job_id,
-            "created" if submission.created else "already exists",
-            submission.status,
+        result = (
+            creator.run(request, output=output)
+            if output is not None
+            else creator.run(request)
         )
-        return submission.job_id, creator.execute(submission.job_id)
+        return result.job_id, result
 
 
 def main(argv: list[str] | None = None) -> None:

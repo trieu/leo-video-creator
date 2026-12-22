@@ -18,3 +18,10 @@ photos
 .notebook
 *mp3
 *wav
+
+
+# Sample input and output files for testing
+sample/input7
+sample/output7
+sample/input8
+sample/output8

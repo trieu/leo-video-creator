@@ -113,7 +113,11 @@ class SourceMetadata(BaseModel):
     )
     website: str | None = Field(
         default=None,
-        description="Optional HTTP(S) website URL shown in the opening source-credit card.",
+        description="Optional publisher or organization HTTP(S) website.",
+    )
+    source_url: str | None = Field(
+        default=None,
+        description="Canonical original web source URL shown in the opening source-credit card.",
     )
     final_title: str = Field(description="Brand or title centered on the closing scene.")
     call_to_action: str = Field(description="Call-to-action text displayed on the closing scene.")
@@ -130,7 +134,7 @@ class SourceMetadata(BaseModel):
             raise ValueError("Source metadata values must not be empty")
         return value
 
-    @field_validator("email", "website", mode="before")
+    @field_validator("email", "website", "source_url", mode="before")
     @classmethod
     def optional_contact(cls, value: object) -> object:
         if value is None:
@@ -146,11 +150,11 @@ class SourceMetadata(BaseModel):
             raise ValueError("Source metadata email must contain @")
         return value
 
-    @field_validator("website")
+    @field_validator("website", "source_url")
     @classmethod
     def website_format(cls, value: str | None) -> str | None:
         if value is not None and not value.startswith(("http://", "https://")):
-            raise ValueError("Source metadata website must start with http:// or https://")
+            raise ValueError("Source metadata URL must start with http:// or https://")
         return value
 
     @classmethod
@@ -185,6 +189,8 @@ class SourceMetadata(BaseModel):
             lines.append(f"Email: {self.email}")
         if self.website:
             lines.append(f"Website: {self.website}")
+        if self.source_url:
+            lines.append(f"Source URL: {self.source_url}")
         return tuple(lines)
 
 
@@ -207,7 +213,7 @@ class PipelineRequest(SourceMetadata):
     total_generated_images: StrictInt = Field(
         default=DEFAULT_TOTAL_GENERATED_IMAGES,
         ge=1,
-        description="Number of topic images to generate when the input directory is empty.",
+        description="Desired number of AI-generated topic images alongside existing source images.",
     )
     voice: StrictStr | None = None
     provider: AIProviderName | None = None
@@ -272,6 +278,7 @@ class PipelineRequest(SourceMetadata):
                 "author": self.author,
                 "email": self.email,
                 "website": self.website,
+                "source_url": self.source_url,
                 "final_title": self.final_title,
                 "call_to_action": self.call_to_action,
                 "background_music": self.background_music,

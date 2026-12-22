@@ -7,10 +7,11 @@ import re
 import shutil
 import subprocess
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
@@ -364,7 +365,7 @@ class FrameComposer:
         if content_type == "photography":
             source = FrameBox(
                 0,
-                int(height * 0.18),
+                title_bottom,
                 width,
                 source_bottom,
             )
@@ -640,14 +641,36 @@ class FrameComposer:
         margin = int(w * 0.10)
         label_font = self.fonts.get(max(8, int(unit * 0.016)))
         value_font = self.fonts.get(max(9, int(unit * 0.020)))
-        rows = [("AUTHOR", metadata.author, True)]
+        author_font = self.fonts.get(max(9, int(unit * 0.020)), bold=True)
+        rows: list[tuple[str, list[str], bool, ImageFont.FreeTypeFont]] = [
+            ("AUTHOR", [metadata.author], True, author_font)
+        ]
         if metadata.email:
-            rows.append(("EMAIL", metadata.email, False))
-        if metadata.website:
-            rows.append(("WEBSITE", metadata.website, False))
-        leading = int(value_font.size * 1.3)
+            rows.append(("EMAIL", [metadata.email], False, value_font))
+        labels = [label for label, _, _, _ in rows]
+        if metadata.source_url:
+            labels.append("SOURCE URL")
+        label_width = max(
+            draw.textlength(label, font=label_font)
+            for label in labels
+        )
         padding = max(12, int(unit * 0.014))
-        panel_height = padding * 2 + leading * len(rows)
+        value_x = margin + padding + int(label_width) + max(12, int(unit * 0.018))
+        value_width = w - margin - padding - value_x
+        if metadata.source_url:
+            url_lines, url_font = self._fit_source_url(
+                draw,
+                metadata.source_url,
+                value_width,
+                unit,
+            )
+            rows.append(("SOURCE URL", url_lines, False, url_font))
+
+        row_heights = [
+            max(font.size, len(lines) * int(font.size * 1.28))
+            for _, lines, _, font in rows
+        ]
+        panel_height = padding * 2 + sum(row_heights)
         top = int(h * 0.67)
         draw.rounded_rectangle(
             (margin, top, w - margin, top + panel_height),
@@ -657,26 +680,111 @@ class FrameComposer:
             width=max(1, int(unit * 0.002)),
         )
         y = top + padding
-        label_width = max(draw.textlength(label, font=label_font) for label, _, _ in rows)
-        value_x = margin + padding + int(label_width) + max(12, int(unit * 0.018))
-        for label, value, bold in rows:
-            text_font = self.fonts.get(max(9, int(unit * 0.020)), bold)
+        for (label, lines, _bold, text_font), row_height in zip(
+            rows,
+            row_heights,
+            strict=True,
+        ):
             draw.text(
-                (margin + padding, y + max(0, (leading - label_font.size) // 2)),
+                (margin + padding, y + max(0, (row_height - label_font.size) // 2)),
                 label,
                 font=label_font,
                 fill=(255, 210, 110, 255),
             )
-            draw.text(
-                (value_x, y),
-                value,
-                font=text_font,
-                fill=(245, 245, 245, 255),
-                stroke_width=1,
-                stroke_fill=(0, 0, 0, 180),
-            )
-            y += leading
+            line_y = y
+            if len(lines) > 1:
+                line_y = y
+            else:
+                line_y = y + max(0, (row_height - text_font.size) // 2)
+            for line in lines:
+                draw.text(
+                    (value_x, line_y),
+                    line,
+                    font=text_font,
+                    fill=(245, 245, 245, 255),
+                    stroke_width=1,
+                    stroke_fill=(0, 0, 0, 180),
+                )
+                line_y += int(text_font.size * 1.28)
+            y += row_height
         return overlay
+
+    @staticmethod
+    def _display_source_url(source_url: str) -> str:
+        parsed = urlsplit(source_url.strip())
+        host = parsed.hostname or ""
+        if host.casefold().startswith("www."):
+            host = host[4:]
+        if parsed.port:
+            host = f"{host}:{parsed.port}"
+        path = unquote(parsed.path).strip()
+        if path == "/":
+            path = ""
+        return f"{host}{path}" or source_url
+
+    def _fit_source_url(
+        self,
+        draw: ImageDraw.ImageDraw,
+        source_url: str,
+        max_width: int,
+        unit: int,
+    ) -> tuple[list[str], ImageFont.FreeTypeFont]:
+        display_url = self._display_source_url(source_url)
+        size = max(10, int(unit * 0.018))
+        minimum = max(8, int(unit * 0.012))
+        while size >= minimum:
+            font = self.fonts.get(size)
+            lines = self._wrap_url(
+                display_url,
+                max_width,
+                lambda value, current_font=font: draw.textlength(
+                    value,
+                    font=current_font,
+                ),
+            )
+            if len(lines) <= 3:
+                return lines, font
+            if size == minimum:
+                break
+            size = max(minimum, size - 1)
+        font = self.fonts.get(minimum)
+        return (
+            self._wrap_url(
+                display_url,
+                max_width,
+                lambda value: draw.textlength(value, font=font),
+            ),
+            font,
+        )
+
+    @staticmethod
+    def _wrap_url(
+        url: str,
+        max_width: int,
+        measure: Callable[[str], float],
+    ) -> list[str]:
+        chunks = re.split(r"([/?&=_-])", url)
+        chunks = [chunk for chunk in chunks if chunk]
+        lines: list[str] = []
+        current = ""
+        for chunk in chunks:
+            if measure(current + chunk) <= max_width:
+                current += chunk
+                continue
+            if current:
+                lines.append(current)
+                current = ""
+            if measure(chunk) <= max_width:
+                current = chunk
+                continue
+            for character in chunk:
+                if current and measure(current + character) > max_width:
+                    lines.append(current)
+                    current = ""
+                current += character
+        if current:
+            lines.append(current)
+        return lines or [url]
 
     def closing_overlay(self, metadata: SourceMetadata, generated_at: datetime) -> Image.Image:
         """Render a branded closing card with the CTA and generation timestamp."""

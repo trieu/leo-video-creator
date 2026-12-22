@@ -1,3 +1,4 @@
+import json
 import re
 import subprocess
 import tomllib
@@ -20,6 +21,9 @@ def test_distribution_name_and_console_entry_points():
     assert 'requires-python = ">=3.12,<=3.14"' in text
     assert 'leo-video-creator = "leo_video_pipeline.cli:main"' in text
     assert 'leo-create-video = "leo_video_pipeline.cli:main"' in text
+    assert '"Programming Language :: Python :: 3.12"' in text
+    assert '"Programming Language :: Python :: 3.13"' in text
+    assert '"Programming Language :: Python :: 3.14"' in text
 
 
 def _requirements(path: Path) -> dict[str, str]:
@@ -81,6 +85,32 @@ def test_readme_and_cli_use_leo_identity():
     assert "each limited to 20 words" not in readme
     assert "Highest-ranked answer" not in readme
     assert "containing only the strongest supported insight" not in readme
+
+
+def test_sample_notebooks_use_current_creator_lifecycle():
+    root = Path(__file__).resolve().parents[1]
+    notebook_paths = (
+        root / "sample/leo_video_creator_local.ipynb",
+        root / "sample/leo_video_creator-demo.ipynb",
+    )
+
+    for path in notebook_paths:
+        notebook = json.loads(path.read_text(encoding="utf-8"))
+        source = "\n".join(
+            "".join(cell.get("source", []))
+            for cell in notebook["cells"]
+            if cell.get("cell_type") == "code"
+        )
+
+        assert "from leo_video_creator import VideoCreator" in source
+        assert "with VideoCreator.open(" in source
+        assert "creator.run(request, output=OUTPUT_PATH)" in source
+        assert "open_creator" not in source
+        assert "creator.submit(" not in source
+        assert "creator.deliver(" not in source
+        assert '"STORAGE_BACKEND"' not in source
+        assert '"SQLITE_PATH"' not in source
+        assert '"ARTIFACT_DIR"' not in source
 
 
 def test_implementation_package_uses_leo_name():

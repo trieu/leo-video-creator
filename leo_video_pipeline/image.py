@@ -1,4 +1,4 @@
-"""Create a topic image when a local video input has no source images."""
+"""Maintain AI-generated topic images alongside local user-supplied images."""
 from __future__ import annotations
 
 import base64
@@ -9,6 +9,7 @@ import json
 import logging
 import re
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 
 from PIL import Image, ImageOps, UnidentifiedImageError
@@ -207,16 +208,11 @@ def _managed_images_are_current(
     metadata: Path,
     fingerprint: str,
 ) -> bool:
-    if not metadata.is_file():
-        return True
-    try:
-        payload = json.loads(metadata.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
-        raise ValueError(f"Invalid generated image metadata: {metadata}") from error
-    recorded = payload.get("fingerprint") if isinstance(payload, dict) else None
-    if not isinstance(recorded, str):
-        raise ValueError(f"Invalid generated image metadata: {metadata}")
-    return recorded == fingerprint and set(images) == set(targets)
+    recorded = _read_fingerprint(metadata)
+    return (
+        recorded == fingerprint
+        and set(images) == set(targets)
+    )
 
 
 def _generated_image_targets(directory: Path, total: int) -> tuple[Path, ...]:
@@ -265,6 +261,141 @@ def _remove_stale_generated_images(existing: list[Path], targets: tuple[Path, ..
             stale.unlink()
 
 
+def _managed_source_images(images: list[Path]) -> list[Path]:
+    return [
+        path
+        for path in images
+        if _MANAGED_IMAGE_NAME.fullmatch(path.name)
+    ]
+
+
+def _read_fingerprint(metadata: Path) -> str | None:
+    if not metadata.is_file():
+        return None
+    try:
+        payload = json.loads(metadata.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ValueError(f"Invalid generated image metadata: {metadata}") from error
+    recorded = payload.get("fingerprint") if isinstance(payload, dict) else None
+    if not isinstance(recorded, str):
+        raise ValueError(f"Invalid generated image metadata: {metadata}")
+    return recorded
+
+
+@dataclass(frozen=True)
+class TopicImageReconciler:
+    """Reconcile managed topic images with one deterministic request."""
+
+    directory: Path
+    settings: Settings
+    prompts: tuple[str, ...]
+    targets: tuple[Path, ...]
+    metadata: Path
+    fingerprint: str
+    existing: tuple[Path, ...]
+    managed: tuple[Path, ...]
+
+    @classmethod
+    def create(
+        cls,
+        input_dir: Path,
+        topic: str,
+        settings: Settings,
+        *,
+        content_type: ContentType,
+        language: str,
+        total_generated_images: int,
+    ) -> TopicImageReconciler:
+        directory = Path(input_dir).expanduser().resolve()
+        existing = tuple(_source_images(directory))
+        managed = tuple(_managed_source_images(list(existing)))
+        normalized_topic = topic.strip()
+        if not normalized_topic:
+            raise ValueError("topic must not be empty")
+        targets = _generated_image_targets(directory, total_generated_images)
+        prompts = _topic_image_prompts(
+            normalized_topic,
+            content_type,
+            language,
+            total_generated_images,
+        )
+        if len(existing) > settings.max_images:
+            raise ValueError(
+                f"Input image count {len(existing)} exceeds MAX_IMAGES={settings.max_images}"
+            )
+        if (
+            len(existing) - len(managed) + total_generated_images
+            > settings.max_images
+        ):
+            raise ValueError(
+                "Requested generated image count would exceed "
+                f"MAX_IMAGES={settings.max_images}"
+            )
+        return cls(
+            directory=directory,
+            settings=settings,
+            prompts=prompts,
+            targets=targets,
+            metadata=directory / GENERATED_IMAGE_METADATA_NAME,
+            fingerprint=_fingerprint(prompts, settings),
+            existing=existing,
+            managed=managed,
+        )
+
+    def ensure(self) -> Path | None:
+        recorded = _read_fingerprint(self.metadata)
+        if recorded == self.fingerprint and set(self.managed) == set(self.targets):
+            return None
+
+        selected = self._selected_targets(recorded)
+        if recorded == self.fingerprint:
+            log.info(
+                "Completing %d missing generated topic image(s)",
+                len(selected),
+            )
+        elif recorded is None:
+            log.info(
+                "Adopting %d managed image(s) and generating %d missing image(s)",
+                len(self.managed),
+                len(selected),
+            )
+        else:
+            log.info(
+                "Regenerating %d managed topic image(s)",
+                len(selected),
+            )
+        self._generate(selected)
+        _remove_stale_generated_images(
+            list(self.managed),
+            self.targets,
+        )
+        _write_metadata(self.metadata, self.fingerprint)
+        return selected[0] if selected else None
+
+    def _selected_targets(
+        self,
+        recorded_fingerprint: str | None,
+    ) -> tuple[Path, ...]:
+        if recorded_fingerprint is not None and recorded_fingerprint != self.fingerprint:
+            return self.targets
+        return tuple(
+            target
+            for target in self.targets
+            if target not in self.managed
+        )
+
+    def _generate(self, targets: tuple[Path, ...]) -> None:
+        prompt_by_target = dict(zip(self.targets, self.prompts, strict=True))
+        for target in targets:
+            _save_image(
+                generate_topic_image(
+                    prompt_by_target[target],
+                    self.settings,
+                ),
+                target,
+            )
+
+
 def ensure_topic_image(
     input_dir: Path,
     topic: str,
@@ -274,36 +405,12 @@ def ensure_topic_image(
     language: str = "vi",
     total_generated_images: int = DEFAULT_TOTAL_GENERATED_IMAGES,
 ) -> Path | None:
-    """Generate topic PNGs only when ``input_dir`` contains no source images."""
-    directory = Path(input_dir).expanduser().resolve()
-    existing = _source_images(directory)
-    normalized_topic = topic.strip()
-    if not normalized_topic:
-        raise ValueError("topic must not be empty")
-    targets = _generated_image_targets(directory, total_generated_images)
-    prompts = _topic_image_prompts(
-        normalized_topic,
-        content_type,
-        language,
-        total_generated_images,
-    )
-    metadata = directory / GENERATED_IMAGE_METADATA_NAME
-    fingerprint = _fingerprint(prompts, settings)
-    if existing:
-        if not all(_MANAGED_IMAGE_NAME.fullmatch(path.name) for path in existing):
-            return None
-        if _managed_images_are_current(existing, targets, metadata, fingerprint):
-            return None
-        log.info("Generated topic images are stale; regenerating %d image(s)", len(targets))
-    else:
-        log.info(
-            "No source images found in %s; generating %d image(s)",
-            directory,
-            total_generated_images,
-        )
-    generated = tuple(generate_topic_image(prompt, settings) for prompt in prompts)
-    for data, target in zip(generated, targets):
-        _save_image(data, target)
-    _remove_stale_generated_images(existing, targets)
-    _write_metadata(metadata, fingerprint)
-    return targets[0]
+    """Ensure the requested number of managed topic images exists beside source images."""
+    return TopicImageReconciler.create(
+        input_dir,
+        topic,
+        settings,
+        content_type=content_type,
+        language=language,
+        total_generated_images=total_generated_images,
+    ).ensure()

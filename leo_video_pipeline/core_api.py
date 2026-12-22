@@ -1,6 +1,7 @@
 """Stable, transport-independent API for embedding LEO Video Creator."""
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager
@@ -26,6 +27,7 @@ from .runtime import StorageBackend, open_service
 from .service import VideoService
 
 JobStatus: TypeAlias = Literal["queued", "running", "succeeded", "failed"]
+_log = logging.getLogger(__name__)
 
 
 class VideoInput(BaseModel):
@@ -179,6 +181,8 @@ class VideoJobRequest(BaseModel):
         *,
         topic: str,
         music_path: str | Path | None = None,
+        total_generated_images: int | None = None,
+        generation_settings: Settings | None = None,
         **fields,
     ) -> VideoJobRequest:
         """Build a request from supported images in a local directory.
@@ -189,6 +193,20 @@ class VideoJobRequest(BaseModel):
         directory = Path(input_dir).expanduser().resolve()
         if not directory.is_dir():
             raise FileNotFoundError(f"Input directory not found: {directory}")
+        if total_generated_images is not None:
+            from .image import ensure_topic_image
+
+            ensure_topic_image(
+                directory,
+                topic,
+                generation_settings or Settings.from_env(),
+                content_type=cast(
+                    ContentType,
+                    fields.get("content_type", "learning"),
+                ),
+                language=cast(str, fields.get("language", "vi")),
+                total_generated_images=total_generated_images,
+            )
         paths = sorted(
             path
             for path in directory.iterdir()
@@ -326,6 +344,32 @@ class VideoCreator:
     def __init__(self, service: VideoService):
         self._service = service
 
+    @classmethod
+    @contextmanager
+    def open(
+        cls,
+        *,
+        settings: Settings | None = None,
+        setting_overrides: Mapping[str, object] | None = None,
+        storage_backend: StorageBackend | None = None,
+        sqlite_path: str | os.PathLike[str] | None = None,
+        database_url: str | None = None,
+        artifact_dir: str | os.PathLike[str] | None = None,
+    ) -> Generator[VideoCreator, None, None]:
+        """Open a creator with scoped job, artifact, and checkpoint resources."""
+        configured = replace(
+            settings or Settings.from_env(),
+            **dict(setting_overrides or {}),
+        )
+        with open_service(
+            settings=configured,
+            storage_backend=storage_backend,
+            sqlite_path=sqlite_path,
+            database_url=database_url,
+            artifact_dir=artifact_dir,
+        ) as service:
+            yield cls(service)
+
     @property
     def service(self) -> VideoService:
         """Expose the configured service for advanced integrations."""
@@ -352,15 +396,39 @@ class VideoCreator:
         result = self._service.execute(normalized)
         return VideoJobResult(job_id=normalized, **result)
 
-    def run(self, request: RequestLike) -> VideoJobResult:
-        """Submit a request and synchronously execute the resulting job."""
+    def run(
+        self,
+        request: RequestLike,
+        *,
+        output: str | os.PathLike[str] | None = None,
+    ) -> VideoJobResult:
+        """Submit and execute a request, optionally delivering its artifacts."""
+        paths = DeliveryPaths.from_output(output) if output is not None else None
         submission = self.submit(request)
-        return self.execute(submission.job_id)
+        _log.info(
+            "Job %s %s (%s)",
+            submission.job_id,
+            "created" if submission.created else "already exists",
+            submission.status,
+        )
+        result = self.execute(submission.job_id)
+        return self._deliver_result(result, paths) if paths is not None else result
 
-    def deliver(self, job_id: str, output: str | Path) -> VideoJobResult:
+    def deliver(
+        self,
+        job_id: str,
+        output: str | os.PathLike[str],
+    ) -> VideoJobResult:
         """Execute a job and atomically copy its final files to a requested path."""
-        paths = DeliveryPaths.from_output(Path(output))
+        paths = DeliveryPaths.from_output(output)
         result = self.execute(job_id)
+        return self._deliver_result(result, paths)
+
+    def _deliver_result(
+        self,
+        result: VideoJobResult,
+        paths: DeliveryPaths,
+    ) -> VideoJobResult:
         atomic_deliver(self._service.store, result.video, paths.video)
         atomic_deliver(self._service.store, result.voiceover, paths.voiceover)
         return result.model_copy(update={
@@ -392,12 +460,12 @@ def open_creator(
     ``setting_overrides`` are applied to an immutable :class:`Settings` copy before
     provider and storage services are constructed.
     """
-    configured = replace(settings or Settings.from_env(), **dict(setting_overrides or {}))
-    with open_service(
-        settings=configured,
+    with VideoCreator.open(
+        settings=settings,
+        setting_overrides=setting_overrides,
         storage_backend=storage_backend,
         sqlite_path=sqlite_path,
         database_url=database_url,
         artifact_dir=artifact_dir,
-    ) as service:
-        yield VideoCreator(service)
+    ) as creator:
+        yield creator

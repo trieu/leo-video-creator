@@ -25,7 +25,13 @@
       "default": null
     },
     "website": {
-      "description": "Optional HTTP(S) website URL shown in the opening source-credit card.",
+      "description": "Optional publisher or organization HTTP(S) website.",
+      "type": ["string", "null"],
+      "pattern": "^\\s*(?:https?://.*)?\\s*$",
+      "default": null
+    },
+    "source_url": {
+      "description": "Canonical original web source URL shown in the opening source-credit card.",
       "type": ["string", "null"],
       "pattern": "^\\s*(?:https?://.*)?\\s*$",
       "default": null
@@ -63,7 +69,8 @@
     "total_generated_images": {
       "type": "integer",
       "minimum": 1,
-      "default": 1
+      "default": 1,
+      "description": "Desired number of AI-generated topic images alongside existing source images."
     },
     "voice": { "type": ["string", "null"], "default": null },
     "provider": {

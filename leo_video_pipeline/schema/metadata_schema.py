@@ -14,6 +14,7 @@ from ..ai import LLMProvider, create_llm
 from ..ai_prompts import render_prompt
 from ..config import LANGUAGES, Settings, normalize_language
 from ..jobs import PipelineRequest, load_default_json_object
+from ..web_crawler import WebCrawlArtifacts, WebCrawler
 from .jsonmd import SCHEMA_PATH, JsonMarkdownCodec
 
 
@@ -33,6 +34,9 @@ class GeneratedMetadataFiles:
     markdown: Path
     source_metadata: Path
     metadata: GeneratedMetadata
+    output_markdown: Path | None = None
+    output_source_metadata: Path | None = None
+    web_artifacts: WebCrawlArtifacts | None = None
 
 
 def _metadata_overrides(
@@ -55,6 +59,7 @@ def _metadata_prompt(
     schema: Mapping[str, Any],
     defaults: Mapping[str, Any],
     overrides: Mapping[str, Any],
+    source_context: str = "",
 ) -> str:
     language_name, locale = LANGUAGES[language]
     return render_prompt(
@@ -67,6 +72,7 @@ def _metadata_prompt(
         schema=json.dumps(schema, ensure_ascii=False, indent=2),
         defaults=json.dumps(defaults, ensure_ascii=False, indent=2),
         overrides=json.dumps(overrides, ensure_ascii=False, indent=2, default=str),
+        source_context=source_context or "No web research material was supplied.",
     )
 
 
@@ -95,11 +101,13 @@ def _write_text(path: Path, content: str) -> None:
 def generate_metadata_files(
     topic: str,
     input_dir: str | Path,
+    output_dir: str | Path | None = None,
     *,
     language: str = "vi",
     settings: Settings | None = None,
     overrides: Mapping[str, Any] | None = None,
     llm: LLMProvider | None = None,
+    source_context: str = "",
 ) -> GeneratedMetadataFiles:
     """Generate, validate, and write complete Markdown and JSON metadata."""
     normalized_topic = topic.strip()
@@ -110,7 +118,16 @@ def generate_metadata_files(
         raise ValueError(f"Unsupported language: {language}")
 
     directory = Path(input_dir).expanduser().resolve()
+    output_directory = (
+        Path(output_dir).expanduser().resolve()
+        if output_dir is not None
+        else None
+    )
+    if output_directory is not None and output_directory.is_relative_to(directory):
+        raise ValueError("output_dir must be outside input_dir")
     directory.mkdir(parents=True, exist_ok=True)
+    if output_directory is not None:
+        output_directory.mkdir(parents=True, exist_ok=True)
     configured = settings or Settings.from_env()
     provider = llm or create_llm(configured)
     schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
@@ -120,12 +137,15 @@ def generate_metadata_files(
         normalized_language,
         overrides,
     )
+    if output_directory is not None:
+        requested["output"] = str(output_directory / "video.mp4")
     prompt = _metadata_prompt(
         normalized_topic,
         normalized_language,
         schema,
         defaults,
         requested,
+        source_context,
     )
     generated, _usage = provider.generate(
         prompt,
@@ -146,3 +166,73 @@ def generate_metadata_files(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
     )
     return GeneratedMetadataFiles(markdown_path, source_path, metadata)
+
+
+def generate_metadata_from_url(
+    url: str,
+    input_dir: str | Path,
+    output_dir: str | Path | None = None,
+    *,
+    language: str = "vi",
+    settings: Settings | None = None,
+    overrides: Mapping[str, Any] | None = None,
+    llm: LLMProvider | None = None,
+    crawler: WebCrawler | None = None,
+) -> GeneratedMetadataFiles:
+    """Crawl a public page and generate validated video metadata from its main content."""
+    configured = settings or Settings.from_env()
+    input_directory = Path(input_dir).expanduser().resolve()
+    output_directory = (
+        Path(output_dir).expanduser().resolve()
+        if output_dir is not None
+        else None
+    )
+    if (
+        output_directory is not None
+        and output_directory.is_relative_to(input_directory)
+    ):
+        raise ValueError("output_dir must be outside input_dir")
+    web_crawler = crawler or WebCrawler(timeout=configured.http_timeout)
+    if output_directory is None:
+        document = web_crawler.crawl(url)
+        web_artifacts = None
+    else:
+        document, web_artifacts = web_crawler.crawl_and_save(
+            url,
+            output_directory,
+        )
+    requested = dict(overrides or {})
+    requested["source_url"] = document.url
+    generated = generate_metadata_files(
+        document.title,
+        input_dir,
+        output_dir,
+        language=language,
+        settings=configured,
+        overrides=requested,
+        llm=llm,
+        source_context=document.as_source_context(),
+    )
+    if output_directory is None:
+        return GeneratedMetadataFiles(
+            markdown=generated.markdown,
+            source_metadata=generated.source_metadata,
+            metadata=generated.metadata,
+            web_artifacts=web_artifacts,
+        )
+
+    output_markdown = output_directory / generated.markdown.name
+    output_source_metadata = output_directory / generated.source_metadata.name
+    _write_text(output_markdown, generated.markdown.read_text(encoding="utf-8"))
+    _write_text(
+        output_source_metadata,
+        generated.source_metadata.read_text(encoding="utf-8"),
+    )
+    return GeneratedMetadataFiles(
+        markdown=generated.markdown,
+        source_metadata=generated.source_metadata,
+        metadata=generated.metadata,
+        output_markdown=output_markdown,
+        output_source_metadata=output_source_metadata,
+        web_artifacts=web_artifacts,
+    )

@@ -1,4 +1,5 @@
 """Build real SDK request objects against fake clients, so signature mistakes surface offline."""
+import io
 import json
 import os
 from importlib.metadata import PackageNotFoundError
@@ -14,7 +15,6 @@ from leo_video_pipeline.ai.google import GoogleLLM, GoogleTTS, _ensure_adc
 from leo_video_pipeline.cli import (
     CliApplication,
     apply_overrides,
-    atomic_deliver,
     build_parser,
     read_inputs,
     request_from_pipeline,
@@ -22,6 +22,7 @@ from leo_video_pipeline.cli import (
     validate_delivery_paths,
 )
 from leo_video_pipeline.config import Settings
+from leo_video_pipeline.delivery import atomic_deliver
 from leo_video_pipeline.jobs import PipelineRequest, SourceMetadata
 from leo_video_pipeline.models import VisionResult
 from storage import LocalArtifactStore
@@ -177,6 +178,8 @@ def test_cli_help_documents_public_workflow_and_optional_contact_fields():
     assert "content and metadata" in help_text
     assert "--clear-email" in help_text
     assert "--clear-website" in help_text
+    assert "--source-url" in help_text
+    assert "--clear-source-url" in help_text
     assert "--summary" in help_text
     assert "--no-summary" in help_text
     assert "--job-id" in help_text
@@ -194,7 +197,7 @@ def test_cli_version_falls_back_during_development(monkeypatch):
 
 
 def test_cli_application_normalizes_job_id(monkeypatch, tmp_path):
-    from leo_video_pipeline.cli import CliApplication
+    from leo_video_pipeline.cli import CliApplication, VideoCreator
     from leo_video_pipeline.core_api import VideoJobResult
 
     result = VideoJobResult(
@@ -205,19 +208,24 @@ def test_cli_application_normalizes_job_id(monkeypatch, tmp_path):
         duration=1.0,
         av_delta_seconds=0.0,
     )
-    creator = SimpleNamespace(execute=lambda job_id: result)
-    service = SimpleNamespace(settings=Settings(), store=SimpleNamespace())
+    delivered = []
+    opened = {}
+    creator = SimpleNamespace(
+        deliver=lambda job_id, output: delivered.append((job_id, output)) or result,
+    )
 
-    class ServiceContext:
+    class CreatorContext:
         def __enter__(self):
-            return service
+            return creator
 
         def __exit__(self, *args):
             return None
 
-    monkeypatch.setattr("leo_video_pipeline.cli.open_service", lambda: ServiceContext())
-    monkeypatch.setattr("leo_video_pipeline.cli.VideoCreator", lambda _: creator)
-    monkeypatch.setattr("leo_video_pipeline.cli.atomic_deliver", lambda *_: None)
+    monkeypatch.setattr(
+        VideoCreator,
+        "open",
+        staticmethod(lambda **kwargs: opened.update(kwargs) or CreatorContext()),
+    )
     monkeypatch.setattr(
         "leo_video_pipeline.cli.validate_delivery_paths",
         lambda _: (tmp_path / "video.mp4", tmp_path / "narration_full.mp3"),
@@ -231,6 +239,9 @@ def test_cli_application_normalizes_job_id(monkeypatch, tmp_path):
     ])
 
     assert payload["job_id"] == "vid-test"
+    assert delivered == [("vid-test", tmp_path / "video.mp4")]
+    assert opened["storage_backend"] == "sqlite"
+    assert opened["sqlite_path"].endswith(".video_store/state.sqlite3")
 
 
 @pytest.mark.parametrize(
@@ -275,6 +286,7 @@ def test_cli_can_clear_optional_contacts_and_restore_summary(tmp_path):
         "author": "Trieu",
         "email": "trieu@example.com",
         "website": "https://example.com",
+        "source_url": "https://example.com/article",
         "final_title": "Title",
         "call_to_action": "Learn more",
         "summary_enabled": False,
@@ -285,6 +297,7 @@ def test_cli_can_clear_optional_contacts_and_restore_summary(tmp_path):
         "--source-metadata", str(config),
         "--clear-email",
         "--clear-website",
+        "--clear-source-url",
         "--summary",
     ])
 
@@ -292,6 +305,7 @@ def test_cli_can_clear_optional_contacts_and_restore_summary(tmp_path):
 
     assert fields["source_metadata"].email is None
     assert fields["source_metadata"].website is None
+    assert fields["source_metadata"].source_url is None
     assert fields["summary_enabled"] is True
 
 
@@ -363,8 +377,46 @@ def test_cli_accepts_positive_total_generated_images(tmp_path):
     assert resolved.total_generated_images == 3
 
 
+def test_cli_request_generates_managed_images_beside_cover(
+    monkeypatch,
+    tmp_path,
+):
+    Image.new("RGB", (8, 8)).save(tmp_path / "cover.png")
+    calls = []
+
+    def generated_image(prompt, _settings):
+        calls.append(prompt)
+        buffer = io.BytesIO()
+        Image.new("RGB", (320, 568), "white").save(buffer, format="JPEG")
+        return buffer.getvalue()
+
+    monkeypatch.setattr(
+        "leo_video_pipeline.image.generate_topic_image",
+        generated_image,
+    )
+
+    args = resolve_request(build_parser().parse_args([
+        "--input-dir",
+        str(tmp_path),
+        "--topic",
+        "A visual series",
+        "--total-generated-images",
+        "3",
+    ]))
+
+    request = request_from_pipeline(args.request_config, Settings())
+
+    assert len(calls) == 3
+    assert [image.name for image in request.images] == [
+        "cover.png",
+        "generated-topic-1.png",
+        "generated-topic-2.png",
+        "generated-topic-3.png",
+    ]
+
+
 def test_cli_generates_metadata_then_runs_from_generated_json(monkeypatch, tmp_path):
-    from leo_video_pipeline.cli import CliApplication
+    from leo_video_pipeline.cli import CliApplication, VideoCreator
     from leo_video_pipeline.core_api import VideoJobResult
     from leo_video_pipeline.schema.metadata_schema import GeneratedMetadataFiles
 
@@ -387,19 +439,17 @@ def test_cli_generates_metadata_then_runs_from_generated_json(monkeypatch, tmp_p
     )
     seen = {}
 
-    def generate(topic, directory, **kwargs):
-        seen["generation"] = (topic, directory, kwargs)
+    def generate(topic, directory, output_directory, **kwargs):
+        seen["generation"] = (topic, directory, output_directory, kwargs)
         return generated
 
     monkeypatch.setattr(
         "leo_video_pipeline.schema.metadata_schema.generate_metadata_files",
         generate,
     )
-    service = SimpleNamespace(settings=Settings(), store=SimpleNamespace())
-
-    class ServiceContext:
+    class CreatorContext:
         def __enter__(self):
-            return service
+            return SimpleNamespace()
 
         def __exit__(self, *_args):
             return None
@@ -412,17 +462,20 @@ def test_cli_generates_metadata_then_runs_from_generated_json(monkeypatch, tmp_p
         duration=1.0,
         av_delta_seconds=0.0,
     )
-    def execute(_creator, args, _settings):
+    def execute(_creator, args, _settings, *, output):
+        assert output == tmp_path / "video.mp4"
         seen["request_config"] = args.request_config
         return "vid-generated", result
 
-    monkeypatch.setattr("leo_video_pipeline.cli.open_service", lambda: ServiceContext())
+    monkeypatch.setattr(
+        VideoCreator,
+        "open",
+        staticmethod(lambda **_kwargs: CreatorContext()),
+    )
     monkeypatch.setattr(
         "leo_video_pipeline.cli.CliApplication._execute",
         staticmethod(execute),
     )
-    monkeypatch.setattr("leo_video_pipeline.cli.VideoCreator", lambda _: SimpleNamespace())
-    monkeypatch.setattr("leo_video_pipeline.cli.atomic_deliver", lambda *_args: None)
     monkeypatch.setattr(
         "leo_video_pipeline.cli.validate_delivery_paths",
         lambda _args: (tmp_path / "video.mp4", tmp_path / "voice.mp3"),
@@ -435,12 +488,12 @@ def test_cli_generates_metadata_then_runs_from_generated_json(monkeypatch, tmp_p
         "vi",
         "--input-dir",
         str(input_dir),
+        "--output-dir",
+        str(tmp_path / "output7"),
         "--author",
         "Custom Author",
         "--provider",
         "openai",
-        "--output",
-        "result/video.mp4",
         "--sqlite-path",
         ".state/jobs.sqlite3",
         "--music",
@@ -448,8 +501,9 @@ def test_cli_generates_metadata_then_runs_from_generated_json(monkeypatch, tmp_p
     ])
 
     assert seen["generation"][0] == "What is AI"
-    assert seen["generation"][2]["settings"].ai_provider == "openai"
-    overrides = seen["generation"][2]["overrides"]
+    assert seen["generation"][2] == tmp_path / "output7"
+    assert seen["generation"][3]["settings"].ai_provider == "openai"
+    overrides = seen["generation"][3]["overrides"]
     assert overrides["author"] == "Custom Author"
     assert Path(overrides["output"]).is_absolute()
     assert Path(overrides["sqlite_path"]).is_absolute()
@@ -459,17 +513,141 @@ def test_cli_generates_metadata_then_runs_from_generated_json(monkeypatch, tmp_p
     assert payload["job_id"] == "vid-generated"
 
 
+def test_cli_generates_metadata_from_url_with_matching_options(monkeypatch, tmp_path):
+    from leo_video_pipeline.cli import CliApplication, VideoCreator
+    from leo_video_pipeline.core_api import VideoJobResult
+    from leo_video_pipeline.schema.metadata_schema import GeneratedMetadataFiles
+
+    input_dir = tmp_path / "input8"
+    output_dir = tmp_path / "output8"
+    input_dir.mkdir()
+    source_path = input_dir / "source-metadata.json"
+    source_path.write_text(json.dumps({
+        "author": "Bethinking",
+        "website": "https://www.bethinking.org/human-life/sapiens-review",
+        "final_title": "Sapiens review",
+        "call_to_action": "Learn more",
+        "input_dir": ".",
+        "topic": "Sapiens review",
+        "language": "vi",
+        "content_type": "book_summary",
+        "total_generated_images": 3,
+    }))
+    generated = GeneratedMetadataFiles(
+        input_dir / "video-metadata.md",
+        source_path,
+        SimpleNamespace(),
+    )
+    seen = {}
+
+    monkeypatch.setattr(
+        "leo_video_pipeline.schema.metadata_schema.generate_metadata_from_url",
+        lambda url, directory, destination, **kwargs: (
+            seen.update(
+                url=url,
+                input_dir=directory,
+                output_dir=destination,
+                kwargs=kwargs,
+            )
+            or generated
+        ),
+    )
+
+    class CreatorContext:
+        def __enter__(self):
+            return SimpleNamespace()
+
+        def __exit__(self, *_args):
+            return None
+
+    result = VideoJobResult(
+        job_id="vid-url",
+        video="artifact/video.mp4",
+        voiceover="artifact/voice.mp3",
+        segments=1,
+        duration=1.0,
+        av_delta_seconds=0.0,
+    )
+
+    monkeypatch.setattr(
+        VideoCreator,
+        "open",
+        staticmethod(lambda **_kwargs: CreatorContext()),
+    )
+    monkeypatch.setattr(
+        "leo_video_pipeline.cli.CliApplication._execute",
+        staticmethod(lambda *_args, **_kwargs: ("vid-url", result)),
+    )
+
+    payload = CliApplication().run([
+        "--generate-metadata-from-url",
+        "https://www.bethinking.org/human-life/sapiens-review",
+        "--language",
+        "vi",
+        "--input-dir",
+        str(input_dir),
+        "--output-dir",
+        str(output_dir),
+        "--content-type",
+        "book_summary",
+        "--total-generated-images",
+        "3",
+    ])
+
+    assert seen["url"].endswith("/sapiens-review")
+    assert seen["input_dir"] == input_dir
+    assert seen["output_dir"] == output_dir
+    assert seen["kwargs"]["language"] == "vi"
+    assert seen["kwargs"]["overrides"]["content_type"] == "book_summary"
+    assert seen["kwargs"]["overrides"]["total_generated_images"] == 3
+    assert Path(seen["kwargs"]["overrides"]["output"]) == output_dir / "video.mp4"
+    assert payload["job_id"] == "vid-url"
+
+
 @pytest.mark.parametrize(
     ("argv", "message"),
     [
         (["--generate-metadata", "Topic"], "--input-dir is required"),
         (
-            ["--generate-metadata", "Topic", "--topic", "Duplicate", "--input-dir", "."],
+            ["--generate-metadata", "Topic", "--input-dir", "."],
+            "--language is required",
+        ),
+        (
+            ["--generate-metadata", "Topic", "--input-dir", ".", "--language", "vi"],
+            "--output-dir is required",
+        ),
+        (
+            [
+                "--generate-metadata", "Topic", "--topic", "Duplicate",
+                "--input-dir", ".", "--language", "vi", "--output-dir", "out",
+            ],
             "instead of --topic",
         ),
         (
-            ["--generate-metadata", "Topic", "--source-metadata", "source.json", "--input-dir", "."],
+            [
+                "--generate-metadata", "Topic", "--source-metadata", "source.json",
+                "--input-dir", ".", "--language", "vi", "--output-dir", "out",
+            ],
             "cannot be combined with --source-metadata",
+        ),
+        (
+            [
+                "--generate-metadata", "Topic", "--input-dir", ".", "--language", "vi",
+                "--output-dir", "out", "--output", "video.mp4",
+            ],
+            "--output cannot be combined",
+        ),
+        (
+            ["--generate-metadata-from-url", "https://example.com"],
+            "--input-dir is required",
+        ),
+        (
+            [
+                "--generate-metadata-from-url", "https://example.com",
+                "--topic", "Duplicate",
+                "--input-dir", ".", "--language", "vi", "--output-dir", "out",
+            ],
+            "instead of --topic",
         ),
     ],
 )
@@ -562,6 +740,7 @@ def test_explicit_cli_values_override_source_metadata(tmp_path):
         "author": "Config",
         "email": "config@example.com",
         "website": "https://config.example",
+        "source_url": "https://config.example/original",
         "final_title": "Config title",
         "call_to_action": "Config action",
         "background_music": "config.mp3",
@@ -575,6 +754,7 @@ def test_explicit_cli_values_override_source_metadata(tmp_path):
         "--topic", "CLI topic",
         "--language", "vi",
         "--music", str(override_music),
+        "--source-url", "https://cli.example/source",
     ])
 
     fields = read_inputs(args)
@@ -583,6 +763,7 @@ def test_explicit_cli_values_override_source_metadata(tmp_path):
     assert fields["language"] == "vi"
     assert fields["music"] == ("override.mp3", b"override")
     assert fields["source_metadata"].author == "CLI"
+    assert fields["source_metadata"].source_url == "https://cli.example/source"
     assert fields["source_metadata"].background_music == str(override_music.resolve())
 
 
@@ -918,33 +1099,60 @@ def test_delivery_creates_parent_directories_and_protects_metadata(tmp_path):
         validate_delivery_paths(overwrite_metadata)
 
 
-def test_runtime_configuration_clears_stale_database_url(monkeypatch):
+def test_cli_passes_runtime_configuration_without_mutating_environment(
+    monkeypatch,
+    tmp_path,
+):
+    from leo_video_pipeline.cli import VideoCreator
+    from leo_video_pipeline.core_api import VideoJobResult
+
+    monkeypatch.setenv("STORAGE_BACKEND", "memory")
     monkeypatch.setenv("DATABASE_URL", "postgresql://stale")
-    args = resolve_request(build_parser().parse_args([
-        "--storage-backend",
-        "sqlite",
-        "--sqlite-path",
-        ".video_store/test.sqlite3",
-    ]))
+    opened = {}
+    result = VideoJobResult(
+        job_id="vid-test",
+        video="artifact/video.mp4",
+        voiceover="artifact/voice.mp3",
+        segments=1,
+        duration=1.0,
+        av_delta_seconds=0.0,
+    )
 
-    CliApplication._configure_runtime(args)
+    class CreatorContext:
+        def __enter__(self):
+            return SimpleNamespace(deliver=lambda *_args: result)
 
-    assert os.environ["STORAGE_BACKEND"] == "sqlite"
-    assert "DATABASE_URL" not in os.environ
+        def __exit__(self, *_args):
+            return None
 
+    monkeypatch.setattr(
+        VideoCreator,
+        "open",
+        staticmethod(lambda **kwargs: opened.update(kwargs) or CreatorContext()),
+    )
 
-def test_runtime_configuration_sets_database_url(monkeypatch):
-    args = resolve_request(build_parser().parse_args([
+    CliApplication().run([
+        "--job-id",
+        "vid-test",
+        "--output",
+        str(tmp_path / "video.mp4"),
         "--storage-backend",
         "postgres",
         "--database-url",
         "postgresql://localhost/video",
-    ]))
+    ])
 
-    CliApplication._configure_runtime(args)
+    assert opened["storage_backend"] == "postgres"
+    assert opened["database_url"] == "postgresql://localhost/video"
+    assert os.environ["STORAGE_BACKEND"] == "memory"
+    assert os.environ["DATABASE_URL"] == "postgresql://stale"
 
-    assert os.environ["STORAGE_BACKEND"] == "postgres"
-    assert os.environ["DATABASE_URL"] == "postgresql://localhost/video"
+
+def test_cli_rejects_output_dir_outside_generation_mode(capsys):
+    with pytest.raises(SystemExit):
+        CliApplication().run(["--output-dir", "output"])
+
+    assert "--output-dir can only be used with --generate-metadata" in capsys.readouterr().err
 
 
 def test_cli_new_job_path_submits_and_executes(monkeypatch, tmp_path):
@@ -953,7 +1161,6 @@ def test_cli_new_job_path_submits_and_executes(monkeypatch, tmp_path):
     input_dir = tmp_path / "photos"
     input_dir.mkdir()
     (input_dir / "a.png").write_bytes(b"png")
-    submission = SimpleNamespace(job_id="vid-new", created=True, status="queued")
     result = VideoJobResult(
         job_id="vid-new",
         video="artifact/video.mp4",
@@ -962,9 +1169,9 @@ def test_cli_new_job_path_submits_and_executes(monkeypatch, tmp_path):
         duration=1.0,
         av_delta_seconds=0.0,
     )
+    requests = []
     creator = SimpleNamespace(
-        submit=lambda request: submission,
-        execute=lambda job_id: result,
+        run=lambda request: requests.append(request) or result,
     )
     seen = []
     args = resolve_request(build_parser().parse_args([
@@ -983,16 +1190,16 @@ def test_cli_new_job_path_submits_and_executes(monkeypatch, tmp_path):
     job_id, completed = CliApplication._execute(creator, args)
 
     assert (job_id, completed) == ("vid-new", result)
+    assert requests and requests[0].topic == "Topic"
     assert any(message == "Overwrite requested: created a fresh job revision" for message, _ in seen)
 
 
-def test_cli_existing_job_submission_logs_cached_status(monkeypatch, tmp_path):
+def test_cli_new_job_path_uses_public_run_operation(tmp_path):
     from leo_video_pipeline.core_api import VideoJobResult
 
     input_dir = tmp_path / "photos"
     input_dir.mkdir()
     (input_dir / "a.png").write_bytes(b"png")
-    submission = SimpleNamespace(job_id="vid-existing", created=False, status="succeeded")
     result = VideoJobResult(
         job_id="vid-existing",
         video="artifact/video.mp4",
@@ -1001,22 +1208,23 @@ def test_cli_existing_job_submission_logs_cached_status(monkeypatch, tmp_path):
         duration=1.0,
         av_delta_seconds=0.0,
     )
-    creator = SimpleNamespace(submit=lambda request: submission, execute=lambda job_id: result)
+    calls = []
+    creator = SimpleNamespace(
+        run=lambda request, **kwargs: calls.append((request, kwargs)) or result,
+    )
     args = resolve_request(build_parser().parse_args([
         "--input-dir",
         str(input_dir),
         "--topic",
         "Topic",
     ]))
-    seen = []
-    monkeypatch.setattr(
-        "leo_video_pipeline.cli.logging.info",
-        lambda message, *values: seen.append((message, values)),
-    )
+    output = tmp_path / "video.mp4"
 
-    CliApplication._execute(creator, args)
+    job_id, completed = CliApplication._execute(creator, args, output=output)
 
-    assert any(values == ("vid-existing", "already exists", "succeeded") for _, values in seen)
+    assert (job_id, completed) == ("vid-existing", result)
+    assert calls[0][0].topic == "Topic"
+    assert calls[0][1] == {"output": output}
 
 
 def test_main_loads_environment_and_prints_json(monkeypatch, capsys):
