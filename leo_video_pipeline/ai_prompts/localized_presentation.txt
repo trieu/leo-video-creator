@@ -1,0 +1,7 @@
+Translate the two closing-card values below into fluent $language_name ($language/$locale).
+
+final_title: $final_title
+call_to_action: $call_to_action
+
+Return only `closing_title` and `closing_call_to_action`. Preserve names, URLs, facts, punctuation
+intent, and persuasive meaning; do not add commentary or fields.

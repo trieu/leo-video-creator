@@ -201,6 +201,18 @@ uses `generated-topic-1.png`, `generated-topic-2.png`, and so on. Images are cro
 3:4 aspect ratio and then follow the same hashing, vision-analysis, narration, and rendering path
 as user-supplied images. Existing supported images are never replaced.
 
+When a project does not yet have metadata, generate it and immediately run the video pipeline:
+
+```bash
+./shell/create-video.sh --generate-metadata "What is AI" \
+  --language vi \
+  --input-dir ./sample/input7/
+```
+
+This writes `video-metadata.md` and schema-validated `source-metadata.json` into the input
+directory, then uses that JSON as the request configuration for video creation. Explicit CLI
+options still override generated metadata.
+
 Image generation uses `AI_PROVIDER` by default. Select a separate provider with `IMAGE_PROVIDER`
 and configure the corresponding model:
 

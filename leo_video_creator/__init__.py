@@ -2,6 +2,8 @@
 from importlib.metadata import PackageNotFoundError, version
 
 from leo_video_pipeline import (
+    GeneratedMetadata,
+    GeneratedMetadataFiles,
     JobSpec,
     Settings,
     SourceMetadata,
@@ -11,6 +13,7 @@ from leo_video_pipeline import (
     VideoJobResult,
     VideoJobSubmission,
     VideoService,
+    generate_metadata_files,
     open_creator,
     open_service,
 )
@@ -20,6 +23,8 @@ try:
 except PackageNotFoundError:
     __version__ = "0+unknown"
 __all__ = [
+    "GeneratedMetadata",
+    "GeneratedMetadataFiles",
     "JobSpec",
     "Settings",
     "SourceMetadata",
@@ -29,6 +34,7 @@ __all__ = [
     "VideoJobResult",
     "VideoJobSubmission",
     "VideoService",
+    "generate_metadata_files",
     "open_creator",
     "open_service",
 ]

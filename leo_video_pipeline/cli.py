@@ -20,6 +20,33 @@ from .image import ensure_topic_image
 from .jobs import DEFAULT_SOURCE_METADATA, PipelineRequest
 from .runtime import open_service
 
+_METADATA_VALUE_OVERRIDES = (
+    "keywords",
+    "source_notes",
+    "content_type",
+    "distribution_type",
+    "summary_enabled",
+    "total_generated_images",
+    "voice",
+    "provider",
+    "tts_provider",
+    "revision",
+    "overwrite",
+    "job_id",
+    "storage_backend",
+    "database_url",
+    "author",
+    "email",
+    "website",
+    "final_title",
+    "call_to_action",
+)
+_METADATA_PATH_OVERRIDES = {
+    "output": "output",
+    "sqlite_path": "sqlite_path",
+    "music": "background_music",
+}
+
 
 def _positive_image_count(value: str) -> int:
     try:
@@ -29,6 +56,20 @@ def _positive_image_count(value: str) -> int:
     if count < 1:
         raise argparse.ArgumentTypeError("must be at least 1")
     return count
+
+
+def _metadata_overrides(args: argparse.Namespace) -> dict[str, object]:
+    overrides: dict[str, object] = {}
+    for name in _METADATA_VALUE_OVERRIDES:
+        value = getattr(args, name)
+        if value is not None:
+            overrides[name] = list(value) if name == "keywords" else value
+    for name, target in _METADATA_PATH_OVERRIDES.items():
+        value = getattr(args, name)
+        if value is not None:
+            path = value.expanduser()
+            overrides[target] = str(path if path.is_absolute() else Path.cwd() / path)
+    return overrides
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -61,6 +102,11 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         metavar="MARKDOWN",
         help="convert Markdown metadata to source-metadata.html in the same directory and exit",
+    )
+    metadata.add_argument(
+        "--generate-metadata",
+        metavar="TOPIC",
+        help="generate video-metadata.md and source-metadata.json, then create the video",
     )
     source.add_argument(
         "--source-metadata",
@@ -306,6 +352,8 @@ class CliApplication:
         parsed = self.parser.parse_args(argv)
         if parsed.create_metadata_json or parsed.create_metadata_html:
             return self._create_metadata(parsed)
+        if parsed.generate_metadata:
+            parsed = self._generate_metadata(parsed)
 
         args = resolve_request(parsed)
         self._configure_runtime(args)
@@ -325,6 +373,31 @@ class CliApplication:
             atomic_deliver(service.store, result.video, output)
             atomic_deliver(service.store, result.voiceover, voiceover)
         return self._output_payload(job_id, result, output, voiceover)
+
+    def _generate_metadata(self, args: argparse.Namespace) -> argparse.Namespace:
+        from .schema.metadata_schema import generate_metadata_files
+
+        if args.source_metadata is not None:
+            self.parser.error("--generate-metadata cannot be combined with --source-metadata")
+        if args.topic is not None:
+            self.parser.error("use --generate-metadata instead of --topic when generating metadata")
+        if args.input_dir is None:
+            self.parser.error("--input-dir is required with --generate-metadata")
+
+        settings = apply_overrides(Settings.from_env(), args)
+        try:
+            generated = generate_metadata_files(
+                args.generate_metadata,
+                args.input_dir,
+                language=args.language or "vi",
+                settings=settings,
+                overrides=_metadata_overrides(args),
+            )
+        except (OSError, RuntimeError, ValueError) as error:
+            self.parser.error(str(error))
+        resolved = argparse.Namespace(**vars(args))
+        resolved.source_metadata = generated.source_metadata
+        return resolved
 
     def _create_metadata(self, args: argparse.Namespace) -> dict:
         from .schema.jsonmd import MetadataFileConverter

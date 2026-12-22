@@ -29,8 +29,8 @@ if [[ ! -x .venv/bin/python ]]; then
     exit 1
 fi
 
-if ! .venv/bin/python -c 'import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 12) else 1)'; then
-    log "ERROR: .venv does not use Python 3.12; recreate it with ./shell/setup-dev.sh"
+if ! .venv/bin/python -c 'import sys; raise SystemExit(0 if (3, 12) <= sys.version_info[:2] <= (3, 14) else 1)'; then
+    log "ERROR: .venv must use Python 3.12, 3.13, or 3.14; recreate it with ./shell/setup-dev.sh"
     exit 1
 fi
 

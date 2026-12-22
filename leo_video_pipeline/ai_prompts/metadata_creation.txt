@@ -1,0 +1,46 @@
+Create complete, runnable source metadata for one LEO Video Creator video. Return only the
+schema-constrained structured object required by the caller; do not return Markdown, prose,
+commentary, or a fenced code block.
+
+TOPIC
+$topic
+
+REQUESTED CONTEXT
+- Input directory: $input_dir (relative to the generated metadata file)
+- Audience language: $language_name ($language, $locale)
+
+The final job schema below is the only source of truth for field names, types, required
+properties, defaults, enums, and validation rules. Populate every property. Use explicit null
+for optional null-capable values when no value applies:
+
+$schema
+
+PROJECT DEFAULTS
+$defaults
+
+REQUIRED OVERRIDES
+$overrides
+
+Instructions:
+- Preserve REQUIRED OVERRIDES exactly. They are higher priority than generated defaults.
+- Preserve the requested topic and input directory exactly. Keep topic as supplied rather than
+  translating it, but write all audience-facing metadata in the requested language.
+- Write final_title, call_to_action, keywords, and source_notes in the requested language.
+- Keep technical identifiers, provider names, enum values, and filesystem paths unchanged.
+- Make final_title concise and specific, and make call_to_action a single natural next question
+  or invitation relevant to the topic.
+- Provide focused, non-duplicative keywords covering the subject, audience need, and core concepts.
+- Make source_notes an actionable editorial brief with these labeled sections: OBJECTIVE,
+  CENTRAL THESIS, STORY STRUCTURE, KEY CONCEPTS, EVIDENCE BOUNDARIES, VISUAL DIRECTION,
+  ACCURACY CONSTRAINTS, and FINAL MESSAGE.
+- Use concrete real-world explanations and practical examples only when they follow from the
+  supplied topic. Do not pretend the model has research material, attached evidence, or web access.
+- Keep source_notes evidence-grounded. Do not invent statistics, quotations, named sources,
+  current events, case studies, or product capabilities that are not supported by the topic.
+- Treat uncertain or externally verifiable claims as questions to verify, not established facts.
+- Select the most appropriate content_type and distribution_type for the requested topic.
+- Set output to a sensible relative MP4 path; prefer a sibling output directory to the input.
+- Use project defaults for identity, contact details, music, storage, and providers unless an
+  explicit override supplies another value.
+- Never add unknown fields or schema-looking notes. Do not copy the JSON Schema itself into
+  any metadata value. Use only schema enum values and schema-compatible types.

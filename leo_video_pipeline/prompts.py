@@ -34,6 +34,18 @@ from .text import bullet_lines, localize_spoken_numbers, split_sentences, valida
 log = logging.getLogger(__name__)
 R = TypeVar("R", bound=BaseModel)
 
+
+class LocalizedPresentation(BaseModel):
+    """Closing-card text translated for the configured audience."""
+
+    closing_title: str
+    closing_call_to_action: str
+
+
+class ClosingPresentationError(ValueError):
+    """A closing-card field is not valid in the target language."""
+
+
 SUMMARY_OVERVIEW_TITLES = {
     "de": "Kernaussagen",
     "en": "Key Takeaways",
@@ -628,6 +640,16 @@ class PromptTask(ABC, Generic[R]):
         del result, error
         return None
 
+    def repair_with_provider(
+        self,
+        result: R,
+        error: ValueError,
+        provider: LLMProvider,
+    ) -> tuple[R, dict] | None:
+        """Use a focused provider call to repair a rejected response when needed."""
+        del result, error, provider
+        return None
+
     @property
     def thinking(self) -> str:
         return self.settings.narration_thinking_level
@@ -663,6 +685,13 @@ class PromptRunner:
             except ValueError as error:
                 if isinstance(error, InvalidResponse):
                     self.usage.append(error.usage)
+                if result is not None:
+                    repaired_with_provider = task.repair_with_provider(result, error, self.llm)
+                    if repaired_with_provider is not None:
+                        repaired, usage = repaired_with_provider
+                        self.usage.append(usage)
+                        task.validate(repaired)
+                        return repaired
                 if attempt == 2:
                     repaired = task.repair(result, error) if result is not None else None
                     if repaired is not None:
@@ -1439,22 +1468,17 @@ class NarrationPrompt(PromptTask[NarrationPlan]):
             value = getattr(result, field_name).strip()
             if not value:
                 raise ValueError(f"Narration plan {field_name} must not be empty")
-            source_name = (
-                "final_title" if field_name == "closing_title" else "call_to_action"
-            )
-            source_value = getattr(self.request.source_metadata, source_name)
-            if _displayed_text(value) == _displayed_text(source_value):
-                try:
-                    validate_spoken_language(source_value, self.request.language)
-                except ValueError as error:
-                    raise ValueError(
-                        f"Narration plan {field_name} must be translated into "
-                        f"{self.request.language_name}"
-                    ) from error
+            try:
+                validate_spoken_language(value, self.request.language)
+            except ValueError as error:
+                raise ClosingPresentationError(
+                    f"Narration plan {field_name} must be translated into "
+                    f"{self.request.language_name}"
+                ) from error
             if self.request.language != "vi" and len(
                 re.findall(r"[ăđơưĂĐƠƯạấầẩẫậắằẳẵặẹếềểễệịọốồổỗộớờởỡợụứừửữựỳỷỹỵ]", value)
             ) >= 2:
-                raise ValueError(
+                raise ClosingPresentationError(
                     f"Narration plan {field_name} must be translated into "
                     f"{self.request.language_name}"
                 )
@@ -1507,6 +1531,34 @@ class NarrationPrompt(PromptTask[NarrationPlan]):
             segment_duration=distribution.segment_duration,
             sentence_target=distribution.sentence_target,
         )
+
+    def repair_with_provider(
+        self,
+        result: NarrationPlan,
+        error: ValueError,
+        provider: LLMProvider,
+    ) -> tuple[NarrationPlan, dict] | None:
+        if not isinstance(error, ClosingPresentationError):
+            return None
+        prompt = render_prompt(
+            "localized_presentation.txt",
+            language_name=self.request.language_name,
+            language=self.request.language,
+            locale=self.request.locale,
+            final_title=self.request.source_metadata.final_title,
+            call_to_action=self.request.source_metadata.call_to_action,
+        )
+        localized, usage = provider.generate(
+            prompt,
+            LocalizedPresentation,
+            thinking="LOW",
+            label="localized_presentation_repair",
+        )
+        repaired = result.model_copy(update={
+            "closing_title": localized.closing_title,
+            "closing_call_to_action": localized.closing_call_to_action,
+        })
+        return repaired, usage
 
 
 class VisualPlanPrompt(PromptTask[VisualPlan]):

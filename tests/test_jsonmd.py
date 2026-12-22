@@ -2,9 +2,11 @@ import json
 import random
 from importlib import resources
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from jsonschema.validators import Draft202012Validator
+from pydantic import ValidationError
 
 from jobmd import MetadataFileConverter, from_markdown, to_markdown
 from leo_video_pipeline.cli import CliApplication
@@ -15,8 +17,14 @@ from leo_video_pipeline.config import (
     LANGUAGE_ALIASES,
     LANGUAGES,
     TTS_PROVIDER_NAMES,
+    Settings,
 )
 from leo_video_pipeline.jobs import PipelineRequest
+from leo_video_pipeline.schema.metadata_schema import (
+    GeneratedMetadata,
+    GeneratedMetadataFiles,
+    generate_metadata_files,
+)
 
 BASE = {"author": "Trieu", "final_title": "A title", "call_to_action": "Go",
         "input_dir": ".", "topic": "Agentic city"}
@@ -222,3 +230,139 @@ def test_runnable_sample_metadata_satisfies_job_schema(path):
 
     Draft202012Validator(schema).validate(values)
     PipelineRequest.resolve(path)
+
+
+def test_generate_metadata_files_writes_schema_valid_markdown_and_json(tmp_path):
+    base = PipelineRequest.resolve().model_dump(mode="json")
+    generated = GeneratedMetadata.model_validate({
+        **base,
+        "input_dir": ".",
+        "topic": "Original topic",
+        "final_title": "Generated title",
+        "call_to_action": "Learn more",
+        "language": "en",
+    })
+    seen = {}
+
+    class FakeLlm:
+        def generate(self, prompt, schema, **kwargs):
+            seen.update({
+                "prompt": prompt,
+                "schema": schema,
+                "label": kwargs["label"],
+            })
+            return generated, {}
+
+    result = generate_metadata_files(
+        "  What is AI?  ",
+        tmp_path / "input7",
+        language="vn",
+        overrides={"content_type": "learning"},
+        llm=FakeLlm(),
+    )
+
+    assert seen["schema"] is GeneratedMetadata
+    assert seen["label"] == "metadata_creation"
+    assert "What is AI?" in seen["prompt"]
+    assert "Return only the" in seen["prompt"]
+    assert "REQUIRED OVERRIDES are higher priority" not in seen["prompt"]
+    assert "Preserve REQUIRED OVERRIDES exactly" in seen["prompt"]
+    assert "Vietnamese (vi, vi-VN)" in seen["prompt"]
+    assert '"total_generated_images"' in seen["prompt"]
+    assert "OBJECTIVE" in seen["prompt"]
+    assert result.markdown == tmp_path / "input7/video-metadata.md"
+    assert result.source_metadata == tmp_path / "input7/source-metadata.json"
+    assert result.metadata.topic == "What is AI?"
+    assert result.metadata.language == "vi"
+    payload = json.loads(result.source_metadata.read_text(encoding="utf-8"))
+    assert payload["input_dir"] == "."
+    assert payload["content_type"] == "learning"
+    Draft202012Validator(load_job_schema()).validate(payload)
+    assert from_markdown(result.markdown.read_text(encoding="utf-8")) == payload
+
+
+def test_generate_metadata_files_builds_provider_from_settings(monkeypatch, tmp_path):
+    base = PipelineRequest.resolve().model_dump(mode="json")
+    generated = GeneratedMetadata.model_validate({
+        **base,
+        "input_dir": ".",
+        "topic": "Provider test",
+    })
+    settings = Settings(ai_provider="openai", narration_thinking_level="HIGH")
+    seen = {}
+
+    class FakeLlm:
+        def generate(self, prompt, schema, **kwargs):
+            seen["thinking"] = kwargs["thinking"]
+            return generated, {}
+
+    def create_llm(configured):
+        seen["settings"] = configured
+        return FakeLlm()
+
+    monkeypatch.setattr(
+        "leo_video_pipeline.schema.metadata_schema.create_llm",
+        create_llm,
+    )
+
+    generate_metadata_files(
+        "Provider test",
+        tmp_path,
+        language="en",
+        settings=settings,
+    )
+
+    assert seen["settings"] is settings
+    assert seen["thinking"] == "HIGH"
+
+
+def test_generate_metadata_files_validates_overrides_before_writing(tmp_path):
+    base = PipelineRequest.resolve().model_dump(mode="json")
+    generated = GeneratedMetadata.model_validate({
+        **base,
+        "input_dir": ".",
+        "topic": "Invalid override",
+    })
+    target = tmp_path / "input7"
+    llm = SimpleNamespace(generate=lambda *_args, **_kwargs: (generated, {}))
+
+    with pytest.raises(ValidationError):
+        generate_metadata_files(
+            "Invalid override",
+            target,
+            overrides={"total_generated_images": 0},
+            llm=llm,
+        )
+
+    assert not (target / "video-metadata.md").exists()
+    assert not (target / "source-metadata.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("topic", "language", "message"),
+    [
+        (" ", "en", "topic must not be empty"),
+        ("Topic", "xx", "Unsupported language"),
+    ],
+)
+def test_generate_metadata_files_rejects_invalid_request(
+    tmp_path,
+    topic,
+    language,
+    message,
+):
+    with pytest.raises(ValueError, match=message):
+        generate_metadata_files(
+            topic,
+            tmp_path,
+            language=language,
+            llm=SimpleNamespace(generate=lambda *_args, **_kwargs: None),
+        )
+
+
+def test_public_api_exposes_metadata_generation():
+    import leo_video_creator
+
+    assert leo_video_creator.GeneratedMetadata is GeneratedMetadata
+    assert leo_video_creator.GeneratedMetadataFiles is GeneratedMetadataFiles
+    assert leo_video_creator.generate_metadata_files is generate_metadata_files

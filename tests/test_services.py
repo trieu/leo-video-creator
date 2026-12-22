@@ -14,6 +14,7 @@ from leo_video_pipeline.models import ContentResult, NarrationPlan, VisionResult
 from leo_video_pipeline.prompts import (
     ContentPrompt,
     ContentVerificationPrompt,
+    LocalizedPresentation,
     NarrationPrompt,
     PromptRunner,
     PromptStrategy,
@@ -234,6 +235,60 @@ def test_narration_rejects_untranslated_closing_metadata(request_factory):
 
     with pytest.raises(ValueError, match="must be translated into English"):
         task.validate(plan)
+
+
+def test_narration_repairs_untranslated_closing_metadata(request_factory):
+    table = responses()
+    plan = table[NarrationPlan].model_copy(
+        deep=True,
+        update={
+            "title": "Tại sao thành phố cần tác nhân AI?",
+            "language": "vi",
+            "closing_title": "LEO Video Creator",
+            "closing_call_to_action": "Learn more about the topic.",
+        },
+    )
+    for segment in plan.segments:
+        segment.narration = "Nội dung này giải thích cách tác nhân AI hỗ trợ thành phố."
+    localized = LocalizedPresentation(
+        closing_title="LEO Video Creator dành cho thành phố",
+        closing_call_to_action="Tìm hiểu thêm về chủ đề này.",
+    )
+    table[NarrationPlan] = [plan, plan]
+    table[LocalizedPresentation] = localized
+    llm, usage = FakeLLM(table), []
+    task = NarrationPrompt(
+        request_factory(language="vi"),
+        Settings(),
+        table[ContentResult],
+        table[VisionResult],
+    )
+
+    repaired = PromptRunner(llm, usage).run(task)
+
+    assert repaired.closing_title == localized.closing_title
+    assert repaired.closing_call_to_action == localized.closing_call_to_action
+    assert llm.requests[-1].schema is LocalizedPresentation
+    assert llm.requests[-1].label == "localized_presentation_repair"
+    assert llm.requests[-1].thinking == "LOW"
+    assert "Translate the two closing-card values" in llm.prompts[-1]
+    assert len(llm.prompts) == 2
+    assert len(usage) == 2
+
+
+def test_narration_does_not_repair_unrelated_validation_errors(request_factory):
+    task = NarrationPrompt(
+        request_factory(),
+        Settings(),
+        responses()[ContentResult],
+        responses()[VisionResult],
+    )
+
+    assert task.repair_with_provider(
+        responses()[NarrationPlan],
+        ValueError("Narration segment 1: source-language sentence"),
+        FakeLLM(),
+    ) is None
 
 
 @pytest.mark.parametrize(
@@ -603,6 +658,8 @@ def test_narration_normalizes_equivalent_language_identifiers(
 ):
     request = request_factory(content_type="learning", language="vi")
     plan = responses()[NarrationPlan].model_copy(deep=True, update={"language": language})
+    plan.closing_title = "LEO Video Creator dành cho thành phố"
+    plan.closing_call_to_action = "Tìm hiểu thêm về chủ đề này."
     for segment in plan.segments:
         segment.narration = "Nội dung được viết hoàn toàn bằng tiếng Việt."
 
@@ -615,6 +672,8 @@ def test_narration_normalizes_digits_for_language_safe_speech(request_factory):
     request = request_factory(language="vi")
     plan = responses()[NarrationPlan].model_copy(deep=True)
     plan.language = "vi"
+    plan.closing_title = "LEO Video Creator dành cho thành phố"
+    plan.closing_call_to_action = "Tìm hiểu thêm về chủ đề này."
     for segment in plan.segments:
         segment.narration = "Nội dung được viết hoàn toàn bằng tiếng Việt."
     plan.segments[0].narration = "Số lượng tăng 100 phần trăm."
@@ -647,6 +706,8 @@ def test_narration_prompt_treats_english_ocr_as_evidence_only(request_factory):
 def test_narration_accepts_digit_based_output_after_normalization(request_factory):
     request = request_factory(language="vi")
     plan = responses()[NarrationPlan].model_copy(deep=True, update={"language": "vi"})
+    plan.closing_title = "LEO Video Creator dành cho thành phố"
+    plan.closing_call_to_action = "Tìm hiểu thêm về chủ đề này."
     for segment in plan.segments:
         segment.narration = "Nội dung được viết hoàn toàn bằng tiếng Việt."
     plan.segments[0].narration = "Mức tăng là 100 phần trăm."

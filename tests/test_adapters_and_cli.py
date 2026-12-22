@@ -363,6 +363,123 @@ def test_cli_accepts_positive_total_generated_images(tmp_path):
     assert resolved.total_generated_images == 3
 
 
+def test_cli_generates_metadata_then_runs_from_generated_json(monkeypatch, tmp_path):
+    from leo_video_pipeline.cli import CliApplication
+    from leo_video_pipeline.core_api import VideoJobResult
+    from leo_video_pipeline.schema.metadata_schema import GeneratedMetadataFiles
+
+    input_dir = tmp_path / "input7"
+    input_dir.mkdir()
+    source_path = input_dir / "source-metadata.json"
+    markdown_path = input_dir / "video-metadata.md"
+    source_path.write_text(json.dumps({
+        "author": "Trieu",
+        "final_title": "AI explained",
+        "call_to_action": "Keep learning",
+        "input_dir": ".",
+        "topic": "What is AI",
+        "language": "vi",
+    }))
+    generated = GeneratedMetadataFiles(
+        markdown_path,
+        source_path,
+        SimpleNamespace(),
+    )
+    seen = {}
+
+    def generate(topic, directory, **kwargs):
+        seen["generation"] = (topic, directory, kwargs)
+        return generated
+
+    monkeypatch.setattr(
+        "leo_video_pipeline.schema.metadata_schema.generate_metadata_files",
+        generate,
+    )
+    service = SimpleNamespace(settings=Settings(), store=SimpleNamespace())
+
+    class ServiceContext:
+        def __enter__(self):
+            return service
+
+        def __exit__(self, *_args):
+            return None
+
+    result = VideoJobResult(
+        job_id="vid-generated",
+        video="artifact/video.mp4",
+        voiceover="artifact/voice.mp3",
+        segments=1,
+        duration=1.0,
+        av_delta_seconds=0.0,
+    )
+    def execute(_creator, args, _settings):
+        seen["request_config"] = args.request_config
+        return "vid-generated", result
+
+    monkeypatch.setattr("leo_video_pipeline.cli.open_service", lambda: ServiceContext())
+    monkeypatch.setattr(
+        "leo_video_pipeline.cli.CliApplication._execute",
+        staticmethod(execute),
+    )
+    monkeypatch.setattr("leo_video_pipeline.cli.VideoCreator", lambda _: SimpleNamespace())
+    monkeypatch.setattr("leo_video_pipeline.cli.atomic_deliver", lambda *_args: None)
+    monkeypatch.setattr(
+        "leo_video_pipeline.cli.validate_delivery_paths",
+        lambda _args: (tmp_path / "video.mp4", tmp_path / "voice.mp3"),
+    )
+
+    payload = CliApplication().run([
+        "--generate-metadata",
+        "What is AI",
+        "--language",
+        "vi",
+        "--input-dir",
+        str(input_dir),
+        "--author",
+        "Custom Author",
+        "--provider",
+        "openai",
+        "--output",
+        "result/video.mp4",
+        "--sqlite-path",
+        ".state/jobs.sqlite3",
+        "--music",
+        "theme.mp3",
+    ])
+
+    assert seen["generation"][0] == "What is AI"
+    assert seen["generation"][2]["settings"].ai_provider == "openai"
+    overrides = seen["generation"][2]["overrides"]
+    assert overrides["author"] == "Custom Author"
+    assert Path(overrides["output"]).is_absolute()
+    assert Path(overrides["sqlite_path"]).is_absolute()
+    assert Path(overrides["background_music"]).is_absolute()
+    assert seen["request_config"].source_metadata.final_title == "AI explained"
+    assert seen["request_config"].topic == "What is AI"
+    assert payload["job_id"] == "vid-generated"
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (["--generate-metadata", "Topic"], "--input-dir is required"),
+        (
+            ["--generate-metadata", "Topic", "--topic", "Duplicate", "--input-dir", "."],
+            "instead of --topic",
+        ),
+        (
+            ["--generate-metadata", "Topic", "--source-metadata", "source.json", "--input-dir", "."],
+            "cannot be combined with --source-metadata",
+        ),
+    ],
+)
+def test_cli_rejects_incomplete_generate_metadata_requests(argv, message, capsys):
+    with pytest.raises(SystemExit):
+        CliApplication().run(argv)
+
+    assert message in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("count", ["0", "-1", "two"])
 def test_cli_rejects_invalid_total_generated_images(tmp_path, count):
     with pytest.raises(SystemExit):
