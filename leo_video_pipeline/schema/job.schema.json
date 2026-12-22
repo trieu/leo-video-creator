@@ -60,6 +60,11 @@
       "enum": ["vi", "en", "ja", "ko", "zh", "fr", "de", "es", "th", "id", "vn"],
       "default": "vi"
     },
+    "total_generated_images": {
+      "type": "integer",
+      "minimum": 1,
+      "default": 1
+    },
     "voice": { "type": ["string", "null"], "default": null },
     "provider": {
       "type": ["string", "null"],

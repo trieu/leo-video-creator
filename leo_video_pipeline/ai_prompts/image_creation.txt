@@ -2,10 +2,19 @@ Create one premium, photorealistic editorial image that visually explains this v
 
 $topic
 
+Content strategy: $content_type
+Editorial purpose: $content_purpose
+Audience language: $language_name ($language)
+
+This is image $image_number of $total_images for the same video. Treat the set as a coherent
+visual series: give each image a distinct, complementary perspective while preserving one
+consistent visual identity.
+
 Design for a vertical 3:4 short-form video. Use a strong central subject, cinematic lighting,
 clear depth, accurate real-world details, and a modern documentary look. The image must be
 self-explanatory at a glance and remain legible after a subtle mobile crop.
 
 Do not include captions, subtitles, labels, logos, watermarks, UI panels, diagrams, or any
 visible text. Do not invent facts, statistics, named locations, branded products, or specific
-people. Avoid collages, split screens, disembodied elements, and surreal exaggerations.
+people. Use culturally appropriate visual context for the stated audience language without
+stereotyping. Avoid collages, split screens, disembodied elements, and surreal exaggerations.

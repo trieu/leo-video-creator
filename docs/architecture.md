@@ -748,11 +748,13 @@ stage verifies them against the `JobSpec` hashes and fails if they do not match;
 same request restores the exact bytes before job creation/reuse.
 
 The local CLI has one pre-submission exception for an entirely image-free input directory: it
-renders the packaged image-creation prompt from the request topic and writes
-`generated-topic.png` into that directory. Provider output is normalized to an exact 3:4 ratio.
-Once generated, the PNG is read as a normal input, hashed, persisted in the job artifact store, and
-subject to the same immutable-input and receipt rules as every other source image. Python/API
-uploads do not trigger this directory-side effect.
+renders the packaged image-creation prompt from the request topic, content purpose, and audience
+language. It writes the requested `total_generated_images` count (default one) into that directory,
+using `generated-topic.png` for a single image or numbered `generated-topic-N.png` files for a
+series. Provider output is normalized to an exact 3:4 ratio. Once generated, each PNG is read as a
+normal input, hashed, persisted in the job artifact store, and subject to the same immutable-input
+and receipt rules as every other source image. Python/API uploads do not trigger this
+directory-side effect.
 
 ### Backend behavior
 

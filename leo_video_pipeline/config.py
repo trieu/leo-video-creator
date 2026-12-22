@@ -9,6 +9,7 @@ from typing import Literal, get_args
 
 SUPPORTED_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff", ".avif"})
 THINKING_LEVELS = ("LOW", "MEDIUM", "HIGH")
+DEFAULT_TOTAL_GENERATED_IMAGES = 1
 
 LANGUAGES = {
     "vi": ("Vietnamese", "vi-VN"), "en": ("English", "en-US"), "ja": ("Japanese", "ja-JP"),

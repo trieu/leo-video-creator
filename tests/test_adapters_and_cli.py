@@ -351,6 +351,28 @@ def test_cli_accepts_content_and_distribution_strategies(tmp_path):
     assert fields["summary_enabled"] is True
 
 
+def test_cli_accepts_positive_total_generated_images(tmp_path):
+    args = build_parser().parse_args([
+        "--input-dir", str(tmp_path),
+        "--topic", "A visual series",
+        "--total-generated-images", "3",
+    ])
+
+    resolved = resolve_request(args)
+
+    assert resolved.total_generated_images == 3
+
+
+@pytest.mark.parametrize("count", ["0", "-1", "two"])
+def test_cli_rejects_invalid_total_generated_images(tmp_path, count):
+    with pytest.raises(SystemExit):
+        build_parser().parse_args([
+            "--input-dir", str(tmp_path),
+            "--topic", "A visual series",
+            "--total-generated-images", count,
+        ])
+
+
 def test_cli_can_disable_summary_section(tmp_path):
     (tmp_path / "a.png").write_bytes(b"png")
     args = build_parser().parse_args([

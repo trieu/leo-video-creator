@@ -192,10 +192,14 @@ overrides follows `.env`; `--provider` and `--tts-provider` still override it pe
 
 ### Automatic topic image
 
-When a CLI `--input-dir` contains no supported images, LEO uses the request `topic` to generate one
-text-free `generated-topic.png` before the job is submitted. The image is cropped to an exact 3:4
-aspect ratio and then follows the same hashing, vision-analysis, narration, and rendering path as a
-user-supplied image. Existing supported images are never replaced.
+When a CLI `--input-dir` contains no supported images, LEO uses the request `topic`,
+`content_type`, and `language` to generate text-free topic images before the job is submitted.
+Set `total_generated_images` in `source-metadata.json` to request a positive number of images; it
+defaults to one when omitted. It can also be overridden with `--total-generated-images COUNT`.
+One image is saved as `generated-topic.png`; a multi-image request
+uses `generated-topic-1.png`, `generated-topic-2.png`, and so on. Images are cropped to an exact
+3:4 aspect ratio and then follow the same hashing, vision-analysis, narration, and rendering path
+as user-supplied images. Existing supported images are never replaced.
 
 Image generation uses `AI_PROVIDER` by default. Select a separate provider with `IMAGE_PROVIDER`
 and configure the corresponding model:
@@ -452,10 +456,10 @@ Install or upgrade to the latest published release:
 python -m pip install --upgrade leo-video-creator
 ```
 
-The repository package version is currently `0.2.11`. Pin it for a reproducible deployment:
+The repository package version is currently `0.2.12`. Pin it for a reproducible deployment:
 
 ```bash
-python -m pip install "leo-video-creator==0.2.11"
+python -m pip install "leo-video-creator==0.2.12"
 ```
 
 Load environment configuration and create a request from a local directory:

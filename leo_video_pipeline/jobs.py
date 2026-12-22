@@ -12,9 +12,10 @@ from pathlib import Path
 from typing import Literal
 
 from dotenv import dotenv_values
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, field_validator
 
 from .config import (
+    DEFAULT_TOTAL_GENERATED_IMAGES,
     LANGUAGES,
     PROFILES,
     AIProviderName,
@@ -203,6 +204,11 @@ class PipelineRequest(SourceMetadata):
     distribution_type: DistributionType = "long_form"
     summary_enabled: StrictBool = True
     language: StrictStr = "vi"
+    total_generated_images: StrictInt = Field(
+        default=DEFAULT_TOTAL_GENERATED_IMAGES,
+        ge=1,
+        description="Number of topic images to generate when the input directory is empty.",
+    )
     voice: StrictStr | None = None
     provider: AIProviderName | None = None
     tts_provider: TTSProviderName | None = None

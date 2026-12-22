@@ -7,6 +7,7 @@
   "background_music": "../../sounds/bensound-sunray.mp3",
 
   "input_dir": ".",
+  "total_generated_images": 2,
 
   "topic": "What is an AI Agent for Smart City? Explore how autonomous AI agents transform traditional smart cities into intelligent, adaptive urban ecosystems. Discover how AI agents use real-time data, reasoning, tools, and coordination to manage traffic, energy, public services, environmental monitoring, and urban infrastructure. Understand the evolution from connected devices and centralized dashboards to agentic systems that can perceive situations, make decisions, coordinate actions, and continuously improve city operations.",
 

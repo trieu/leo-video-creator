@@ -21,6 +21,16 @@ from .jobs import DEFAULT_SOURCE_METADATA, PipelineRequest
 from .runtime import open_service
 
 
+def _positive_image_count(value: str) -> int:
+    try:
+        count = int(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("must be an integer") from error
+    if count < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
+    return count
+
+
 def build_parser() -> argparse.ArgumentParser:
     try:
         package_version = version("leo-video-creator")
@@ -89,6 +99,12 @@ def build_parser() -> argparse.ArgumentParser:
     strategy.add_argument("--language", choices=[*LANGUAGES, *LANGUAGE_ALIASES],
                        type=normalize_language, metavar="CODE",
                        help="narration, summary, subtitle, scene, and closing-card language; vn normalizes to vi")
+    strategy.add_argument(
+        "--total-generated-images",
+        type=_positive_image_count,
+        metavar="COUNT",
+        help="number of topic images to generate when the input directory is empty",
+    )
     strategy.add_argument("--voice", metavar="NAME", help="provider-compatible TTS voice override")
 
     providers = p.add_argument_group("provider overrides")
@@ -164,6 +180,8 @@ def resolve_request(args: argparse.Namespace) -> argparse.Namespace:
         cli_overrides["summary_enabled"] = resolved.summary_enabled
     if resolved.language is not None:
         cli_overrides["language"] = normalize_language(resolved.language)
+    if resolved.total_generated_images is not None:
+        cli_overrides["total_generated_images"] = resolved.total_generated_images
     if resolved.music is not None:
         cli_overrides["background_music"] = cli_path(resolved.music)
     if resolved.overwrite is not None:
@@ -182,6 +200,7 @@ def resolve_request(args: argparse.Namespace) -> argparse.Namespace:
     resolved.distribution_type = request.distribution_type
     resolved.summary_enabled = request.summary_enabled
     resolved.language = request.language
+    resolved.total_generated_images = request.total_generated_images
     resolved.voice = request.voice
     resolved.music = Path(request.background_music) if request.background_music else None
     resolved.provider = request.provider
@@ -202,7 +221,14 @@ def request_from_pipeline(
     if not request.topic:
         raise ValueError("topic is required when creating a video")
     if settings is not None:
-        ensure_topic_image(request.input_dir, request.topic, settings)
+        ensure_topic_image(
+            request.input_dir,
+            request.topic,
+            settings,
+            content_type=request.content_type,
+            language=request.language,
+            total_generated_images=request.total_generated_images,
+        )
     revision = request.revision
     if request.overwrite:
         revision = f"overwrite-{uuid.uuid4().hex}"

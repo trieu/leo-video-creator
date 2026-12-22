@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import logging
+import re
 import uuid
 from pathlib import Path
 
@@ -15,7 +16,15 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from .ai.base import with_retry
 from .ai.google import _ensure_adc, _require_project
 from .ai_prompts import render_prompt
-from .config import SUPPORTED_EXTENSIONS, Settings
+from .config import (
+    DEFAULT_TOTAL_GENERATED_IMAGES,
+    LANGUAGES,
+    PROFILES,
+    SUPPORTED_EXTENSIONS,
+    ContentType,
+    Settings,
+    normalize_language,
+)
 
 log = logging.getLogger(__name__)
 GENERATED_IMAGE_NAME = "generated-topic.png"
@@ -23,6 +32,7 @@ GENERATED_IMAGE_METADATA_NAME = "generated-topic.metadata.json"
 IMAGE_ASPECT_RATIO = "3:4"
 OPENAI_IMAGE_SIZE = "1024x1536"
 _RATIO_WIDTH, _RATIO_HEIGHT = (int(value) for value in IMAGE_ASPECT_RATIO.split(":"))
+_MANAGED_IMAGE_NAME = re.compile(r"generated-topic(?:-\d+)?\.png")
 
 
 def _source_images(input_dir: Path) -> list[Path]:
@@ -162,7 +172,7 @@ def _save_image(data: bytes, target: Path) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def _fingerprint(prompt: str, settings: Settings) -> str:
+def _fingerprint(prompts: tuple[str, ...], settings: Settings) -> str:
     provider = settings.image_provider or settings.ai_provider
     model = {
         "google": settings.gemini_image_model_id,
@@ -172,7 +182,7 @@ def _fingerprint(prompt: str, settings: Settings) -> str:
     identity = {
         "aspect_ratio": IMAGE_ASPECT_RATIO,
         "model": model,
-        "prompt": prompt,
+        "prompts": prompts,
         "provider": provider,
     }
     encoded = json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()
@@ -191,7 +201,12 @@ def _write_metadata(path: Path, fingerprint: str) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def _managed_image_is_current(image: Path, metadata: Path, fingerprint: str) -> bool:
+def _managed_images_are_current(
+    images: list[Path],
+    targets: tuple[Path, ...],
+    metadata: Path,
+    fingerprint: str,
+) -> bool:
     if not metadata.is_file():
         return True
     try:
@@ -201,29 +216,94 @@ def _managed_image_is_current(image: Path, metadata: Path, fingerprint: str) -> 
     recorded = payload.get("fingerprint") if isinstance(payload, dict) else None
     if not isinstance(recorded, str):
         raise ValueError(f"Invalid generated image metadata: {metadata}")
-    return recorded == fingerprint and image.is_file()
+    return recorded == fingerprint and set(images) == set(targets)
 
 
-def ensure_topic_image(input_dir: Path, topic: str, settings: Settings) -> Path | None:
-    """Generate and save one PNG only when ``input_dir`` contains no images."""
+def _generated_image_targets(directory: Path, total: int) -> tuple[Path, ...]:
+    if isinstance(total, bool) or not isinstance(total, int) or total < 1:
+        raise ValueError("total_generated_images must be an integer of at least 1")
+    if total == 1:
+        return (directory / GENERATED_IMAGE_NAME,)
+    return tuple(
+        directory / f"generated-topic-{index}.png"
+        for index in range(1, total + 1)
+    )
+
+
+def _topic_image_prompts(
+    topic: str,
+    content_type: ContentType,
+    language: str,
+    total_generated_images: int,
+) -> tuple[str, ...]:
+    if content_type not in PROFILES:
+        raise ValueError(f"Unsupported content type: {content_type}")
+    normalized_language = normalize_language(language)
+    if normalized_language not in LANGUAGES:
+        raise ValueError(f"Unsupported language: {language}")
+
+    profile = PROFILES[content_type]
+    language_name, _locale = LANGUAGES[normalized_language]
+    return tuple(
+        render_prompt(
+            "image_creation.txt",
+            topic=topic,
+            content_type=content_type,
+            content_purpose=profile.goal,
+            language=normalized_language,
+            language_name=language_name,
+            image_number=index,
+            total_images=total_generated_images,
+        )
+        for index in range(1, total_generated_images + 1)
+    )
+
+
+def _remove_stale_generated_images(existing: list[Path], targets: tuple[Path, ...]) -> None:
+    for stale in existing:
+        if stale not in targets:
+            stale.unlink()
+
+
+def ensure_topic_image(
+    input_dir: Path,
+    topic: str,
+    settings: Settings,
+    *,
+    content_type: ContentType = "learning",
+    language: str = "vi",
+    total_generated_images: int = DEFAULT_TOTAL_GENERATED_IMAGES,
+) -> Path | None:
+    """Generate topic PNGs only when ``input_dir`` contains no source images."""
     directory = Path(input_dir).expanduser().resolve()
     existing = _source_images(directory)
     normalized_topic = topic.strip()
     if not normalized_topic:
         raise ValueError("topic must not be empty")
-
-    prompt = render_prompt("image_creation.txt", topic=normalized_topic)
-    target = directory / GENERATED_IMAGE_NAME
+    targets = _generated_image_targets(directory, total_generated_images)
+    prompts = _topic_image_prompts(
+        normalized_topic,
+        content_type,
+        language,
+        total_generated_images,
+    )
     metadata = directory / GENERATED_IMAGE_METADATA_NAME
-    fingerprint = _fingerprint(prompt, settings)
+    fingerprint = _fingerprint(prompts, settings)
     if existing:
-        if len(existing) != 1 or existing[0] != target:
+        if not all(_MANAGED_IMAGE_NAME.fullmatch(path.name) for path in existing):
             return None
-        if _managed_image_is_current(target, metadata, fingerprint):
+        if _managed_images_are_current(existing, targets, metadata, fingerprint):
             return None
-        log.info("Generated topic image is stale; regenerating %s", target.name)
+        log.info("Generated topic images are stale; regenerating %d image(s)", len(targets))
     else:
-        log.info("No source images found in %s; generating %s", directory, target.name)
-    _save_image(generate_topic_image(prompt, settings), target)
+        log.info(
+            "No source images found in %s; generating %d image(s)",
+            directory,
+            total_generated_images,
+        )
+    generated = tuple(generate_topic_image(prompt, settings) for prompt in prompts)
+    for data, target in zip(generated, targets):
+        _save_image(data, target)
+    _remove_stale_generated_images(existing, targets)
     _write_metadata(metadata, fingerprint)
-    return target
+    return targets[0]
