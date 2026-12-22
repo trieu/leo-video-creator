@@ -417,10 +417,12 @@ def test_render_scenes_regenerates_corrupt_closing_metadata(
 
     renderer.return_value.render_closing.side_effect = render_closing
     monkeypatch.setattr(pipeline_module, "SceneRenderer", renderer)
-    ffmpeg.map_concurrent.side_effect = lambda jobs, label: []
+    ffmpeg.map_concurrent.side_effect = lambda jobs, label: [job() for job in jobs]
 
     pipeline.render_scenes()
 
+    queued = ffmpeg.map_concurrent.call_args.args[0]
+    assert len(queued) == 1
     closing = pipeline.store.get_json(pipeline.key("render/closing.json"))
     assert "generated_at" in closing
     pipeline_module.SceneRenderer.return_value.render_closing.assert_called_once()

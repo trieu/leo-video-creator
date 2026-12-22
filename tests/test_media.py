@@ -109,9 +109,15 @@ def test_ffmpeg_run_applies_cpu_thread_limit(monkeypatch):
 class _TransitionFFmpeg:
     def __init__(self):
         self.command = None
+        self.probed = []
 
     def duration(self, path):
+        self.probed.append(path)
         return {"one.mp4": 1.0, "two.mp4": 0.5}[path.name]
+
+    def map_concurrent(self, jobs, label):
+        assert label == "probe scene durations"
+        return [job() for job in jobs]
 
     def run(self, command, **kwargs):
         self.command = command
@@ -129,6 +135,7 @@ def test_assembler_crossfades_without_shortening_scene_timeline(tmp_path):
         ffmpeg,
     ).assemble(scenes, subtitles, tmp_path / "voice.wav", 1.1, tmp_path / "video.mp4")
 
+    assert ffmpeg.probed == scenes
     graph = ffmpeg.command[ffmpeg.command.index("-filter_complex") + 1]
     assert "xfade=transition=fade:duration=0.300000:offset=0.700000" in graph
     assert "tpad=stop_mode=clone:stop=3" in graph

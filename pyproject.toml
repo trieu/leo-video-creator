@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "leo-video-creator"
-version = "0.2.12"
+version = "0.2.14"
 description = "LEO Video Creator: an audio-first, fact-grounded AI video creation pipeline"
 readme = "README.md"
 requires-python = ">=3.12,<=3.14"

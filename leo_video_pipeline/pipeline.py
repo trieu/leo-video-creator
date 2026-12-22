@@ -646,7 +646,6 @@ class VideoPipeline:
                     return key
 
                 render_jobs.append(render_scene)
-            self.ffmpeg.map_concurrent(render_jobs, f"{self.spec.job_id}: scene rendering")
             closing_index = len(narration.segments) + 1
             closing_meta_key = self.key(CLOSING_METADATA)
             closing_key = self.key(f"{RENDER_PREFIX}{closing_index:03d}.mp4")
@@ -672,13 +671,20 @@ class VideoPipeline:
                 log.info("%s: rendering closing scene %d with CTA", self.spec.job_id, closing_index)
                 spoken_frames = sum(segment.frame_count(s.fps) for segment in narration.segments)
                 closing_frames = max(1, round(narration.duration * s.fps) - spoken_frames)
-                closing = renderer.render_closing(
-                    closing_frames,
-                    generated_at,
-                    closing_index,
-                    work,
-                )
-                self.store.put_file(closing_key, closing)
+
+                def render_closing_scene(
+                    *,
+                    frames: int = closing_frames,
+                    timestamp: datetime = generated_at,
+                    index: int = closing_index,
+                    key: str = closing_key,
+                ) -> str:
+                    path = renderer.render_closing(frames, timestamp, index, work)
+                    self.store.put_file(key, path)
+                    return key
+
+                render_jobs.append(render_closing_scene)
+            self.ffmpeg.map_concurrent(render_jobs, f"{self.spec.job_id}: scene rendering")
         self.store.put_json(self.key(self.ARTIFACTS["render_scenes"]), {"scenes": keys})
 
     def assemble(self) -> None:

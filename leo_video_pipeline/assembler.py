@@ -79,7 +79,10 @@ class VideoAssembler:
         work_dir = subtitles.parent
         crossfade = s.scene_transition_seconds > 0 and len(scenes) > 1
         if crossfade:
-            scene_durations = [self.ffmpeg.duration(path) for path in scenes]
+            scene_durations = self.ffmpeg.map_concurrent(
+                [lambda path=path: self.ffmpeg.duration(path) for path in scenes],
+                "probe scene durations",
+            )
             args = [value for path in scenes for value in ("-i", str(path.resolve()))]
             args += ["-i", str(voice.resolve())]
             video_filter = self.transition_filter(scene_durations, subtitles)

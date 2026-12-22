@@ -519,11 +519,7 @@ Install or upgrade to the latest published release:
 python -m pip install --upgrade leo-video-creator
 ```
 
-The repository package version is currently `0.2.12`. Pin it for a reproducible deployment:
-
-```bash
-python -m pip install "leo-video-creator==0.2.12"
-```
+For a reproducible deployment, pin the desired published version in your dependency lock file.
 
 Load environment configuration and create a request from a local directory:
 
