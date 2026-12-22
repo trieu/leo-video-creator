@@ -105,6 +105,16 @@ def test_sample_notebooks_use_current_creator_lifecycle():
         assert "from leo_video_creator import VideoCreator" in source
         assert "with VideoCreator.open(" in source
         assert "creator.run(request, output=OUTPUT_PATH)" in source
+        assert "generate_metadata_from_url(" in source
+        assert '"total_generated_images": 3' in source
+        assert "total_generated_images=metadata.total_generated_images" in source
+        assert "generation_settings=settings" in source
+        assert "IMAGE_SOURCE_URL" in source
+        assert "COVER_IMAGE_PATH = URL_INPUT_DIR / \"cover.jpg\"" in source
+        assert source.index("timed_step(\"Download source image\")") < source.index(
+            "timed_step(\"Generate metadata from URL\")"
+        )
+        assert "--generate-metadata-from-url" not in source
         assert "open_creator" not in source
         assert "creator.submit(" not in source
         assert "creator.deliver(" not in source
