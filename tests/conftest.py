@@ -304,7 +304,11 @@ class Env:
     tag: str = ""
 
 
-@pytest.fixture(params=["memory", "sqlite", "postgres"])
+TEST_DATABASE_URL = os.getenv("TEST_DATABASE_URL")
+ENV_BACKENDS = ["memory", "sqlite"] + (["postgres"] if TEST_DATABASE_URL else [])
+
+
+@pytest.fixture(params=ENV_BACKENDS)
 def env(request, tmp_path, small_settings):
     llm, tts = FakeLLM(), FakeTTS(0.6)
     if request.param == "memory":
@@ -318,16 +322,15 @@ def env(request, tmp_path, small_settings):
         with sqlite_checkpointer(jobs.checkpoint_path) as saver:
             yield Env(jobs, LocalArtifactStore(tmp_path / "store"), saver, llm, tts, small_settings, "sqlite")
         return
-    url = os.getenv("TEST_DATABASE_URL")
-    if not url:
-        pytest.skip("set TEST_DATABASE_URL")
+    if TEST_DATABASE_URL is None:
+        raise RuntimeError("PostgreSQL tests require TEST_DATABASE_URL")
     from storage.postgres import PostgresJobStore, postgres_checkpointer
 
-    jobs = PostgresJobStore(url)
+    jobs = PostgresJobStore(TEST_DATABASE_URL)
     jobs.setup()
     tag = uuid.uuid4().hex
     store = LocalArtifactStore(tmp_path / tag)
-    with postgres_checkpointer(url) as saver:
+    with postgres_checkpointer(TEST_DATABASE_URL) as saver:
         yield Env(jobs, store, saver, llm, tts, small_settings, tag)
 
 

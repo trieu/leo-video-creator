@@ -599,14 +599,21 @@ pytest
 ruff check .
 ```
 
-Tests use fake AI providers and cover memory, SQLite, and PostgreSQL storage. PostgreSQL variants
-require `TEST_DATABASE_URL`. FFmpeg integration tests require FFmpeg with libass:
+Tests use fake AI providers and cover memory and SQLite storage by default. PostgreSQL variants are
+collected only when `TEST_DATABASE_URL` points to a disposable test database:
+
+```bash
+export TEST_DATABASE_URL=postgresql://postgres:password@localhost:5433/agent_video
+pytest
+```
+
+Unset `TEST_DATABASE_URL` to keep the normal local suite fast and exclude PostgreSQL cases. The test
+database may be modified or reset by the test suite; never point `TEST_DATABASE_URL` at a production
+database. FFmpeg integration tests require FFmpeg with libass:
 
 ```bash
 pytest -m "not integration"
 ```
-
-Use a disposable test database. Never point tests at a production database.
 
 ## Package build
 
