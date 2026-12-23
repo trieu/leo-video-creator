@@ -113,6 +113,12 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="URL",
         help="crawl a public web page, generate metadata from its main content, then create the video",
     )
+    metadata.add_argument(
+        "--script",
+        type=Path,
+        metavar="MARKDOWN",
+        help="create a video using narration and visuals authored in a video script",
+    )
     source.add_argument(
         "--source-metadata",
         type=Path,
@@ -254,7 +260,40 @@ def resolve_request(args: argparse.Namespace) -> argparse.Namespace:
     if resolved.overwrite is not None:
         cli_overrides["overwrite"] = resolved.overwrite
 
-    request = PipelineRequest.resolve(config_path, cli_overrides)
+    if resolved.script is not None:
+        from .schema.video_script_planning import VideoScriptPlanning
+
+        script_path = resolved.script.expanduser().resolve()
+        planning = VideoScriptPlanning.from_file(script_path)
+        request = PipelineRequest.resolve_values(planning.job, script_path.parent, cli_overrides)
+        request_fields = {
+            name: value
+            for name, value in cli_overrides.items()
+            if name
+            in {
+                "topic",
+                "keywords",
+                "source_notes",
+                "content_type",
+                "distribution_type",
+                "summary_enabled",
+                "language",
+                "voice",
+                "provider",
+                "tts_provider",
+                "revision",
+            }
+        }
+        if cli_overrides.get("overwrite"):
+            request_fields["revision"] = f"overwrite-{uuid.uuid4().hex}"
+        music_path = Path(cli_overrides["background_music"]) if "background_music" in cli_overrides else None
+        resolved.script_request = VideoJobRequest.from_script(
+            script_path,
+            music_path=music_path,
+            **request_fields,
+        )
+    else:
+        request = PipelineRequest.resolve(config_path, cli_overrides)
     resolved.request_config = request
     resolved.source_metadata_path = config_path
     resolved.source_metadata = request.source_metadata
@@ -320,7 +359,8 @@ def request_from_pipeline(
 def read_inputs(args: argparse.Namespace) -> dict:
     """Arguments for VideoService.submit."""
     args = resolve_request(args)
-    fields = request_from_pipeline(args.request_config).submission_fields()
+    request = getattr(args, "script_request", None) or request_from_pipeline(args.request_config)
+    fields = request.submission_fields()
     fields["request_config"] = args.request_config
     return fields
 
@@ -343,12 +383,19 @@ def validate_delivery_paths(args: argparse.Namespace) -> tuple[Path, Path]:
     }
     if getattr(args, "source_metadata_path", None):
         protected_files.add(args.source_metadata_path.resolve())
+    if getattr(args, "script", None):
+        protected_files.add(args.script.resolve())
     if getattr(args, "music", None):
         protected_files.add(args.music.resolve())
 
     protected_roots = []
     if getattr(args, "input_dir", None):
-        protected_roots.append(args.input_dir.resolve())
+        input_dir = args.input_dir.resolve()
+        if getattr(args, "script", None):
+            for image in getattr(args, "script_request", None).images:
+                protected_files.add((input_dir / image.name).resolve())
+        else:
+            protected_roots.append(input_dir)
 
     for target in (output, voiceover):
         if target in protected_files:
@@ -375,6 +422,19 @@ class CliApplication:
             parsed = self._generate_metadata(parsed)
         elif parsed.generate_metadata_from_url:
             parsed = self._generate_metadata_from_url(parsed)
+        if parsed.script and parsed.source_metadata:
+            self.parser.error("--script cannot be combined with --source-metadata")
+        if parsed.script and (
+            parsed.input_dir is not None
+            or parsed.topic is not None
+            or parsed.summary_enabled is True
+            or parsed.job_id is not None
+            or parsed.total_generated_images is not None
+        ):
+            self.parser.error(
+                "--script cannot be combined with --input-dir, --topic, --summary, "
+                "--job-id, or --total-generated-images"
+            )
 
         args = resolve_request(parsed)
         if (
@@ -524,7 +584,10 @@ class CliApplication:
                 else creator.execute(args.job_id)
             )
             return args.job_id, result
-        request = request_from_pipeline(args.request_config, settings)
+        request = getattr(args, "script_request", None) or request_from_pipeline(
+            args.request_config,
+            settings,
+        )
         if args.overwrite:
             logging.info("Overwrite requested: created a fresh job revision")
         result = (

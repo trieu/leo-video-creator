@@ -175,6 +175,23 @@ def test_from_directory_reports_missing_music(tmp_path):
         )
 
 
+def test_from_script_loads_authored_plans_and_relative_inputs():
+    source = Path(__file__).parents[1] / "sample/input9/video-script.md"
+
+    request = VideoJobRequest.from_script(source)
+
+    assert request.summary_enabled is False
+    assert request.authored_narration is not None
+    assert request.authored_visuals is not None
+    assert request.authored_narration.segments[0].narration.startswith("Kiến trúc nào")
+    assert [item.name for item in request.images] == []
+    fields = request.submission_fields()
+    assert fields["authored_narration"]["segments"][1]["section"] == "Self-Attention"
+    assert fields["authored_visuals"]["style"] == "authored_script"
+    assert fields["authored_visuals"]["scenes"][0]["image_index"] is None
+    assert fields["authored_narration"]["segments"][0]["source_image_index"] is None
+
+
 def test_request_rejects_duplicate_image_names():
     with pytest.raises(ValidationError, match="unique"):
         VideoJobRequest(

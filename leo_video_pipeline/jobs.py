@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Literal
 
 from dotenv import dotenv_values
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, field_validator, model_validator
 
 from .config import (
     DEFAULT_TOTAL_GENERATED_IMAGES,
@@ -26,6 +26,7 @@ from .config import (
     TTSProviderName,
     normalize_language,
 )
+from .models import NarrationPlan, VisualPlan
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SOURCE_METADATA = PROJECT_ROOT / "sample/input1/source-metadata.json"
@@ -235,18 +236,29 @@ class PipelineRequest(SourceMetadata):
 
     @classmethod
     def resolve(cls, config_path: Path | None = None, cli_overrides: dict | None = None) -> PipelineRequest:
-        cli_overrides = cli_overrides or {}
-        default_values = load_default_json_object()
         config_path = config_path.resolve() if config_path else None
         if config_path and config_path != DEFAULT_SOURCE_METADATA:
             config_values = load_json_object(config_path)
             base_dir = config_path.parent
         else:
-            config_values = default_values
+            config_values = load_default_json_object()
             base_dir = DEFAULT_SOURCE_METADATA.parent
 
+        return cls.resolve_values(config_values, base_dir, cli_overrides)
+
+    @classmethod
+    def resolve_values(
+        cls,
+        config_values: Mapping[str, object],
+        base_dir: Path,
+        cli_overrides: dict | None = None,
+    ) -> PipelineRequest:
+        """Resolve complete configuration values relative to an explicit base directory."""
+        cli_overrides = cli_overrides or {}
+        config_values = dict(config_values)
+        default_values = load_default_json_object()
         values = {**default_values, **config_values, **cli_overrides}
-        if config_path and config_path != DEFAULT_SOURCE_METADATA:
+        if config_values != default_values:
             for name in ("email", "website"):
                 if name not in config_values and name not in cli_overrides:
                     values[name] = None
@@ -262,7 +274,7 @@ class PipelineRequest(SourceMetadata):
             if not path.is_absolute():
                 if name in cli_keys:
                     origin = Path.cwd()
-                elif config_path and config_path != DEFAULT_SOURCE_METADATA and name not in config_values:
+                elif config_values != default_values and name not in config_values:
                     origin = DEFAULT_SOURCE_METADATA.parent
                 else:
                     origin = base_dir
@@ -317,9 +329,17 @@ class JobSpec(BaseModel):
     source_metadata: SourceMetadata = Field(default_factory=SourceMetadata.load)
     images: tuple[InputFile, ...] = ()
     music: InputFile | None = None
+    authored_narration: NarrationPlan | None = None
+    authored_visuals: VisualPlan | None = None
     generation: dict = {}  # settings frozen at submit time, so every worker renders the same video
     revision: str = ""  # set to force a new video from identical inputs
     pipeline_version: str = PIPELINE_VERSION
+
+    @model_validator(mode="after")
+    def authored_plans_are_paired(self) -> JobSpec:
+        if (self.authored_narration is None) != (self.authored_visuals is None):
+            raise ValueError("authored_narration and authored_visuals must be provided together")
+        return self
 
     @field_validator("topic")
     @classmethod

@@ -115,7 +115,10 @@ class VideoService:
 
     def pipeline(self, spec: JobSpec) -> VideoPipeline:
         settings = self.settings_for(spec)
-        llm, speech = self.providers(settings)
+        if spec.authored_narration is not None and self.providers is default_providers:
+            llm, speech = None, create_tts(settings)
+        else:
+            llm, speech = self.providers(settings)
         return VideoPipeline(spec, settings, llm, speech, self.store)
 
     def execute(self, job_id: str) -> dict:

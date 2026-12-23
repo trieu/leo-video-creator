@@ -23,6 +23,7 @@ from .config import (
 )
 from .delivery import DeliveryPaths, atomic_deliver
 from .jobs import SourceMetadata
+from .models import NarrationPlan, VisualPlan
 from .runtime import StorageBackend, open_service
 from .service import VideoService
 
@@ -129,6 +130,14 @@ class VideoJobRequest(BaseModel):
         default=None,
         description="Speech provider override. It may differ from the language and vision provider.",
     )
+    authored_narration: NarrationPlan | None = Field(
+        default=None,
+        description="Pre-authored narration used by requests loaded from Markdown scripts.",
+    )
+    authored_visuals: VisualPlan | None = Field(
+        default=None,
+        description="Pre-authored visual plan used by requests loaded from Markdown scripts.",
+    )
 
     @field_validator("images", mode="before")
     @classmethod
@@ -172,6 +181,8 @@ class VideoJobRequest(BaseModel):
             raise ValueError(
                 f"Unsupported image extensions: {', '.join(sorted(unsupported))}"
             )
+        if (self.authored_narration is None) != (self.authored_visuals is None):
+            raise ValueError("authored_narration and authored_visuals must be provided together")
         return self
 
     @classmethod
@@ -220,6 +231,51 @@ class VideoJobRequest(BaseModel):
             **fields,
         )
 
+    @classmethod
+    def from_script(
+        cls,
+        path: str | Path,
+        *,
+        music_path: str | Path | None = None,
+        **fields,
+    ) -> VideoJobRequest:
+        """Build a request whose narration and visuals come from a Markdown script."""
+        from .schema.video_script_planning import VideoScriptPlanning
+
+        source = Path(path).expanduser().resolve()
+        planning = VideoScriptPlanning.from_file(source)
+        input_dir = (source.parent / str(planning.job["input_dir"])).resolve()
+        script_fields = {
+            "topic": str(planning.job["topic"]),
+            "keywords": tuple(planning.job.get("keywords", ())),
+            "source_notes": str(planning.job.get("source_notes", "")),
+            "content_type": str(planning.job.get("content_type", "learning")),
+            "distribution_type": str(
+                planning.job.get("distribution_type", "long_form")
+            ),
+            "summary_enabled": False,
+            "language": str(planning.job.get("language", "vi")),
+            "voice": planning.job.get("voice"),
+            "revision": str(planning.job.get("revision", "")),
+            "provider": planning.job.get("provider"),
+            "tts_provider": planning.job.get("tts_provider"),
+        }
+        script_fields.update(fields)
+        script_fields["source_metadata"] = SourceMetadata.model_validate(planning.job)
+        script_fields["authored_narration"] = planning.narration_plan()
+        script_fields["authored_visuals"] = planning.visual_plan()
+
+        if music_path is None:
+            background_music = str(planning.job.get("background_music", ""))
+            if background_music:
+                music_path = source.parent / background_music
+        script_fields["music"] = cls._read_optional_input(music_path)
+        script_fields["images"] = tuple(
+            VideoInput(name=name, content=(input_dir / name).read_bytes())
+            for name in planning.image_names
+        )
+        return cls.model_validate(script_fields)
+
     @staticmethod
     def _read_optional_input(path: str | Path | None) -> VideoInput | None:
         if path is None:
@@ -234,7 +290,8 @@ class VideoJobRequest(BaseModel):
 
         Null provider overrides are omitted so environment-derived providers remain active.
         """
-        fields = self.model_dump(exclude={"images", "music"}, exclude_none=True)
+        fields = self.model_dump(exclude={"images", "music"})
+        fields = {name: value for name, value in fields.items() if value is not None}
         fields["source_metadata"] = self.source_metadata
         provider = fields.pop("provider", None)
         if provider is not None:

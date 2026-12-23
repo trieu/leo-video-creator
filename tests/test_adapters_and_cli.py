@@ -171,6 +171,56 @@ def test_cli_reads_inputs(tmp_path):
     assert "voice" not in fields
 
 
+def test_cli_script_builds_authored_request(monkeypatch, tmp_path):
+    from leo_video_pipeline.cli import CliApplication
+    from leo_video_pipeline.core_api import VideoJobResult
+
+    source = Path(__file__).parents[1] / "sample/input9/video-script.md"
+    result = VideoJobResult(
+        job_id="vid-script",
+        video="artifact/video.mp4",
+        voiceover="artifact/voice.mp3",
+        segments=3,
+        duration=18.0,
+        av_delta_seconds=0.0,
+    )
+    captured = {}
+
+    def execute(_self, creator, args, settings=None, **kwargs):
+        captured["request"] = args.script_request
+        captured["output"] = args.output
+        return result.job_id, result
+
+    class CreatorContext:
+        def __enter__(self):
+            return SimpleNamespace()
+
+        def __exit__(self, *args):
+            return None
+
+    monkeypatch.setattr(CliApplication, "_execute", execute)
+    monkeypatch.setattr(
+        "leo_video_pipeline.cli.Settings.from_env",
+        classmethod(lambda cls: Settings()),
+    )
+    monkeypatch.setattr(
+        "leo_video_pipeline.cli.VideoCreator.open",
+        lambda **kwargs: CreatorContext(),
+    )
+
+    payload = CliApplication().run([
+        "--script",
+        str(source),
+        "--output",
+        str(tmp_path / "script.mp4"),
+    ])
+
+    assert payload["job_id"] == "vid-script"
+    assert captured["request"].authored_narration is not None
+    assert captured["request"].authored_visuals is not None
+    assert captured["output"] == (tmp_path / "script.mp4").resolve()
+
+
 def test_cli_help_documents_public_workflow_and_optional_contact_fields():
     help_text = build_parser().format_help()
 
@@ -183,6 +233,7 @@ def test_cli_help_documents_public_workflow_and_optional_contact_fields():
     assert "--summary" in help_text
     assert "--no-summary" in help_text
     assert "--job-id" in help_text
+    assert "--script MARKDOWN" in help_text
     assert "--version" in help_text
 
 

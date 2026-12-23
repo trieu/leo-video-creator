@@ -486,6 +486,16 @@ Run the included example:
   --source-metadata sample/input1/source-metadata.json
 ```
 
+Create a video directly from an authored Markdown script:
+
+```bash
+leo-video-creator --script ./sample/input9/video-script.md
+```
+
+Script mode reuses every authored scene's narration, visual direction, caption, duration, motion,
+emphasis, and image assignment. It does not call the language-model planning stages; only speech
+and media rendering providers are used.
+
 Force a new deterministic revision after changing code, prompts, settings, or source inputs:
 
 ```bash
@@ -553,6 +563,21 @@ with VideoCreator.open() as creator:
     print(result.model_dump())
 ```
 
+For an authored Markdown script:
+
+```python
+from leo_video_creator import VideoCreator, VideoJobRequest
+
+request = VideoJobRequest.from_script("./sample/input9/video-script.md")
+
+with VideoCreator.open() as creator:
+    result = creator.run(request)
+    print(result.model_dump())
+```
+
+`from_script(...)` resolves the script's input directory relative to the Markdown file and preserves
+the authored narration and visual plans in the persisted job.
+
 `run(request, output=...)` is the API equivalent of the CLI's create-and-deliver workflow. It
 returns the same `VideoJobResult`, with `video` and `voiceover` replaced by the delivered paths.
 The functional `open_creator(...)` context manager remains available for applications that prefer
@@ -601,6 +626,7 @@ Common options:
 | Option | Purpose |
 |---|---|
 | `--source-metadata FILE` | Load metadata and request defaults |
+| `--script MARKDOWN` | Create a video from authored narration and visual scenes |
 | `--create-metadata-json MARKDOWN` | Create `source-metadata.json` beside the Markdown file |
 | `--create-metadata-html MARKDOWN` | Create `source-metadata.html` beside the Markdown file |
 | `--input-dir DIR` | Source image directory |

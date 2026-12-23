@@ -269,7 +269,7 @@ class VideoPipeline:
         self,
         spec: JobSpec,
         settings: Settings,
-        llm: LLMProvider,
+        llm: LLMProvider | None,
         speech: TTSProvider,
         store: ArtifactStore,
         ffmpeg: FFmpeg | None = None,
@@ -284,7 +284,7 @@ class VideoPipeline:
             cpu_limit=settings.render_cpu_threads,
         )
         self.ledger = ArtifactLedger(spec, store)
-        self.prompts = PromptExecutor(llm, self.ledger)
+        self.prompts = PromptExecutor(llm, self.ledger) if llm is not None else None
 
     def key(self, name: str) -> str:
         return self.ledger.key(name)
@@ -340,6 +340,12 @@ class VideoPipeline:
         log.info("%s: %s: artifact ready", self.spec.job_id, self.PHASE_LABELS.get(node, node))
 
     def analyze_images(self) -> None:
+        if self.spec.authored_narration is not None:
+            self._put_model(
+                "analyze_images",
+                VisionResult(image_facts=[], overall_visual_context=self.spec.topic),
+            )
+            return
         with self.workdir() as work:
             assets = self.images(work)
             if not assets:
@@ -376,10 +382,16 @@ class VideoPipeline:
             )
 
     def enrich_content(self) -> None:
+        if self.spec.authored_narration is not None:
+            self._put_model("enrich_content", self._authored_content())
+            return
         vision = self.load("analyze_images", VisionResult)
         self.ask("enrich_content", ContentPrompt(self.spec, self.settings, vision))
 
     def verify_content(self) -> None:
+        if self.spec.authored_narration is not None:
+            self._put_model("verify_content", self._authored_content())
+            return
         self.ask(
             "verify_content",
             ContentVerificationPrompt(
@@ -391,11 +403,23 @@ class VideoPipeline:
         )
 
     def write_narration(self) -> None:
+        if self.spec.authored_narration is not None:
+            self._put_model("write_narration", self.spec.authored_narration)
+            return
         content = self.load("verify_content", ContentResult)
         vision = self.load("analyze_images", VisionResult)
         self.ask("write_narration", NarrationPrompt(self.spec, self.settings, content, vision))
 
     def extract_takeaways(self) -> None:
+        if self.spec.authored_narration is not None:
+            self._put_model(
+                "extract_takeaways",
+                KeyTakeawayResult(
+                    ideas=[],
+                    evidence_gaps=["Authored script mode disables generated summaries."],
+                ),
+            )
+            return
         self.ask(
             "extract_takeaways",
             KeyTakeawayExtractor(
@@ -408,6 +432,12 @@ class VideoPipeline:
         )
 
     def generate_summary(self) -> None:
+        if self.spec.authored_narration is not None:
+            self._put_model(
+                "generate_summary",
+                SummaryPlan(enabled=False, language=self.spec.language, scenes=[]),
+            )
+            return
         content = self.load("verify_content", ContentResult)
         narration = self.load("write_narration", NarrationPlan)
         takeaways = self.load("extract_takeaways", KeyTakeawayResult)
@@ -441,6 +471,9 @@ class VideoPipeline:
         )
 
     def plan_visuals(self) -> None:
+        if self.spec.authored_visuals is not None:
+            self._put_model("plan_visuals", self.spec.authored_visuals)
+            return
         with self.workdir() as work:
             self.ask(
                 "plan_visuals",
@@ -452,6 +485,30 @@ class VideoPipeline:
                     self.images(work),
                 ),
             )
+
+    def _put_model(self, node: str, value: BaseModel) -> None:
+        self.store.put_json(
+            self.key(self.ARTIFACTS[node]),
+            value.model_dump(mode="json"),
+        )
+        log.info("%s: %s: artifact ready", self.spec.job_id, self.PHASE_LABELS[node])
+
+    def _authored_content(self) -> ContentResult:
+        narration = self.spec.authored_narration
+        if narration is None:
+            raise RuntimeError("Authored content requested without an authored script")
+        key_messages = [segment.key_idea for segment in narration.segments]
+        evidence = [self.spec.source_notes] if self.spec.source_notes else []
+        return ContentResult(
+            central_topic=narration.thesis,
+            learning_objective=narration.thesis,
+            key_messages=key_messages,
+            verified_facts=evidence,
+            interpretations=[],
+            missing_evidence=[],
+            narrative_arc=key_messages,
+            closing_takeaway=narration.final_recap,
+        )
 
     def presentation_plans(self) -> tuple[NarrationPlan, VisualPlan]:
         """Merge the independent summary immediately before the separate closing renderer."""
@@ -731,7 +788,7 @@ class VideoPipeline:
                 "duration": narration.duration,
                 "av_delta_seconds": actual - narration.duration,
                 "total_tokens": total_tokens,
-                "actual_text_model": self.llm.model,
+                "actual_text_model": self.llm.model if self.llm is not None else "",
                 "actual_tts_model": self.speech.model,
                 "total_cost": total_cost,
             },

@@ -103,6 +103,7 @@ Common CLI options include:
 | Option | Description |
 |---|---|
 | `--source-metadata FILE` | Load attribution and request defaults. |
+| `--script FILE` | Use authored narration and visual scenes from a Markdown script. |
 | `--input-dir DIR` | Source image directory. |
 | `--topic TEXT` | Required video topic. |
 | `--keywords WORD...` | Optional keywords for content selection. |
@@ -164,6 +165,27 @@ complete operation instead of retaining the returned `creator` after the `with` 
 | `execute(job_id)` | Executes, resumes, or returns a validated cached result. | Worker/orchestrator task. |
 | `run(request)` | Calls `submit` and then `execute`. | In-process scripts and a single execution step. |
 | `deliver(job_id, output)` | Calls `execute`, then atomically copies final files to requested paths. | Publish final outputs outside the artifact store. |
+
+Markdown scripts can enter the same lifecycle without regenerating narration or visuals:
+
+```python
+from leo_video_creator import VideoJobRequest, open_creator
+
+request = VideoJobRequest.from_script("sample/input9/video-script.md")
+
+with open_creator() as creator:
+    result = creator.run(request)
+```
+
+The equivalent CLI command is:
+
+```bash
+leo-video-creator --script ./sample/input9/video-script.md
+```
+
+`Input dir` and relative music paths are resolved from the script's directory. Script mode persists
+the authored narration and visual plans, disables generated summary scenes, and bypasses the LLM
+planning stages. TTS and media rendering are still required.
 
 `submit` accepts either a `VideoJobRequest` or a mapping. A mapping is validated as a
 `VideoJobRequest` before it reaches the application service. `Settings` and `VideoJobRequest` are
