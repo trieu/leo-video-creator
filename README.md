@@ -25,10 +25,12 @@ the environment and create a video without setting up the project locally.
 ## Video demo
 
 <center>
-<img src="https://raw.githubusercontent.com/trieu/leo-video-creator/main/sample/video-demo-screenshot.png" alt="Generated LEO video preview" height="450" />
+<a href="https://youtube.com/shorts/ehR8EEnre_U?si=SxhlJZF_b6ZzyJ4S" target="_blank" rel="noopener noreferrer">
+<img src="https://i.ytimg.com/vi/ehR8EEnre_U/hqdefault.jpg" alt="LEO video demo preview" height="450" />
+</a>
 </center>
 
-<a href="https://youtube.com/shorts/h8r1oDrNp64?feature=share" target="_blank" >CDP là gì? Vì sao quan trọng? </a>
+<a href="https://youtube.com/shorts/ehR8EEnre_U?si=SxhlJZF_b6ZzyJ4S" target="_blank" rel="noopener noreferrer">Watch the LEO video demo</a>
 
 ## Why LEO?
 
