@@ -1,13 +1,13 @@
 """Turn a Markdown video script into job metadata and pipeline plans."""
 from __future__ import annotations
 
-import argparse
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
-from typing import ClassVar, Literal
+from typing import TYPE_CHECKING, ClassVar, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
@@ -16,6 +16,9 @@ from ..models import NarrationPlan, NarrationSegment, VisualPlan, VisualScene
 from ..text import localize_spoken_numbers, validate_spoken_language
 from ..visuals import natural_key
 from .jsonmd import DEFAULT_CODEC, JsonMarkdownCodec
+
+if TYPE_CHECKING:
+    from ..config import Settings
 
 
 class ScriptError(ValueError):
@@ -32,7 +35,12 @@ class Scene(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     HEADING: ClassVar[tuple[str, ...]] = ("number", "title")
-    SECTIONS: ClassVar[tuple[str, ...]] = ("visual_direction", "caption", "narration")
+    SECTIONS: ClassVar[tuple[str, ...]] = (
+        "visual_direction",
+        "visual_image",
+        "caption",
+        "narration",
+    )
 
     number: int
     title: str = Field(min_length=1)
@@ -54,6 +62,7 @@ class Scene(BaseModel):
         return value
 
     @classmethod
+    @cache
     def table_fields(cls) -> frozenset[str]:
         return frozenset(cls.model_fields) - set(cls.HEADING) - set(cls.SECTIONS)
 
@@ -81,6 +90,18 @@ class Scene(BaseModel):
             visual_reason=self.visual_direction,
         )
 
+    def image_generation_prompt(self, topic: str, language: str) -> str:
+        return (
+            f"Create one original 3:4 background image for a video scene about "
+            f"{topic.strip()!r}.\n"
+            f"Scene {self.number} title: {self.title}\n"
+            f"Visual direction to follow exactly: {self.visual_direction.strip()}\n"
+            f"The visual language should be appropriate for narration in {language}.\n"
+            "Do not include captions, logos, watermarks, or readable text unless the "
+            "visual direction explicitly requires it. Produce a clear, production-ready "
+            "composition with negative space suitable for a title overlay."
+        )
+
 
 class VideoScript(BaseModel):
     """A parsed script: validated job metadata plus ordered scenes."""
@@ -98,7 +119,7 @@ class _SceneBlock:
     number: int
     title: str
     first_line: int
-    lines: list[str]
+    lines: tuple[str, ...]
 
 
 class ScriptMarkdownParser:
@@ -107,6 +128,11 @@ class ScriptMarkdownParser:
     scenes_heading = re.compile(r"##\s+scenes\s*", re.IGNORECASE)
     scene_heading = re.compile(r"###\s+scene\s+(\d+)\s*[:.\-–—]\s*(.+?)\s*", re.IGNORECASE)
     comment = re.compile(r"<!--.*?-->", re.DOTALL)
+    markdown_image = re.compile(
+        r"""!\[[^\]\n]*\]\(\s*(?:<(?P<angled>[^>\n]+)>|(?P<plain>[^\s)\n]+))
+        (?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*\)""",
+        re.VERBOSE,
+    )
     empty_values = ("", "—")
     scene_class: type[Scene] = Scene
 
@@ -120,8 +146,8 @@ class ScriptMarkdownParser:
         blocks = self._split_scenes(lines[cut + 1:], first_line=cut + 2)
         return VideoScript(job=job, scenes=tuple(self._parse_scene(block) for block in blocks))
 
-    def _fenced(self, lines: list[str]) -> list[bool]:
-        return self.codec._fence_flags(lines)
+    def _fenced(self, lines: Sequence[str]) -> list[bool]:
+        return self.codec._fence_flags(list(lines))
 
     def _find_scenes_heading(self, lines: list[str]) -> int:
         found = [
@@ -159,7 +185,7 @@ class ScriptMarkdownParser:
             raise ScriptError("Scenes must be numbered 1, 2, 3...")
         ends = [start[0] for start in starts[1:]] + [len(body)]
         return [
-            _SceneBlock(number, title, first_line + index + 1, body[index + 1:end])
+            _SceneBlock(number, title, first_line + index + 1, tuple(body[index + 1:end]))
             for (index, number, title), end in zip(starts, ends)
         ]
 
@@ -180,9 +206,37 @@ class ScriptMarkdownParser:
         values: dict[str, object] = {"number": block.number, "title": block.title}
         if block.number == 1:
             values["purpose"] = "hook"
+        visual_image = sections.pop("visual_image", None)
+        if visual_image is not None:
+            image = self._visual_image_name("\n".join(visual_image).strip(), block.number)
+            existing_image = fields.get("image")
+            if (
+                existing_image not in self.empty_values
+                and existing_image is not None
+                and existing_image != image
+            ):
+                raise ScriptError(
+                    f"Scene {block.number}: Visual image {image!r} conflicts with "
+                    f"Image field {existing_image!r}"
+                )
+            fields["image"] = image
+        visual_direction = "\n".join(sections.get("visual_direction", ())).strip()
+        if fields.get("image") and visual_direction:
+            raise ScriptError(
+                f"Scene {block.number}: Visual direction and Visual image cannot "
+                "both be used for one scene"
+            )
         values.update({key: value for key, value in fields.items() if value not in self.empty_values})
         values.update({name: "\n".join(text).strip() for name, text in sections.items()})
         return self._build_scene(values)
+
+    def _visual_image_name(self, value: str, scene_number: int) -> str:
+        match = self.markdown_image.fullmatch(value)
+        if match is None:
+            raise ScriptError(
+                f"Scene {scene_number}: Visual image must contain exactly one Markdown image"
+            )
+        return (match["angled"] or match["plain"]).strip()
 
     def _section_name(self, line: str, seen: dict[str, list[str]], where: str) -> str:
         name = "_".join(line[5:].casefold().split())
@@ -224,10 +278,19 @@ class VideoScriptPlanning:
     parser_class: type[ScriptMarkdownParser] = ScriptMarkdownParser
     visual_style = "authored_script"
 
-    def __init__(self, script: VideoScript, image_names: Sequence[str] = ()):
+    def __init__(
+        self,
+        script: VideoScript,
+        image_names: Sequence[str] = (),
+        generated_image_names: Mapping[int, str] | None = None,
+    ):
         """``image_names`` must be in the order the pipeline loads images."""
         self.script = script
         self.image_names = tuple(image_names)
+        self.generated_image_names = dict(generated_image_names or {})
+        self._image_indexes: dict[str, int] = {}
+        for index, name in enumerate(self.image_names):
+            self._image_indexes.setdefault(name, index)
 
     @classmethod
     def from_markdown(
@@ -238,12 +301,33 @@ class VideoScriptPlanning:
         return cls(cls.parser_class().parse(markdown), image_names)
 
     @classmethod
-    def from_file(cls, path: str | Path) -> VideoScriptPlanning:
+    def from_file(
+        cls,
+        path: str | Path,
+        generation_settings: Settings | None = None,
+    ) -> VideoScriptPlanning:
         """Read a script and the images in its ``Input dir``."""
         path = Path(path)
         script = cls.parser_class().parse(path.read_text(encoding="utf-8-sig"))
         input_dir = path.parent / str(script.job["input_dir"])
-        return cls(script, cls.list_images(input_dir))
+        generated_image_names: dict[int, str] = {}
+        if generation_settings is not None:
+            from ..image import ensure_scene_images
+
+            prompts = {
+                scene.number: scene.image_generation_prompt(
+                    str(script.job.get("topic", "")),
+                    normalize_language(str(script.job.get("language", "vi"))),
+                )
+                for scene in script.scenes
+                if scene.visual_direction.strip() and scene.image is None
+            }
+            generated_image_names = ensure_scene_images(
+                input_dir,
+                generation_settings,
+                prompts,
+            )
+        return cls(script, cls.list_images(input_dir), generated_image_names)
 
     @staticmethod
     def list_images(directory: Path) -> list[str]:
@@ -269,12 +353,13 @@ class VideoScriptPlanning:
         return normalize_language(str(self.job.get("language", "vi")))
 
     def narration_plan(self) -> NarrationPlan:
+        language = self.language
         for scene in self.scenes:
-            self._check_language(scene)
+            self._check_language(scene, language)
         return NarrationPlan(
             title=self.scenes[0].title,
             thesis=str(self.job["topic"]),
-            language=self.language,
+            language=language,
             segments=[
                 scene.to_narration_segment(self._image_index(scene))
                 for scene in self.scenes
@@ -293,7 +378,7 @@ class VideoScriptPlanning:
             ],
         )
 
-    def documents(self) -> dict[str, dict]:
+    def documents(self) -> dict[str, dict[str, object]]:
         """Return all outputs as JSON-ready objects, keyed by file name."""
         return {
             "source-metadata.json": self.job,
@@ -317,34 +402,20 @@ class VideoScriptPlanning:
         return paths
 
     def _image_index(self, scene: Scene) -> int | None:
-        if not scene.image:
+        image_name = scene.image or self.generated_image_names.get(scene.number)
+        if not image_name:
             return None
-        if scene.image not in self.image_names:
-            raise ScriptError(
-                f"Scene {scene.number}: image {scene.image!r} not found in input dir"
-            )
-        return self.image_names.index(scene.image)
-
-    def _check_language(self, scene: Scene) -> None:
-        spoken = localize_spoken_numbers(scene.narration, self.language)
         try:
-            validate_spoken_language(spoken, self.language)
+            return self._image_indexes[image_name]
+        except KeyError:
+            raise ScriptError(
+                f"Scene {scene.number}: image {image_name!r} not found in input dir"
+            ) from None
+
+    @staticmethod
+    def _check_language(scene: Scene, language: str) -> None:
+        spoken = localize_spoken_numbers(scene.narration, language)
+        try:
+            validate_spoken_language(spoken, language)
         except ValueError as error:
             raise ScriptError(f"Scene {scene.number}: {error}") from error
-
-
-def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(
-        description="Convert a Markdown video script into pipeline JSON."
-    )
-    parser.add_argument("source", type=Path)
-    parser.add_argument("--out-dir", type=Path, default=None)
-    args = parser.parse_args(argv)
-    try:
-        paths = VideoScriptPlanning.from_file(args.source).export(
-            args.out_dir or args.source.parent
-        )
-    except (OSError, ValueError) as error:
-        parser.exit(1, f"error: {error}\n")
-    for path in paths:
-        print(path)

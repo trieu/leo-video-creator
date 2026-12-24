@@ -237,17 +237,27 @@ class VideoJobRequest(BaseModel):
         path: str | Path,
         *,
         music_path: str | Path | None = None,
+        generation_settings: Settings | None = None,
         **fields,
     ) -> VideoJobRequest:
         """Build a request whose narration and visuals come from a Markdown script."""
         from .schema.video_script_planning import VideoScriptPlanning
 
         source = Path(path).expanduser().resolve()
-        planning = VideoScriptPlanning.from_file(source)
+        planning = VideoScriptPlanning.from_file(
+            source,
+            generation_settings=generation_settings,
+        )
         input_dir = (source.parent / str(planning.job["input_dir"])).resolve()
+        raw_keywords = planning.job.get("keywords", ())
+        keywords = (
+            tuple(raw_keywords)
+            if isinstance(raw_keywords, (list, tuple))
+            else ()
+        )
         script_fields = {
             "topic": str(planning.job["topic"]),
-            "keywords": tuple(planning.job.get("keywords", ())),
+            "keywords": keywords,
             "source_notes": str(planning.job.get("source_notes", "")),
             "content_type": str(planning.job.get("content_type", "learning")),
             "distribution_type": str(

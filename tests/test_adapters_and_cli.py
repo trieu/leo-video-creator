@@ -175,7 +175,10 @@ def test_cli_script_builds_authored_request(monkeypatch, tmp_path):
     from leo_video_pipeline.cli import CliApplication
     from leo_video_pipeline.core_api import VideoJobResult
 
-    source = Path(__file__).parents[1] / "sample/input9/video-script.md"
+    sample = Path(__file__).parents[1] / "sample/input9"
+    source = tmp_path / "video-script.md"
+    source.write_text((sample / "video-script.md").read_text(encoding="utf-8"), encoding="utf-8")
+    Image.new("RGB", (8, 8)).save(tmp_path / "info-transformer.png")
     result = VideoJobResult(
         job_id="vid-script",
         video="artifact/video.mp4",
@@ -207,6 +210,14 @@ def test_cli_script_builds_authored_request(monkeypatch, tmp_path):
         "leo_video_pipeline.cli.VideoCreator.open",
         lambda **kwargs: CreatorContext(),
     )
+    monkeypatch.setattr(
+        "leo_video_pipeline.image.generate_topic_image",
+        lambda _prompt, _settings: b"generated",
+    )
+    monkeypatch.setattr(
+        "leo_video_pipeline.image._save_image",
+        lambda _data, target: target.write_bytes(b"generated"),
+    )
 
     payload = CliApplication().run([
         "--script",
@@ -218,6 +229,10 @@ def test_cli_script_builds_authored_request(monkeypatch, tmp_path):
     assert payload["job_id"] == "vid-script"
     assert captured["request"].authored_narration is not None
     assert captured["request"].authored_visuals is not None
+    assert [image.name for image in captured["request"].images] == [
+        "generated-scene-1.png",
+        "info-transformer.png",
+    ]
     assert captured["output"] == (tmp_path / "script.mp4").resolve()
 
 

@@ -22,6 +22,7 @@ from leo_video_pipeline.image import (
     _openai_image,
     _save_image,
     _source_images,
+    ensure_scene_images,
     ensure_topic_image,
     generate_topic_image,
 )
@@ -32,6 +33,63 @@ def image_bytes() -> bytes:
     buffer = io.BytesIO()
     Image.new("RGB", (320, 568), (25, 80, 140)).save(buffer, format="JPEG")
     return buffer.getvalue()
+
+
+def test_scene_images_are_reused_changed_and_removed(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        "leo_video_pipeline.image.generate_topic_image",
+        lambda prompt, _settings: calls.append(prompt) or image_bytes(),
+    )
+
+    assert ensure_scene_images(tmp_path, Settings(), {1: "First scene"}) == {
+        1: "generated-scene-1.png"
+    }
+    assert ensure_scene_images(tmp_path, Settings(), {1: "First scene"}) == {
+        1: "generated-scene-1.png"
+    }
+    assert calls == ["First scene"]
+
+    ensure_scene_images(tmp_path, Settings(), {1: "Changed scene", 3: "Third scene"})
+    assert calls == ["First scene", "Changed scene", "Third scene"]
+    assert {path.name for path in _source_images(tmp_path)} == {
+        "generated-scene-1.png",
+        "generated-scene-3.png",
+    }
+
+    assert ensure_scene_images(tmp_path, Settings(), {}) == {}
+    assert list(_source_images(tmp_path)) == []
+
+
+def test_scene_image_generation_validates_count_and_prompts(tmp_path, monkeypatch):
+    Image.new("RGB", (10, 10)).save(tmp_path / "source.png")
+    monkeypatch.setattr(
+        "leo_video_pipeline.image.generate_topic_image",
+        lambda *_args: (_ for _ in ()).throw(
+            AssertionError("validation must precede generation")
+        ),
+    )
+
+    with pytest.raises(ValueError, match="MAX_IMAGES=1"):
+        ensure_scene_images(tmp_path, Settings(max_images=1), {1: "Scene"})
+    with pytest.raises(ValueError, match="must not be empty"):
+        ensure_scene_images(tmp_path, Settings(), {1: "  "})
+
+
+def test_scene_image_failure_does_not_mark_set_current(tmp_path, monkeypatch):
+    attempts = []
+
+    def fail(prompt, _settings):
+        attempts.append(prompt)
+        raise RuntimeError("provider failed")
+
+    monkeypatch.setattr("leo_video_pipeline.image.generate_topic_image", fail)
+
+    with pytest.raises(RuntimeError, match="provider failed"):
+        ensure_scene_images(tmp_path, Settings(), {1: "Scene one"})
+
+    assert attempts == ["Scene one"]
+    assert not (tmp_path / "generated-scenes.metadata.json").exists()
 
 
 def test_topic_images_are_generated_beside_existing_source_images(

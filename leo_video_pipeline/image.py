@@ -9,6 +9,7 @@ import json
 import logging
 import re
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -34,6 +35,8 @@ IMAGE_ASPECT_RATIO = "3:4"
 OPENAI_IMAGE_SIZE = "1024x1536"
 _RATIO_WIDTH, _RATIO_HEIGHT = (int(value) for value in IMAGE_ASPECT_RATIO.split(":"))
 _MANAGED_IMAGE_NAME = re.compile(r"generated-topic(?:-\d+)?\.png")
+_SCENE_IMAGE_NAME = re.compile(r"generated-scene-\d+\.png")
+SCENE_IMAGE_METADATA_NAME = "generated-scenes.metadata.json"
 
 
 def _source_images(input_dir: Path) -> list[Path]:
@@ -283,10 +286,9 @@ def _read_fingerprint(metadata: Path) -> str | None:
 
 
 @dataclass(frozen=True)
-class TopicImageReconciler:
-    """Reconcile managed topic images with one deterministic request."""
+class ManagedImageReconciler:
+    """Reconcile one deterministic set of generated images."""
 
-    directory: Path
     settings: Settings
     prompts: tuple[str, ...]
     targets: tuple[Path, ...]
@@ -294,6 +296,40 @@ class TopicImageReconciler:
     fingerprint: str
     existing: tuple[Path, ...]
     managed: tuple[Path, ...]
+
+    def reconcile(self) -> tuple[Path, ...]:
+        """Generate missing or changed images and remove stale managed files."""
+        recorded = _read_fingerprint(self.metadata)
+        if recorded == self.fingerprint and set(self.managed) == set(self.targets):
+            return ()
+        selected = self._selected_targets(recorded)
+        self._generate(selected)
+        _remove_stale_generated_images(list(self.managed), self.targets)
+        _write_metadata(self.metadata, self.fingerprint)
+        return selected
+
+    def _selected_targets(
+        self,
+        recorded_fingerprint: str | None,
+    ) -> tuple[Path, ...]:
+        if recorded_fingerprint is not None and recorded_fingerprint != self.fingerprint:
+            return self.targets
+        return tuple(target for target in self.targets if target not in self.managed)
+
+    def _generate(self, targets: tuple[Path, ...]) -> None:
+        prompt_by_target = dict(zip(self.targets, self.prompts, strict=True))
+        for target in targets:
+            _save_image(
+                generate_topic_image(prompt_by_target[target], self.settings),
+                target,
+            )
+
+
+@dataclass(frozen=True)
+class TopicImageReconciler(ManagedImageReconciler):
+    """Reconcile managed topic images with one deterministic request."""
+
+    directory: Path
 
     @classmethod
     def create(
@@ -344,10 +380,9 @@ class TopicImageReconciler:
 
     def ensure(self) -> Path | None:
         recorded = _read_fingerprint(self.metadata)
-        if recorded == self.fingerprint and set(self.managed) == set(self.targets):
+        selected = self.reconcile()
+        if not selected:
             return None
-
-        selected = self._selected_targets(recorded)
         if recorded == self.fingerprint:
             log.info(
                 "Completing %d missing generated topic image(s)",
@@ -364,36 +399,64 @@ class TopicImageReconciler:
                 "Regenerating %d managed topic image(s)",
                 len(selected),
             )
-        self._generate(selected)
-        _remove_stale_generated_images(
-            list(self.managed),
-            self.targets,
-        )
-        _write_metadata(self.metadata, self.fingerprint)
-        return selected[0] if selected else None
+        return selected[0]
 
-    def _selected_targets(
-        self,
-        recorded_fingerprint: str | None,
-    ) -> tuple[Path, ...]:
-        if recorded_fingerprint is not None and recorded_fingerprint != self.fingerprint:
-            return self.targets
-        return tuple(
-            target
-            for target in self.targets
-            if target not in self.managed
-        )
 
-    def _generate(self, targets: tuple[Path, ...]) -> None:
-        prompt_by_target = dict(zip(self.targets, self.prompts, strict=True))
-        for target in targets:
-            _save_image(
-                generate_topic_image(
-                    prompt_by_target[target],
-                    self.settings,
-                ),
-                target,
+@dataclass(frozen=True)
+class SceneImageReconciler(ManagedImageReconciler):
+    """Create and reuse the image requested by each authored visual direction."""
+
+    image_names: tuple[tuple[int, str], ...]
+
+    @classmethod
+    def create(
+        cls,
+        input_dir: Path,
+        settings: Settings,
+        prompts: Mapping[int, str],
+    ) -> SceneImageReconciler:
+        directory = Path(input_dir).expanduser().resolve()
+        existing = tuple(_source_images(directory))
+        managed = tuple(
+            path for path in existing if _SCENE_IMAGE_NAME.fullmatch(path.name)
+        )
+        image_names = tuple(
+            (scene_number, f"generated-scene-{scene_number}.png")
+            for scene_number in sorted(prompts)
+        )
+        targets = tuple(directory / name for _, name in image_names)
+        ordered_prompts = tuple(prompts[number] for number in sorted(prompts))
+        if any(not prompt.strip() for prompt in ordered_prompts):
+            raise ValueError("Visual direction prompts must not be empty")
+        if len(existing) - len(managed) + len(targets) > settings.max_images:
+            raise ValueError(
+                "Authored scene image count would exceed "
+                f"MAX_IMAGES={settings.max_images}"
             )
+        fingerprint = _fingerprint(ordered_prompts, settings)
+        return cls(
+            settings=settings,
+            prompts=ordered_prompts,
+            targets=targets,
+            metadata=directory / SCENE_IMAGE_METADATA_NAME,
+            fingerprint=fingerprint,
+            existing=existing,
+            managed=managed,
+            image_names=image_names,
+        )
+
+    def ensure(self) -> dict[int, str]:
+        self.reconcile()
+        return dict(self.image_names)
+
+
+def ensure_scene_images(
+    input_dir: Path,
+    settings: Settings,
+    prompts: Mapping[int, str],
+) -> dict[int, str]:
+    """Ensure authored-scene images exist and remove images no longer requested."""
+    return SceneImageReconciler.create(input_dir, settings, prompts).ensure()
 
 
 def ensure_topic_image(

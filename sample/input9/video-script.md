@@ -35,7 +35,8 @@ One "### Scene N: Title" block per scene, numbered 1, 2, 3...
 Field table (all optional): Purpose (hook|explain|example|contrast|recap|action),
 Image (file name in Input dir), Duration (minimum seconds), Highlight,
 Motion (zoom_in|zoom_out|pan_left|pan_right|static), Emphasis (up to 3, split by ·).
-"Visual direction" is a note for the visuals. "Caption" is shown on screen.
+"Visual direction" is a note for the visuals. "Visual image" contains one
+Markdown image from Input dir. "Caption" is shown on screen.
 Comments like this one are ignored.
 -->
 
@@ -68,7 +69,7 @@ Kiến trúc nào đứng sau phần lớn AI tạo sinh ngày nay? Câu trả l
 | Highlight | Query · Key · Value |
 | Emphasis | Query · Key · Value |
 
-#### Visual direction
+#### Visual image
 
 ![transformer](info-transformer.png)
 

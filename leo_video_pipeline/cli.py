@@ -292,6 +292,7 @@ def resolve_request(args: argparse.Namespace) -> argparse.Namespace:
             music_path=music_path,
             **request_fields,
         )
+        resolved.script_request_fields = request_fields
     else:
         request = PipelineRequest.resolve(config_path, cli_overrides)
     resolved.request_config = request
@@ -392,8 +393,10 @@ def validate_delivery_paths(args: argparse.Namespace) -> tuple[Path, Path]:
     if getattr(args, "input_dir", None):
         input_dir = args.input_dir.resolve()
         if getattr(args, "script", None):
-            for image in getattr(args, "script_request", None).images:
-                protected_files.add((input_dir / image.name).resolve())
+            script_request = getattr(args, "script_request", None)
+            if script_request is not None:
+                for image in script_request.images:
+                    protected_files.add((input_dir / image.name).resolve())
         else:
             protected_roots.append(input_dir)
 
@@ -454,8 +457,15 @@ class CliApplication:
             self.parser.error("--input-dir and --topic are required unless --job-id is given")
         if args.job_id and args.overwrite:
             self.parser.error("--overwrite/--force cannot be used with --job-id")
-        output, voiceover = validate_delivery_paths(args)
         settings = apply_overrides(Settings.from_env(), args)
+        if args.script:
+            args.script_request = VideoJobRequest.from_script(
+                args.script.expanduser().resolve(),
+                music_path=args.music,
+                generation_settings=settings,
+                **getattr(args, "script_request_fields", {}),
+            )
+        output, voiceover = validate_delivery_paths(args)
         config = args.request_config
         with VideoCreator.open(
             settings=settings,
@@ -584,10 +594,10 @@ class CliApplication:
                 else creator.execute(args.job_id)
             )
             return args.job_id, result
-        request = getattr(args, "script_request", None) or request_from_pipeline(
-            args.request_config,
-            settings,
-        )
+        if getattr(args, "script", None):
+            request = args.script_request
+        else:
+            request = request_from_pipeline(args.request_config, settings)
         if args.overwrite:
             logging.info("Overwrite requested: created a fresh job revision")
         result = (
