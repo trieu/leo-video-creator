@@ -103,7 +103,11 @@ def with_retry(fn: Callable[[], T], attempts: int, sleep: Callable[[float], None
             if attempt == attempts or not is_transient(error):
                 raise
             log.warning("Transient error (attempt %d/%d): %s", attempt, attempts, error)
-            sleep(2 ** attempt)
+            in_flight_credit = (
+                getattr(error, "code", None) == 402
+                and "in-flight" in str(error).casefold()
+            )
+            sleep(5 * (2 ** (attempt - 1)) if in_flight_credit else 2 ** attempt)
     raise AssertionError("retry loop did not run")
 
 

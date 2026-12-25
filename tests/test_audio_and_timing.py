@@ -1,3 +1,4 @@
+import threading
 from pathlib import Path
 
 import pytest
@@ -54,6 +55,38 @@ def test_duplicate_sentences_are_synthesized_once(tmp_path, request_factory):
         )
     }
     assert set(tts.calls) == unique and len(tts.calls) == len(unique)
+
+
+def test_openrouter_tts_synthesizes_sentences_sequentially(
+    tmp_path, request_factory, monkeypatch
+):
+    tts = FakeTTS(0.01)
+    tts.name = "openrouter"
+    active = 0
+    maximum_active = 0
+    lock = threading.Lock()
+    original = tts.synthesize
+
+    def synthesize(*args, **kwargs):
+        nonlocal active, maximum_active
+        with lock:
+            active += 1
+            maximum_active = max(maximum_active, active)
+        try:
+            return original(*args, **kwargs)
+        finally:
+            with lock:
+                active -= 1
+
+    monkeypatch.setattr(tts, "synthesize", synthesize)
+
+    NarrationBuilder(tts, Settings(tts_concurrency=8)).build(
+        responses()[NarrationPlan],
+        request_factory(),
+        tmp_path / "audio",
+    )
+
+    assert maximum_active == 1
 
 
 def test_frame_rounding_does_not_accumulate():

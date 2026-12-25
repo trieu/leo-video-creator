@@ -421,13 +421,20 @@ def test_generate_metadata_from_url_uses_extracted_content_as_evidence(tmp_path)
         author="Bethinking",
         description="A critical review",
         content="The review evaluates claims about human cooperation and shared stories.",
+        images=("https://example.com/cover.jpg",),
     )
     seen = {}
 
     class FakeCrawler:
         def crawl_and_save(self, url, output_dir):
             seen["url"] = url
+            seen["crawl_output_dir"] = output_dir
             return document, WebDocumentWriter(output_dir).write(document)
+
+        def save_images(self, crawled, output_dir):
+            seen["image_urls"] = crawled.images
+            seen["image_output_dir"] = output_dir
+            return ()
 
     class FakeLlm:
         def generate(self, prompt, _schema, **_kwargs):
@@ -448,6 +455,9 @@ def test_generate_metadata_from_url_uses_extracted_content_as_evidence(tmp_path)
     )
 
     assert seen["url"] == "https://example.com/article"
+    assert seen["crawl_output_dir"] == (tmp_path / "input8").resolve()
+    assert seen["image_urls"] == ("https://example.com/cover.jpg",)
+    assert seen["image_output_dir"] == (tmp_path / "input8").resolve()
     assert "Canonical URL: https://example.com/sapiens-review" in seen["prompt"]
     assert "human cooperation and shared stories" in seen["prompt"]
     assert result.metadata.source_url == "https://example.com/sapiens-review"
@@ -455,19 +465,15 @@ def test_generate_metadata_from_url_uses_extracted_content_as_evidence(tmp_path)
     assert payload["source_url"] == "https://example.com/sapiens-review"
     assert payload["content_type"] == "book_summary"
     assert payload["total_generated_images"] == 3
-    assert result.output_markdown == tmp_path / "output8/video-metadata.md"
-    assert result.output_source_metadata == tmp_path / "output8/source-metadata.json"
-    assert result.web_artifacts.markdown == tmp_path / "output8/web-content.md"
-    assert result.web_artifacts.source == tmp_path / "output8/web-content.json"
-    assert result.output_markdown.is_file()
-    assert result.output_source_metadata.is_file()
+    assert result.output_markdown is None
+    assert result.output_source_metadata is None
+    assert result.web_artifacts.markdown == tmp_path / "input8/web-content.md"
+    assert result.web_artifacts.source == tmp_path / "input8/web-content.json"
     assert result.markdown.is_file()
     assert result.source_metadata.is_file()
-    assert (
-        result.output_markdown.read_text(encoding="utf-8")
-        == result.markdown.read_text(encoding="utf-8")
-    )
-    assert (
-        result.output_source_metadata.read_text(encoding="utf-8")
-        == result.source_metadata.read_text(encoding="utf-8")
-    )
+    assert result.markdown.parent == (tmp_path / "input8").resolve()
+    assert result.source_metadata.parent == (tmp_path / "input8").resolve()
+    assert not (tmp_path / "output8/video-metadata.md").exists()
+    assert not (tmp_path / "output8/source-metadata.json").exists()
+    assert not (tmp_path / "output8/web-content.md").exists()
+    assert not (tmp_path / "output8/web-content.json").exists()

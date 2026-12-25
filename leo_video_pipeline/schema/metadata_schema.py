@@ -193,14 +193,11 @@ def generate_metadata_from_url(
     ):
         raise ValueError("output_dir must be outside input_dir")
     web_crawler = crawler or WebCrawler(timeout=configured.http_timeout)
-    if output_directory is None:
-        document = web_crawler.crawl(url)
-        web_artifacts = None
-    else:
-        document, web_artifacts = web_crawler.crawl_and_save(
-            url,
-            output_directory,
-        )
+    document, web_artifacts = web_crawler.crawl_and_save(
+        url,
+        input_directory,
+    )
+    web_crawler.save_images(document, input_directory)
     requested = dict(overrides or {})
     requested["source_url"] = document.url
     generated = generate_metadata_files(
@@ -213,26 +210,9 @@ def generate_metadata_from_url(
         llm=llm,
         source_context=document.as_source_context(),
     )
-    if output_directory is None:
-        return GeneratedMetadataFiles(
-            markdown=generated.markdown,
-            source_metadata=generated.source_metadata,
-            metadata=generated.metadata,
-            web_artifacts=web_artifacts,
-        )
-
-    output_markdown = output_directory / generated.markdown.name
-    output_source_metadata = output_directory / generated.source_metadata.name
-    _write_text(output_markdown, generated.markdown.read_text(encoding="utf-8"))
-    _write_text(
-        output_source_metadata,
-        generated.source_metadata.read_text(encoding="utf-8"),
-    )
     return GeneratedMetadataFiles(
         markdown=generated.markdown,
         source_metadata=generated.source_metadata,
         metadata=generated.metadata,
-        output_markdown=output_markdown,
-        output_source_metadata=output_source_metadata,
         web_artifacts=web_artifacts,
     )

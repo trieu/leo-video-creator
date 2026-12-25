@@ -5,7 +5,7 @@ dist/
 *.egg-info/
 __pycache__/
 .video_store/
-output/
+
 /storage_local/
 /history/
 /logs/
@@ -17,10 +17,13 @@ graphify-out
 photos
 .notebook
 *mp3
+*mp4
 *wav
 
 
 # Sample input and output files for testing
+sample/input
+sample/output
 sample/input7
 sample/output7
 sample/input8

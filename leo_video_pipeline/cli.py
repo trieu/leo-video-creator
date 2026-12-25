@@ -425,6 +425,9 @@ class CliApplication:
             parsed = self._generate_metadata(parsed)
         elif parsed.generate_metadata_from_url:
             parsed = self._generate_metadata_from_url(parsed)
+        elif parsed.source_url and parsed.input_dir and parsed.output_dir:
+            parsed.generate_metadata_from_url = parsed.source_url
+            parsed = self._generate_metadata_from_url(parsed)
         if parsed.script and parsed.source_metadata:
             self.parser.error("--script cannot be combined with --source-metadata")
         if parsed.script and (

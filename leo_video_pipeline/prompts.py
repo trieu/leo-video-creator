@@ -690,8 +690,16 @@ class PromptRunner:
                     if repaired_with_provider is not None:
                         repaired, usage = repaired_with_provider
                         self.usage.append(usage)
-                        task.validate(repaired)
-                        return repaired
+                        try:
+                            task.validate(repaired)
+                        except ValueError as repair_error:
+                            log.warning(
+                                "Provider repair for %s was still rejected: %s. Retrying.",
+                                task.schema.__name__,
+                                repair_error,
+                            )
+                        else:
+                            return repaired
                 if attempt == 2:
                     repaired = task.repair(result, error) if result is not None else None
                     if repaired is not None:
@@ -1656,7 +1664,14 @@ class VisualPlanPrompt(PromptTask[VisualPlan]):
             if len(scene.visual_reason.strip()) < 20:
                 raise ValueError(f"Segment {scene.segment_id} must explain how its visual supports the narration")
             for field_name in ("title", "caption", "highlight"):
-                validate_spoken_language(getattr(scene, field_name), self.request.language)
+                value = getattr(scene, field_name)
+                try:
+                    validate_spoken_language(value, self.request.language)
+                except ValueError as error:
+                    raise ValueError(
+                        f"Scene {scene.segment_id} {field_name} must be translated into "
+                        f"{self.request.language_name}: {value!r}. {error}"
+                    ) from error
 
         image_scenes = [scene for scene in result.scenes if scene.visual_type == "image"]
         if self.assets:
@@ -1750,3 +1765,32 @@ class VisualPlanPrompt(PromptTask[VisualPlan]):
             vision=to_json(self.vision),
             manifest=to_json([asset.manifest() for asset in self.assets]),
         )
+
+    def repair_with_provider(
+        self,
+        result: VisualPlan,
+        error: ValueError,
+        provider: LLMProvider,
+    ) -> tuple[VisualPlan, dict] | None:
+        if "source-language sentence" not in str(error):
+            return None
+        prompt = (
+            f"Localize the rejected visual plan into {self.request.language_name} "
+            f"({self.request.language}).\n\n"
+            "Change only each scene's title, caption, and highlight. Translate any "
+            "source-language sentence into natural, concise on-screen text while "
+            "preserving technical names, acronyms, and numbers. Preserve segment_id, "
+            "visual_type, image_index, motion, visual_reason, scene count, ordering, "
+            "and visual meaning exactly. The scene-1 title must equal the approved "
+            "narration title.\n\n"
+            f"Rejected validation: {error}\n"
+            f"Approved narration: {to_json(self.narration)}\n"
+            f"Rejected visual plan: {to_json(result)}"
+        )
+        repaired, usage = provider.generate(
+            prompt,
+            VisualPlan,
+            thinking="LOW",
+            label="visual_language_repair",
+        )
+        return repaired, usage

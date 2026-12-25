@@ -26,12 +26,13 @@ HTML = """
   </body>
 </html>
 """
+PUBLIC_IP = "93.184.216.34"
 
 
 def public_urls(monkeypatch):
     monkeypatch.setattr(
-        "leo_video_pipeline.web_crawler.PublicUrlPolicy.validate",
-        staticmethod(lambda url: url),
+        "leo_video_pipeline.web_crawler._system_resolver",
+        lambda _host, _port: [PUBLIC_IP],
     )
 
 
@@ -39,7 +40,8 @@ def test_crawler_extracts_main_content_and_metadata(monkeypatch):
     public_urls(monkeypatch)
 
     def handler(request):
-        assert request.url == httpx.URL("https://example.com/article")
+        assert request.url == httpx.URL(f"https://{PUBLIC_IP}/article")
+        assert request.headers["host"] == "example.com"
         return httpx.Response(200, text=HTML, headers={"content-type": "text/html; charset=utf-8"})
 
     document = WebCrawler(
@@ -96,7 +98,7 @@ def test_crawler_follows_safe_redirects(monkeypatch):
     ).crawl("https://example.com/old")
 
     assert document.url == "https://example.com/human-life/sapiens-review"
-    assert requests == ["https://example.com/old", "https://example.com/new"]
+    assert requests == [f"https://{PUBLIC_IP}/old", f"https://{PUBLIC_IP}/new"]
 
 
 @pytest.mark.parametrize(

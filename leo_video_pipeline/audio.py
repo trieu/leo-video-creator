@@ -139,13 +139,18 @@ class NarrationBuilder:
 
         sentences = [text for group in texts for text in group]
         unique_sentences = list(dict.fromkeys(sentences))
+        workers = (
+            1
+            if self.engine.name.casefold() == "openrouter"
+            else self.settings.tts_concurrency
+        )
         log.info(
-            "Narration TTS: synthesizing %d unique sentences with TTS_CONCURRENCY=%d",
+            "Narration TTS: synthesizing %d unique sentences with %d worker(s)",
             len(unique_sentences),
-            self.settings.tts_concurrency,
+            workers,
         )
         with ThreadPoolExecutor(
-            max_workers=self.settings.tts_concurrency,
+            max_workers=workers,
             thread_name_prefix="tts",
         ) as pool:
             rendered = dict(zip(unique_sentences, pool.map(speak, unique_sentences), strict=True))

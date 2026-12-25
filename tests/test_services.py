@@ -195,6 +195,39 @@ def test_planner_retries_with_feedback_then_succeeds(request_factory):
     assert len(usage) == 2
 
 
+def test_visual_planner_repairs_source_language_display_text(request_factory):
+    table = responses()
+    request = request_factory(language="vi")
+    narration = table[NarrationPlan].model_copy(deep=True)
+    narration.title = "Góc nhìn thống nhất"
+    bad = table[VisualPlan].model_copy(deep=True)
+    for item in bad.scenes:
+        item.title = "Tiêu đề cụ thể"
+        item.caption = "Mô tả dữ liệu hỗ trợ"
+        item.highlight = "Điểm chính cần nhớ"
+    bad.scenes[0].title = narration.title
+    bad.scenes[1].caption = "Retrieval Augmented Generation"
+    repaired = bad.model_copy(deep=True)
+    repaired.scenes[1].caption = "Khái niệm truy hồi dữ liệu tăng cường sinh văn bản"
+    table[VisualPlan] = [bad, repaired]
+
+    task = VisualPlanPrompt(
+        request,
+        Settings(),
+        narration,
+        table[VisionResult],
+        [_Asset(), _Asset()],
+    )
+    llm, usage = FakeLLM(table), []
+
+    result = PromptRunner(llm, usage).run(task)
+
+    assert result.scenes[1].caption == "Khái niệm truy hồi dữ liệu tăng cường sinh văn bản"
+    assert "Localize the rejected visual plan into Vietnamese" in llm.prompts[1]
+    assert "Scene 2 caption" in llm.prompts[1]
+    assert len(usage) == 2
+
+
 def test_visual_prompt_reserves_source_metadata_for_renderer(request_factory):
     table = responses()
     task = VisualPlanPrompt(request_factory(), Settings(), table[NarrationPlan], table[VisionResult], [_Asset()])

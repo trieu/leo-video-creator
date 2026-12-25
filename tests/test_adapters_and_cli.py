@@ -670,6 +670,82 @@ def test_cli_generates_metadata_from_url_with_matching_options(monkeypatch, tmp_
     assert payload["job_id"] == "vid-url"
 
 
+def test_cli_source_url_alias_generates_metadata_from_url(monkeypatch, tmp_path):
+    from leo_video_pipeline.cli import CliApplication, VideoCreator
+    from leo_video_pipeline.core_api import VideoJobResult
+    from leo_video_pipeline.schema.metadata_schema import GeneratedMetadataFiles
+
+    input_dir = tmp_path / "input-source-url"
+    output_dir = tmp_path / "output-source-url"
+    input_dir.mkdir()
+    source_path = input_dir / "source-metadata.json"
+    source_path.write_text(json.dumps({
+        "author": "Big Data Vietnam",
+        "website": "https://www.bigdatavietnam.org",
+        "source_url": "https://www.bigdatavietnam.org/article",
+        "final_title": "Vietnam AI",
+        "call_to_action": "Learn more",
+        "input_dir": ".",
+        "topic": "AI interview",
+        "language": "vi",
+    }))
+    generated = GeneratedMetadataFiles(
+        input_dir / "video-metadata.md",
+        source_path,
+        SimpleNamespace(),
+    )
+    seen = {}
+
+    monkeypatch.setattr(
+        "leo_video_pipeline.schema.metadata_schema.generate_metadata_from_url",
+        lambda url, directory, destination, **kwargs: (
+            seen.update(url=url, input_dir=directory, output_dir=destination)
+            or generated
+        ),
+    )
+
+    class CreatorContext:
+        def __enter__(self):
+            return SimpleNamespace()
+
+        def __exit__(self, *_args):
+            return None
+
+    result = VideoJobResult(
+        job_id="vid-source-url",
+        video="artifact/video.mp4",
+        voiceover="artifact/voice.mp3",
+        segments=1,
+        duration=1.0,
+        av_delta_seconds=0.0,
+    )
+    monkeypatch.setattr(
+        VideoCreator,
+        "open",
+        staticmethod(lambda **_kwargs: CreatorContext()),
+    )
+    monkeypatch.setattr(
+        "leo_video_pipeline.cli.CliApplication._execute",
+        staticmethod(lambda *_args, **_kwargs: ("vid-source-url", result)),
+    )
+
+    payload = CliApplication().run([
+        "--source-url",
+        "https://www.bigdatavietnam.org/article",
+        "--language",
+        "vi",
+        "--input-dir",
+        str(input_dir),
+        "--output-dir",
+        str(output_dir),
+    ])
+
+    assert seen["url"] == "https://www.bigdatavietnam.org/article"
+    assert seen["input_dir"] == input_dir
+    assert seen["output_dir"] == output_dir
+    assert payload["job_id"] == "vid-source-url"
+
+
 @pytest.mark.parametrize(
     ("argv", "message"),
     [

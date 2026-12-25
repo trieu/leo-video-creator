@@ -245,8 +245,9 @@ Generate metadata from the main readable content of a public web page:
 
 The page is fetched as HTML, its navigation and boilerplate are removed, and the extracted
 evidence is used to generate `video-metadata.md` and schema-valid `source-metadata.json`.
-Runnable metadata is written to `--input-dir` and mirrored to `--output-dir`. The output
-directory also receives `web-content.md` and `web-content.json` with the extracted source.
+All runnable metadata and extracted web artifacts (`video-metadata.md`,
+`source-metadata.json`, `web-content.md`, and `web-content.json`) are written to `--input-dir`.
+The `--output-dir` is used only for generated delivery files such as `video.mp4`.
 The normal command options override generated metadata. Python callers can use the same workflow:
 
 ```python

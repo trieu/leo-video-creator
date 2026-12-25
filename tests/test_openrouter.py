@@ -111,7 +111,7 @@ def test_in_flight_credit_error_is_retried_until_request_succeeds():
         return "ok"
 
     assert with_retry(request, 3, sleep=sleeps.append) == "ok"
-    assert sleeps == [2, 4]
+    assert sleeps == [5, 10]
 
 
 @pytest.mark.parametrize(
