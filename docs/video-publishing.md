@@ -1,11 +1,11 @@
 # LEO Video Creator — Two Independent Agentic Pipelines
 
-**Plan version:** 3.1
+**Plan version:** 4.0
 **Audit date:** 2026-12-26
-**Current package version:** `0.2.14`
-**Implementation status:** Publishing is not implemented. The publishing package is only a
-placeholder; this document is the development contract.
-**Release train:** `0.3.x` (YouTube), `0.4.x` (TikTok), then `0.5.x` (FastAPI and operator UI)
+**Release version:** `0.3.1`
+**Implementation status:** Complete YouTube Shorts publishing release. The existing
+`text-to-video` pipeline remains unchanged; the new `video-to-social` LangGraph publishes the
+committed MP4 to YouTube Shorts.
 
 ## 1. Audit conclusion
 
@@ -24,16 +24,14 @@ In particular:
 4. The existing `leo_video_pipeline/schema/job.schema.json` remains the source configuration
    schema for video generation. A new publishing schema validates a later operation against a
    completed `job_id`.
-5. YouTube and TikTok do not share a generic "publish" operation. YouTube creates a video with
-   a selected privacy/schedule state. TikTok either sends a draft to the creator's inbox or
-   requests a direct post.
-6. YouTube supports scheduling, but TikTok's Content Posting API does not.
-7. A TikTok inbox upload cannot carry the direct-post caption, privacy, disclosure, or interaction
-   settings. The creator chooses those later in TikTok.
-8. Neither reviewed API exposes a general-purpose idempotency key. The application can prevent
+5. This release targets YouTube Shorts only. The schema, models, and adapter do not silently
+   enable unimplemented providers.
+6. YouTube does not expose a separate Shorts endpoint. The adapter uses `videos.insert`;
+   classification follows the current square/vertical shape and duration eligibility rules.
+7. The YouTube API reviewed here exposes no general-purpose idempotency key. The application can prevent
    accidental known-state retries, but must move an unknown committed outcome to manual
    reconciliation instead of claiming exactly-once delivery.
-9. Current renderer output already meets the normal MP4/H.264/AAC requirements, but publishing
+8. Current renderer output already meets the normal MP4/H.264/AAC requirements, but publishing
    must probe the completed bytes; it must not trust requested settings.
 
 ## 2. Current-code baseline
@@ -51,8 +49,8 @@ In particular:
 | Locks | SQLite and PostgreSQL implement independent generation-job locks. | Add publishing-record locks with equivalent semantics. Do not reuse the generation lock. |
 | Persistence | `storage` supports memory, SQLite, and PostgreSQL. | Add all three publishing stores or explicitly block unsupported combinations. |
 | Packaging | `pyproject.toml` discovers `leo_video_pipeline` but not the nested `leo_video_pipeline.publishing` package. | Include the publishing package in package discovery and add packaging tests. |
-| Dependencies | Google upload/OAuth libraries already exist in the base dependency list and `httpx` is available. | Use an injectable HTTP/SDK boundary. TikTok does not require a new SDK in the base plan. |
-| Web | FastAPI is an optional dependency, but there is no `apps/web` implementation. | Treat the web service as a composition layer in `0.5.x`, not as a publishing engine. |
+| Dependencies | Google upload/OAuth libraries already exist in the base dependency list. | Use an injectable Google API client and credential boundary. |
+| Web | There is no publishing web app in `0.3.1`. | The Python API and CLI are the supported release surfaces. |
 
 Known current render constraints:
 
@@ -105,16 +103,15 @@ VideoToSocialPipeline LangGraph
   prepare -> preflight -> capabilities -> approve
        -> initialize -> transfer -> poll -> reconcile -> complete
        |
-       +----------------------+----------------------+
-       v                                             v
-YouTubeAdapter                              TikTokAdapter
-videos.insert                               direct post init
-thumbnails.set                              or inbox upload init
-videos.list                                 file upload / URL pull
-       |                                             |
-       +----------------------+----------------------+
-                              v
-                        PublishStore
+       |
+       v
+YouTubeAdapter
+  videos.insert
+  thumbnails.set
+  videos.list
+       |
+       v
+PublishStore
 ```
 
 ### Independence invariants
@@ -194,7 +191,6 @@ leo_video_pipeline/publishing/
     credentials.py          # Credential references and token refresh boundary
     media.py                # FFprobe preflight and bounded file materialization/streaming
     youtube.py              # YouTube Data API adapter
-    tiktok.py               # TikTok Content Posting API adapter
     errors.py               # Typed retryable, permanent, unknown-outcome, approval errors
 ```
 
@@ -206,25 +202,11 @@ storage/
     publishing_postgres.py  # PostgreSQL records, migrations, and advisory locks
 ```
 
-```text
-apps/web/
-    main.py
-    dependencies.py
-    security.py
-    routes/
-        jobs.py
-        publishing.py
-        oauth.py
-        health.py
-```
-
-### Required public surface
+### Implemented public surface
 
 - `VideoToSocialInput`
 - `PublishingConfig`
 - `YouTubePublishConfig`
-- `TikTokDirectPublishConfig`
-- `TikTokInboxPublishConfig`
 - `PublishingResult`
 - `PlatformPublishResult`
 - `VideoToSocialPipeline.build_graph`, `run`, and `resume`
@@ -232,8 +214,25 @@ apps/web/
 - `VideoToSocialInput.from_video_result` or an explicit handoff service
 - No publishing methods on `VideoCreator` or `VideoService`; callers use a separate publishing
   facade after obtaining the generation result
-- CLI commands that operate by `job_id`, publishing revision, and optional platform filter
+- CLI commands that operate by generation `job_id` or persisted publishing record ID
 - Public exports from both `leo_video_pipeline` and `leo_video_creator`
+
+The CLI publishes work as a separate command tree:
+
+```text
+leo-video-creator publish plan --config publishing.json --job-id GENERATION_JOB_ID
+leo-video-creator publish plan --config publishing.json --video video-manifest.json
+leo-video-creator publish approve RECORD_ID --channel-id ID --channel-title TITLE
+leo-video-creator publish execute RECORD_ID
+leo-video-creator publish retry RECORD_ID
+leo-video-creator publish status RECORD_ID
+leo-video-creator publish reconcile RECORD_ID --remote-operation-absent
+```
+
+Every command supports publishing storage overrides (`--storage-backend`, `--sqlite-path`,
+`--database-url`, `--checkpoint-path`, and `--artifact-dir`) and emits JSON. The publishing
+runtime environment variables and named credential references are documented in
+`.env.example`.
 
 Adapters must accept injected clients. Unit and contract tests must not require live credentials,
 real uploads, or network access.
@@ -273,7 +272,7 @@ Commit the following as `leo_video_pipeline/schema/publishing.schema.json` and p
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://leocdp.com/schemas/publishing.schema.json",
-  "title": "LEO Publishing Intent",
+  "title": "LEO YouTube Publishing Intent",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -302,19 +301,16 @@ Commit the following as `leo_video_pipeline/schema/publishing.schema.json` and p
     "platforms": {
       "type": "array",
       "minItems": 1,
-      "maxItems": 2,
+      "maxItems": 1,
       "items": {
-        "oneOf": [
-          { "$ref": "#/$defs/youtube" },
-          { "$ref": "#/$defs/tiktokDirect" },
-          { "$ref": "#/$defs/tiktokInbox" }
-        ]
+        "$ref": "#/$defs/youtube"
       }
     }
   },
   "$defs": {
     "nonBlank": {
       "type": "string",
+      "minLength": 1,
       "pattern": "\\S"
     },
     "credentialsRef": {
@@ -336,9 +332,11 @@ Commit the following as `leo_video_pipeline/schema/publishing.schema.json` and p
       ],
       "properties": {
         "platform": {
+          "type": "string",
           "const": "youtube"
         },
         "mode": {
+          "type": "string",
           "const": "upload"
         },
         "credentials_ref": {
@@ -347,11 +345,13 @@ Commit the following as `leo_video_pipeline/schema/publishing.schema.json` and p
         "title": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 100
+          "maxLength": 100,
+          "pattern": "^[^<>]*$"
         },
         "description": {
           "type": "string",
-          "maxLength": 5000
+          "maxLength": 5000,
+          "pattern": "^[^<>]*$"
         },
         "tags": {
           "type": "array",
@@ -368,6 +368,7 @@ Commit the following as `leo_video_pipeline/schema/publishing.schema.json` and p
           "default": "27"
         },
         "privacy": {
+          "type": "string",
           "enum": ["public", "unlisted", "private"]
         },
         "scheduled_at": {
@@ -388,8 +389,7 @@ Commit the following as `leo_video_pipeline/schema/publishing.schema.json` and p
           "default": true
         },
         "thumbnail": {
-          "type": "string",
-          "description": "Trusted local path or artifact key resolved at approval time."
+          "$ref": "#/$defs/nonBlank"
         }
       },
       "allOf": [
@@ -398,148 +398,6 @@ Commit the following as `leo_video_pipeline/schema/publishing.schema.json` and p
           "then": {
             "properties": {
               "privacy": { "const": "private" }
-            }
-          }
-        }
-      ]
-    },
-    "fileUpload": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["transfer_method"],
-      "properties": {
-        "transfer_method": {
-          "const": "FILE_UPLOAD"
-        }
-      }
-    },
-    "pullFromUrl": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["transfer_method", "verified_video_url"],
-      "properties": {
-        "transfer_method": {
-          "const": "PULL_FROM_URL"
-        },
-        "verified_video_url": {
-          "type": "string",
-          "format": "uri",
-          "pattern": "^https://"
-        }
-      }
-    },
-    "tiktokSource": {
-      "oneOf": [
-        { "$ref": "#/$defs/fileUpload" },
-        { "$ref": "#/$defs/pullFromUrl" }
-      ]
-    },
-    "tiktokCommon": {
-      "type": "object",
-      "properties": {
-        "platform": {
-          "const": "tiktok"
-        },
-        "credentials_ref": {
-          "$ref": "#/$defs/credentialsRef"
-        }
-      }
-    },
-    "tiktokDirect": {
-      "allOf": [
-        { "$ref": "#/$defs/tiktokCommon" },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "platform",
-            "mode",
-            "credentials_ref",
-            "title",
-            "privacy_level",
-            "allow_comments",
-            "allow_duet",
-            "allow_stitch",
-            "brand_content",
-            "brand_organic",
-            "is_aigc",
-            "source"
-          ],
-          "properties": {
-            "platform": {
-              "const": "tiktok"
-            },
-            "mode": {
-              "const": "direct"
-            },
-            "credentials_ref": {
-              "$ref": "#/$defs/credentialsRef"
-            },
-            "title": {
-              "type": "string",
-              "maxLength": 2200
-            },
-            "privacy_level": {
-              "enum": [
-                "PUBLIC_TO_EVERYONE",
-                "MUTUAL_FOLLOW_FRIENDS",
-                "FOLLOWER_OF_CREATOR",
-                "SELF_ONLY"
-              ]
-            },
-            "allow_comments": {
-              "type": "boolean"
-            },
-            "allow_duet": {
-              "type": "boolean"
-            },
-            "allow_stitch": {
-              "type": "boolean"
-            },
-            "brand_content": {
-              "type": "boolean"
-            },
-            "brand_organic": {
-              "type": "boolean"
-            },
-            "is_aigc": {
-              "type": "boolean"
-            },
-            "video_cover_timestamp_ms": {
-              "type": "integer",
-              "minimum": 0
-            },
-            "source": {
-              "$ref": "#/$defs/tiktokSource"
-            }
-          }
-        }
-      ]
-    },
-    "tiktokInbox": {
-      "allOf": [
-        { "$ref": "#/$defs/tiktokCommon" },
-        {
-          "type": "object",
-          "additionalProperties": false,
-          "required": [
-            "platform",
-            "mode",
-            "credentials_ref",
-            "source"
-          ],
-          "properties": {
-            "platform": {
-              "const": "tiktok"
-            },
-            "mode": {
-              "const": "inbox"
-            },
-            "credentials_ref": {
-              "$ref": "#/$defs/credentialsRef"
-            },
-            "source": {
-              "$ref": "#/$defs/tiktokSource"
             }
           }
         }
@@ -555,15 +413,9 @@ Schema-model parity rules:
    implement this Pydantic validator.
 2. Normalize tag totals in addition to per-tag length. YouTube permits 500 total characters and
    silently drops some invalid/duplicate tags.
-3. TikTok's 2,200-character caption limit is in UTF-16 runes, not Python code points. Use a
-   documented helper and contract tests with astral characters.
-4. JSON Schema cannot express TikTok account capability. At approval/execution, check the chosen
-   privacy value against the latest `privacy_level_options`, duration against
-   `max_video_post_duration_sec`, and interaction flags against creator settings.
-5. TikTok inbox mode intentionally has no caption, privacy, schedule, interaction, or disclosure
-   fields. Those are chosen when the creator completes the draft in TikTok.
-6. A scheduled YouTube video is represented as `privacy: private` plus `scheduled_at`.
-7. Keep secrets, bearer tokens, OAuth code, refresh tokens, upload URLs, and resumable session
+3. A scheduled YouTube video is represented as `privacy: private` plus `scheduled_at`; the manager
+   rechecks that the schedule is still in the future immediately before upload.
+4. Keep secrets, bearer tokens, OAuth code, refresh tokens, upload URLs, and resumable session
    URLs outside this schema.
 
 ### 4.3 Example
@@ -593,31 +445,13 @@ Schema-model parity rules:
       "contains_synthetic_media": false,
       "paid_product_placement": false,
       "notify_subscribers": false
-    },
-    {
-      "platform": "tiktok",
-      "mode": "direct",
-      "credentials_ref": "TIKTOK_PRIMARY",
-      "title": "Bạn đang thấy thế giới, hay chỉ thấy mô hình của não bộ? #Neuroscience #Dataism #Consciousness",
-      "privacy_level": "SELF_ONLY",
-      "allow_comments": false,
-      "allow_duet": false,
-      "allow_stitch": false,
-      "brand_content": false,
-      "brand_organic": false,
-      "is_aigc": false,
-      "video_cover_timestamp_ms": 1000,
-      "source": {
-        "transfer_method": "FILE_UPLOAD"
-      }
     }
   ]
 }
 ```
 
-The `FILE_UPLOAD` example is valid for a local/development video. For production server-side
-artifacts, TikTok's current product guidance says to prefer `PULL_FROM_URL` with an HTTPS URL
-on a verified domain or exact URL prefix. Keep an expiry/revocation strategy for any server URL.
+The media itself is not embedded in this configuration. The handoff adapter resolves the exact
+committed artifact for `job_id` and verifies its digest before the publishing graph runs.
 
 ### 4.4 Rendering is preflighted, not reconfigured
 
@@ -645,7 +479,7 @@ Required record fields:
 |---|---|
 | `job_id` | Succeeded generation job. |
 | `publishing_revision` | Explicitly new publishing intent; never increment on retry. |
-| `platform` | `youtube` or `tiktok`. |
+| `platform` | `youtube` in `0.3.1`. |
 | `config_fingerprint` | SHA-256 of canonical, approved intent. Must not change after approval. |
 | `artifact_sha256` | Digest of the exact uploaded/rendered bytes. |
 | `artifact_size` | Exact upload byte size. |
@@ -655,8 +489,6 @@ Required record fields:
 | `operation_status` | Persisted state-machine state. |
 | `operation_key` | Internal correlation key; not sent as an unsupported platform idempotency key. |
 | `platform_post_id` | YouTube video ID, when known. |
-| `platform_publish_id` | TikTok initialization ID, when known. |
-| `platform_public_post_ids` | TikTok public post IDs; may be empty or contain multiple IDs for an inbox draft. |
 | `upload_progress` | Known bytes/chunk number, upload URI reference, or session state. |
 | `processing_status` | Latest normalized provider state. |
 | `published_url` | Canonical URL only when the platform exposes/derives it safely. |
@@ -711,9 +543,9 @@ Approval and retries:
 5. A deliberate second post requires a new publishing revision and may create a new platform post.
 6. A platform initialization whose response is lost goes to `awaiting_manual_reconciliation`.
    Do not automatically initialize it again.
-7. Once a YouTube video ID or TikTok `publish_id` is known, retries resume/poll that operation;
+7. Once a YouTube video ID is known, retries poll that operation;
    they do not initialize a duplicate.
-8. TikTok upload URLs and YouTube resumable session URLs are transient, sensitive transport
+8. YouTube resumable session URLs are transient, sensitive transport
    artifacts. Encrypt or store them in a restricted operation store, redact them from records,
    logs, CLI output, and errors, and persist only a redacted/reference form in ordinary JSON.
 
@@ -790,119 +622,6 @@ Resumable upload behavior:
   operator-confirmed lookup. Do not blindly create a second video.
 - Poll processing with bounded exponential backoff and provider-aware rate limits.
 
-### 6.2 TikTok Content Posting API
-
-Exact endpoints:
-
-| Operation | Endpoint | Scope |
-|---|---|---|
-| Direct video initialization | `POST https://open.tiktokapis.com/v2/post/publish/video/init/` | `video.publish` |
-| Inbox/draft initialization | `POST https://open.tiktokapis.com/v2/post/publish/inbox/video/init/` | `video.upload` |
-| Creator info | `POST https://open.tiktokapis.com/v2/post/publish/creator_info/query/` | `video.publish` |
-| Post/upload status | `POST https://open.tiktokapis.com/v2/post/publish/status/fetch/` | `video.publish` or `video.upload` |
-| File transfer | `PUT` to the returned `upload_url` | No separate OAuth header scope; URL itself is capability-sensitive |
-
-`video.upload` and `video.publish` are scopes, not endpoint names.
-
-#### Direct mode
-
-Required flow:
-
-1. Fetch creator info immediately before review/approval.
-2. Show the creator nickname/account and only the privacy options returned for that creator.
-3. Require an explicit user selection; do not preselect privacy.
-4. Require explicit interaction settings. The UX must not enable comment, Duet, or Stitch by
-   default; disable choices forbidden by creator settings.
-5. Validate the actual video duration against `max_video_post_duration_sec`.
-6. Collect commercial-content choices and explicit user consent to the applicable TikTok
-   confirmation/policy language.
-7. Preview the content and require express consent before initialization.
-8. Initialize direct posting, transfer the file, then poll or receive webhook status.
-
-Request mapping:
-
-| Intent field | TikTok API field |
-|---|---|
-| `title` | `post_info.title` (caption) |
-| `privacy_level` | `post_info.privacy_level` |
-| `allow_comments` | inverse of `post_info.disable_comment` |
-| `allow_duet` | inverse of `post_info.disable_duet` |
-| `allow_stitch` | inverse of `post_info.disable_stitch` |
-| `brand_content` | `post_info.brand_content_toggle` |
-| `brand_organic` | `post_info.brand_organic_toggle` |
-| `is_aigc` | `post_info.is_aigc` |
-| `video_cover_timestamp_ms` | `post_info.video_cover_timestamp_ms` |
-
-Rules:
-
-- Direct-post initialization is limited to 6 requests/minute per user token.
-- Creator-info requests are limited to 20/minute per user token.
-- Status requests are limited to 30/minute per user token.
-- The caption limit is currently 2,200 UTF-16 runes.
-- Branded content cannot be private in the current product UX rules. Validate this combination
-  at intent/approval time.
-- `privacy_level` must match the creator-info response. Do not persist a universal default.
-- Until the app passes TikTok's Content Posting API audit, direct posts are private-only.
-- Unaudited use is restricted by user caps; audited clients also have creator/post caps.
-- TikTok's intended-use and audit rules do not support an unreviewed private/internal uploader as a
-  general product path. A CLI smoke test is acceptable only for development; public release must
-  follow the audit path and user-controlled UX.
-- `PUBLISH_COMPLETE` means the operation completed. A public post ID is returned only after
-  public publication/moderation. Do not declare an inaccessible or private post "public."
-
-#### Inbox/draft mode
-
-Inbox upload accepts only transfer source information. It does not accept caption, privacy,
-interactions, or commercial-content settings in the video-init request. The user completes those
-choices in TikTok after receiving an inbox notification.
-
-Rules:
-
-- A draft can remain `SEND_TO_USER_INBOX`; that is not a published post.
-- At most five pending uploads may be unposted in a 24-hour window.
-- One inbox upload may eventually create more than one public post. Do not force a one-to-one
-  relationship between `publish_id` and post ID.
-- Poll until inbox delivery for upload completion, then keep a separate `awaiting_creator_action`
-  state until TikTok reports `PUBLISH_COMPLETE`, if that lifecycle is required.
-
-#### TikTok transfer and media rules
-
-Current media requirements:
-
-- Format: MP4 recommended; WebM and MOV are accepted.
-- Codec: H.264 recommended; H.265, VP8, and VP9 are accepted.
-- Frame rate: 23–60 fps.
-- Width and height: each 360–4096 pixels.
-- File size: at most 4 GB.
-- Duration: at most 10 minutes, but the account's creator-info maximum applies and may be 3 or 5
-  minutes.
-
-Transfer:
-
-- `FILE_UPLOAD`: initialization returns an `upload_url` valid for one hour. Upload sequential
-  chunks with `Content-Range`, respecting current 5–64 MB chunks, a final chunk up to 128 MB, and
-  1–1,000 chunks.
-- A file smaller than 5 MB is sent whole. A file larger than 64 MB must be chunked.
-- `total_chunk_count` must equal `floor(video_size / chunk_size)` under TikTok's documented
-  trailing-byte rule. Do not implement an independent approximation.
-- Persist only the needed upload progress and a protected reference to the short-lived URL.
-- `PULL_FROM_URL`: require an HTTPS URL on a verified TikTok app domain or exact URL prefix, with
-  no redirects and availability for up to one hour. TikTok verifies this; local `url_is_allowed`
-  logic alone is insufficient.
-- `PULL_FROM_URL` is preferred for existing production server-side storage under current TikTok
-  guidance. A local-file mode can use `FILE_UPLOAD`.
-- Never let an arbitrary user URL become `PULL_FROM_URL`. Enforce allowlisted verified URL
-  prefixes, HTTPS, no credentials/query secrets where avoidable, and SSRF-safe generation.
-
-Error handling:
-
-- Treat TikTok HTTP 5xx and documented `internal` failures as retryable.
-- Treat invalid scope/token as credential actions, not media retries.
-- Treat privacy mismatch as a new creator-info/approval cycle.
-- Treat user bans, spam-risk terminal codes, and permanent format/duration errors as non-retryable.
-- Always check TikTok's structured `error.code`, including HTTP 200 responses with a failure in
-  the body.
-
 ## 7. `video-to-social` LangGraph pipeline behavior
 
 The second graph is the authority for publishing transitions. `PublishingManager` is only an
@@ -914,14 +633,11 @@ Recommended ordered/conditional nodes:
 1. `prepare_input` — load the immutable publishing handoff and verify that `artifact_sha256`
    still matches.
 2. `preflight_media` — probe the committed bytes and enforce shared and platform media limits.
-3. `load_capabilities` — query account/channel capabilities when required, especially TikTok
-   creator info.
+3. `load_capabilities` — query the active YouTube channel identity and verify approval binding.
 4. `await_approval` — interrupt until an explicit, fingerprint-bound approval exists.
-5. `initialize_operation` — call YouTube insert or the selected TikTok init endpoint once.
-6. `transfer_media` — resume a YouTube session or send ordered TikTok chunks/URL pull; skip if
-   initialization did not require app-side transfer.
-7. `poll_status` — continue or interrupt until processing, inbox delivery, scheduling, or
-   publication reaches a known terminal/intermediate state.
+5. `initialize_operation` — call YouTube `videos.insert` once.
+6. `transfer_media` — continue the active resumable YouTube request.
+7. `poll_status` — inspect processing and the scheduled/published state.
 8. `apply_followup` — for example, upload a YouTube thumbnail after successful processing.
 9. `complete` — persist normalized platform output and finish the publishing run.
 10. `reconcile` — a conditional node for known operation IDs with ambiguous local state; unknown
@@ -957,7 +673,7 @@ Credential requirements:
 - Redact access tokens, refresh tokens, OAuth headers, authorization codes, upload URLs,
   resumable session URLs, client secrets, and signed media URLs from logs, errors, audit records,
   CLI output, test snapshots, and receipts.
-- Google and TikTok accounts can revoke grants. Refresh failure transitions to a credential
+- Google accounts can revoke grants. Refresh failure transitions to a credential
   action, not an endless API retry.
 
 Scheduling and post-render behavior:
@@ -967,141 +683,73 @@ Scheduling and post-render behavior:
 - It is sequential only at the application boundary: pipeline 1 completes, the handoff adapter
   creates `VideoToSocialInput`, then pipeline 2 is submitted independently.
 - A pending/failed publication must not change the generation result.
-- TikTok has no Content Posting API schedule. Emulate scheduling only with an application worker
-  that waits and starts a post; that is still a direct API operation at the selected time and
-  requires fresh creator info/consent validity.
 - Public execution should not begin without an explicit approved intent.
 
-## 8. Development plan and release gates
+## 8. `0.3.1` — complete YouTube publishing release
 
-### `0.3.x` — YouTube publishing foundation
+The contracts, persistence, credentials/media, manager, adapter, and surfaces are one release
+milestone.
 
-#### 0.3.1 — contracts and schema
+### Contracts and generation independence
 
-- [ ] Keep the current generation schema and `PipelineRequest` parity test unchanged for publishing.
-- [ ] Add `publishing.schema.json`, package it, and validate it with Draft 2020-12.
-- [ ] Add a runtime/JSON parity test for publishing Pydantic models and platform discriminators.
-- [ ] Add strict models separate from `JobSpec`; reject secrets and unknown properties.
-- [ ] Add immutable `VideoToSocialInput` and an explicit succeeded-generation handoff adapter.
-- [ ] Define publishing revision, approved fingerprint, artifact digest, and account snapshot.
-- [ ] Prove the proposed `video-to-social` LangGraph has its own state, checkpointer namespace,
-      node contracts, and publishing record lock.
-- [ ] Validate YouTube scheduling, disclosure, title/description/tag totals, and privacy at model
-      and manager boundaries.
-- [ ] Include `leo_video_pipeline.publishing` in package discovery and public exports.
+- [x] Keep the generation schema, `PipelineRequest`, `JobSpec`, `VideoCreator`, `VideoService`, and
+      existing `VideoPipeline` unchanged.
+- [x] Add and package `publishing.schema.json`; validate it with Draft 2020-12.
+- [x] Add strict YouTube-only publishing Pydantic models and reject secrets/unknown properties.
+- [x] Add immutable `VideoToSocialInput` and a succeeded-generation handoff adapter.
+- [x] Bind publishing revision, intent fingerprint, artifact digest, account identity, and
+      approval consent.
+- [x] Prove the `video-to-social` LangGraph has its own state, checkpoint namespace, record lock,
+      and thread IDs.
+- [x] Export the publishing package from both public Python packages without changing generation
+      methods.
 
-#### 0.3.2 — persistence, credentials, media, manager
+### Persistence, credentials, and media
 
-- [ ] Add publishing record/audit contracts and memory, SQLite, PostgreSQL stores.
-- [ ] Implement per-record non-blocking locks and uniqueness migrations.
-- [ ] Add safe transitions for every pre/post remote boundary and process restart.
-- [ ] Implement artifact streaming/materialization so no multi-GB whole-file memory load is required.
-- [ ] Add FFprobe preflight for container, duration, dimensions, frame rate, codecs, A/V streams,
-      byte size, digest, and aspect ratio.
-- [ ] Implement planning, approval, execution, retry, polling, and manual reconciliation.
-- [ ] Implement them as LangGraph nodes; do not duplicate the lifecycle as an independent manager
-      state machine.
-- [ ] Implement retry budgets with provider-aware categories and `next_attempt_at`.
-- [ ] Implement secret redaction and security-focused tests.
+- [x] Add publishing record/audit contracts and memory, SQLite, and PostgreSQL stores.
+- [x] Enforce `(job_id, platform, publishing_revision)` uniqueness and per-record locks.
+- [x] Add streaming digest calculation and bounded artifact materialization.
+- [x] Add FFprobe preflight for container, duration, dimensions, frame rate, codecs, A/V streams,
+      size, digest, and Shorts shape/duration.
+- [x] Add an injectable credential store and environment-backed local adapter.
+- [x] Keep OAuth tokens, upload-session URLs, and signed transport values out of ordinary records
+      and results.
+- [x] Support token refresh configuration and retry-safe credential failures.
+- [x] Bind thumbnail bytes to approval and revalidate them before upload.
 
-#### 0.3.3 — YouTube adapter and surfaces
+### LangGraph, manager, and retry behavior
 
-- [ ] Implement OAuth and a fakeable YouTube client adapter.
-- [ ] Implement resumable `videos.insert` with protected session state.
-- [ ] Poll normalized upload/processing status.
-- [ ] Implement scheduling only for private, never-published videos.
-- [ ] Upload thumbnails after processing success.
-- [ ] Derive Shorts eligibility and clearly report that YouTube owns final classification.
-- [ ] Add Python and CLI planning, approval, execution, retry, status, and reconcile operations.
-- [ ] Add setup, scope, quota, scheduling, revocation, and duplicate-suspicion runbooks.
+- [x] Implement plan, approve, execute, retry, status, normalized result, and reconcile operations.
+- [x] Implement lifecycle transitions as the independent `video-to-social` LangGraph.
+- [x] Classify provider, quota, rate, network, credential, permanent, and unknown outcomes.
+- [x] Prevent a known operation from being initialized twice.
+- [x] Enforce retry budgets and `next_attempt_at` backoff.
+- [x] Route an ambiguous mutation outcome to manual reconciliation.
+- [x] Persist per-node checkpoints without sharing generation checkpoints.
 
-#### 0.3.x release gate
+### YouTube adapter and user surfaces
 
-- [ ] Existing generation regression suite passes unchanged.
-- [ ] No publishing import appears in `leo_video_pipeline/pipeline.py`, `service.py`, `jobs.py`,
-      or generation request/schema models.
-- [ ] Generation graph node order, state, checkpoint thread IDs, result shape, and artifact keys
-      remain unchanged.
-- [ ] Publishing unit tests pass without credentials or network.
-- [ ] Fake-client contract tests cover insert, resumable resume, unknown outcome, processing,
-      permanent failure, quota/rate failure, scheduling, and thumbnail sequence.
-- [ ] SQLite and PostgreSQL tests prove uniqueness, locking, restart recovery, and known-state
-      retry idempotence.
-- [ ] Security tests prove sensitive transport/OAuth data is absent from persisted and displayed
-      outputs.
-- [ ] An opt-in private/unlisted YouTube smoke test passes.
-- [ ] Generation and publishing remain independently observable and retryable.
-- [ ] Packaging tests prove the publishing package and schema are present in the wheel.
+- [x] Implement an injectable YouTube Data API adapter and resumable `videos.insert`.
+- [x] Poll normalized upload/processing status.
+- [x] Validate private-only scheduling and reject a schedule that is no longer future-dated.
+- [x] Upload a custom thumbnail only after successful processing.
+- [x] Report that Shorts classification is performed by YouTube after upload.
+- [x] Add Python composition via `open_publisher`.
+- [x] Add CLI actions: plan, approve, execute, retry, status, and reconcile.
+- [x] Document environment references, OAuth setup inputs, scopes, quotas, and operator recovery.
 
-### `0.4.x` — TikTok publishing and multi-platform proof
+### `0.3.1` release gate
 
-#### 0.4.1 — contracts and capabilities
-
-- [ ] Add strict `TikTokDirectPublishConfig` and `TikTokInboxPublishConfig`.
-- [ ] Query creator info before every direct-post approval/execution window.
-- [ ] Validate current privacy options, creator maximum duration, and interaction restrictions.
-- [ ] Implement caption UTF-16 length validation and the account/media checks.
-- [ ] Model `brand_content`, `brand_organic`, AI disclosure, and explicit user consent.
-- [ ] Document audited versus unaudited app behavior and the inability to promise public output
-      before audit.
-- [ ] Verify and record current scope approvals, app review status, and Content Posting API audit.
-
-#### 0.4.2 — adapter and operations
-
-- [ ] Implement TikTok direct and inbox initialization as separate operations.
-- [ ] Implement ordered chunk upload with exact TikTok byte-range rules.
-- [ ] Implement `PULL_FROM_URL` only for verified allowlisted HTTPS URLs with no redirects.
-- [ ] Persist `publish_id`, upload progress, `SEND_TO_USER_INBOX`, and public post ID lists.
-- [ ] Implement polling/webhook-normalized states for one or multiple posts per inbox draft.
-- [ ] Never reinitialize after an unknown init response; require reconciliation.
-- [ ] Provide clear "creator must open TikTok" UX and `awaiting_creator_action` state for drafts.
-- [ ] Extend Python/CLI targeting without weakening the `0.3.x` contracts.
-
-#### 0.4.x release gate
-
-- [ ] All `0.3.x` gates pass unchanged.
-- [ ] Fake-client tests cover creator-info changes, privacy mismatch, unaudited private behavior,
-      direct post, inbox delivery, chunk upload, URL pull, webhooks, and polling.
-- [ ] Multi-platform tests prove one platform failure does not stop another record.
-- [ ] One render can have independent approvals, attempts, URLs, IDs, errors, and status per
-      platform.
-- [ ] Unknown TikTok initialization is fail-safe and cannot be automatically duplicated.
-- [ ] An opt-in approved test-account smoke test passes. Private-only is the expected result for
-      an unaudited client.
-- [ ] App-audit, OAuth scope, account revocation, privacy limitation, and posting-cap runbooks are
-      complete.
-
-### `0.5.x` — FastAPI, UI, and application security
-
-- [ ] Add `apps/web` as a composition root around the tested core and stores.
-- [ ] Use an actual durable worker/queue in production; in-process background tasks are development
-      only.
-- [ ] Add authenticated/authorized API routes, pagination, versioning, idempotency, and correlation
-      IDs.
-- [ ] Implement OAuth callbacks with state, exact redirect allowlisting, server-side token storage,
-      secure cookies, CSRF, and revocation.
-- [ ] Add a TikTok direct-post review page that meets current Content Sharing Guidelines:
-      creator identity, no default privacy, explicit metadata/disclosure/interaction choices,
-      media preview, declaration, and express consent.
-- [ ] Add draft/inbox instructions and a state that is not presented as published.
-- [ ] Add upload limits, SSRF-safe media URLs, safe download names, rate limits, secret redaction,
-      audit events, and least-privilege roles.
-- [ ] Add worker restart, polling/webhook, database backup, artifact retention, metrics, and
-      operational alerts.
-
-#### 0.5.x release gate
-
-- [ ] All prior gates pass.
-- [ ] Route and browser tests cover the complete review, approval, transfer, processing, retry,
-      partial-success, and expired-OAuth flows.
-- [ ] TikTok review UX tests enforce no privacy default, creator settings, commercial-content
-      rules, required declaration, preview, and explicit consent.
-- [ ] Security tests cover CSRF, session handling, OAuth state, authorization, path/artifact access,
-      SSRF, upload limits, rate limits, and audit/redaction.
-- [ ] Production startup fails on insecure cookies, an open CORS policy, missing secrets, or
-      unconfigured credential storage.
-- [ ] Stop/restart tests resume only known operations and leave unknown outcomes for reconciliation.
-- [ ] Accessibility, deployment, backup, and incident-response documentation is complete.
+- [x] Existing generation regression suite passes unchanged.
+- [x] No publishing import appears in the generation pipeline, job model, service, or schema.
+- [x] Generation graph topology, checkpoints, result shape, and artifact keys remain unchanged.
+- [x] Publishing tests run without live credentials or network.
+- [x] Fake-client contracts cover upload, status, failure, retry, unknown outcome, account
+      binding, scheduling, and thumbnail order.
+- [x] Publishing stores prove uniqueness, locking, state transitions, and known-operation retry.
+- [x] Security tests cover redaction and reject sensitive persistence values.
+- [x] The wheel contains `leo_video_pipeline.publishing` and both JSON schemas.
+- [ ] Optional: run a maintainer-owned private/unlisted YouTube smoke upload before PyPI publish.
 
 ## 9. Required test matrix
 
@@ -1114,9 +762,6 @@ At minimum:
 - Every publishing JSON discriminator resolves to exactly one strict Pydantic model.
 - No duplicate platform is accepted.
 - YouTube scheduled-at requires private privacy.
-- TikTok inbox rejects direct-post-only metadata.
-- TikTok direct requires explicit privacy, interaction, commercial, and AIGC decisions.
-- Unicode caption limits use UTF-16 units.
 
 ### State and persistence tests
 
@@ -1126,8 +771,8 @@ At minimum:
   and thread ID.
 - The handoff adapter accepts only a succeeded generation result and produces the expected
   digest/FFprobe manifest without rerendering or mutating any generation artifact.
-- Pipeline 2 can resume after process restart from its own checkpoint without touching the
-  generation checkpoint.
+- Pipeline 2 resumes known provider operations from its own checkpoint without touching the
+  generation checkpoint; a lost pre-ID mutation is routed to reconciliation.
 - Duplicate plan creation returns the same record.
 - New publishing revision creates a distinct record.
 - The approved fingerprint and artifact digest are immutable.
@@ -1139,15 +784,12 @@ At minimum:
 ### Provider contract tests
 
 - YouTube insert body, scopes, resumable protocol, polling, thumbnail sequencing, and schedule.
-- TikTok exact init endpoints, creator info, direct/inbox separation, chunk ranges, URL pull,
-  structured error bodies, polling states, and multiple public post IDs.
 - Provider-like raw payloads are normalized and sanitized.
 
 ### Security tests
 
 - OAuth/token, signed URL, upload URL, and resumable session values cannot appear in records,
   logs, CLI output, result models, or tracebacks.
-- Arbitrary `PULL_FROM_URL` values are rejected.
 - Expired credentials and revoked grants terminate with explicit operator actions.
 
 ### Pipeline independence tests
@@ -1181,27 +823,6 @@ copy volatile limits into code without a versioned test or configuration.
   <https://developers.google.com/youtube/data/determine_quota_cost>
 - Custom thumbnails:
   <https://developers.google.com/youtube/data/reference/rest/v3/thumbnails/set>
-
-### TikTok
-
-- Content Posting API overview:
-  <https://developers.tiktok.com/docs/en/content-posting-api-overview>
-- Direct-post reference:
-  <https://developers.tiktok.com/docs/en/content-posting-api-reference-direct-post>
-- Inbox upload reference:
-  <https://developers.tiktok.com/docs/en/content-posting-api-reference-upload-video>
-- Creator-info reference:
-  <https://developers.tiktok.com/docs/en/content-posting-api-reference-query-creator-info>
-- Post-status reference:
-  <https://developers.tiktok.com/docs/en/content-posting-api-reference-get-video-status>
-- Media requirements:
-  <https://developers.tiktok.com/docs/en/content-posting-api-media-requirements>
-- Media transfer and chunking:
-  <https://developers.tiktok.com/docs/en/content-posting-api-media-transfer-guide>
-- File upload:
-  <https://developers.tiktok.com/docs/en/content-posting-api-reference-send-video-file>
-- Content Sharing Guidelines:
-  <https://developers.tiktok.com/docs/en/content-sharing-guidelines>
 
 Before each publishing release, record the review date and any changed limits in the release
 notes. If an official reference conflicts with this plan, the adapter implementation must follow

@@ -1024,7 +1024,7 @@ wheels = [
 
 [[package]]
 name = "leo-video-creator"
-version = "0.2.14"
+version = "0.3.1"
 source = { editable = "." }
 dependencies = [
     { name = "anthropic" },

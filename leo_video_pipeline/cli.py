@@ -5,6 +5,7 @@ import argparse
 import json
 import logging
 import os
+import sys
 import uuid
 from dataclasses import replace
 from importlib.metadata import PackageNotFoundError, version
@@ -18,6 +19,10 @@ from .core_api import VideoCreator, VideoJobRequest, VideoJobResult
 from .delivery import DeliveryPaths
 from .image import ensure_topic_image
 from .jobs import DEFAULT_SOURCE_METADATA, PipelineRequest
+from .publishing.handoff import VideoToSocialInputAdapter
+from .publishing.models import AccountSnapshot, PublishingConfig, VideoToSocialInput
+from .publishing.runtime import open_publisher
+from .runtime import open_service
 
 _METADATA_VALUE_OVERRIDES = (
     "keywords",
@@ -198,6 +203,162 @@ def build_parser() -> argparse.ArgumentParser:
     output.add_argument("--output", type=Path, metavar="FILE",
                     help="MP4 path; narration_full.mp3 is written beside it")
     return p
+
+
+def build_publishing_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="leo-video-creator publish",
+        description="Plan and operate independently persisted video publishing work.",
+    )
+    actions = parser.add_subparsers(dest="publishing_action", required=True)
+
+    plan = actions.add_parser("plan", help="create an immutable publishing plan")
+    plan.add_argument(
+        "--config",
+        "--publishing-config",
+        dest="publishing_config",
+        type=Path,
+        required=True,
+        metavar="JSON",
+    )
+    video_source = plan.add_mutually_exclusive_group(required=True)
+    video_source.add_argument(
+        "--job-id",
+        help="persisted succeeded generation job to adapt as publishing input",
+    )
+    video_source.add_argument(
+        "--video",
+        "--video-manifest",
+        dest="video_manifest",
+        type=Path,
+        metavar="JSON",
+        help="explicit validated publishing video manifest",
+    )
+    _add_publishing_runtime_options(plan)
+    generation = plan.add_argument_group("generation job persistence")
+    generation.add_argument(
+        "--generation-storage-backend",
+        choices=["memory", "sqlite", "postgres"],
+        help="storage backend used only to load the generation job",
+    )
+    generation.add_argument(
+        "--generation-sqlite-path",
+        type=Path,
+        metavar="FILE",
+        help="generation job SQLite path",
+    )
+    generation.add_argument(
+        "--generation-database-url",
+        metavar="URL",
+        help="generation job PostgreSQL URL",
+    )
+    generation.add_argument(
+        "--generation-artifact-dir",
+        type=Path,
+        metavar="DIR",
+        help="generation artifact store shared with publishing for --job-id plans",
+    )
+
+    approve = actions.add_parser("approve", help="freeze account identity and consent")
+    _add_record_id(approve)
+    approve.add_argument("--channel-id", required=True)
+    approve.add_argument("--channel-title", required=True)
+    approve.add_argument("--expected-fingerprint")
+    approve.add_argument("--actor-ref", default="cli:operator")
+    approve.add_argument("--consent-version", default="cli-approval-v1")
+    approve.add_argument("--context-ref")
+    _add_publishing_runtime_options(approve)
+
+    for action in ("execute", "retry", "status", "result"):
+        command = actions.add_parser(action, help=f"{action} a publishing record")
+        _add_record_id(command)
+        _add_publishing_runtime_options(command)
+        if action != "result":
+            command.add_argument(
+                "--result",
+                dest="normalized_result",
+                action="store_true",
+                help="emit the normalized publishing result instead of the record",
+            )
+
+    reconcile = actions.add_parser(
+        "reconcile",
+        help="resolve a remote operation with an unknown outcome",
+    )
+    _add_record_id(reconcile)
+    outcome = reconcile.add_mutually_exclusive_group(required=True)
+    outcome.add_argument("--platform-post-id")
+    outcome.add_argument("--remote-operation-absent", action="store_true")
+    thumbnail = reconcile.add_mutually_exclusive_group()
+    thumbnail.add_argument(
+        "--thumbnail-applied",
+        action="store_true",
+        dest="thumbnail_applied",
+        default=None,
+    )
+    thumbnail.add_argument(
+        "--no-thumbnail-applied",
+        action="store_false",
+        dest="thumbnail_applied",
+    )
+    reconcile.add_argument("--actor-ref", default="cli:operator")
+    reconcile.add_argument("--context-ref")
+    _add_publishing_runtime_options(reconcile)
+    return parser
+
+
+def _add_record_id(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "publishing_record_id",
+        nargs="?",
+        metavar="RECORD_ID",
+        help="record ID returned by publish plan",
+    )
+    parser.add_argument(
+        "--record-id",
+        "--publishing-record-id",
+        dest="record_id_option",
+        metavar="ID",
+        help="record ID returned by publish plan",
+    )
+
+
+def _add_publishing_runtime_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--storage-backend",
+        choices=["memory", "sqlite", "postgres"],
+        help="override publishing persistence backend",
+    )
+    parser.add_argument("--sqlite-path", type=Path, metavar="FILE")
+    parser.add_argument("--database-url", metavar="URL")
+    parser.add_argument("--checkpoint-path", type=Path, metavar="FILE")
+    parser.add_argument("--artifact-dir", type=Path, metavar="DIR")
+    parser.add_argument("--materialization-root", type=Path, metavar="DIR")
+    parser.add_argument(
+        "--credential-prefix",
+        metavar="PREFIX",
+        help="environment-variable prefix for named publishing credentials",
+    )
+    parser.add_argument(
+        "--max-provider-attempts",
+        type=int,
+        help="maximum initialize, transfer, and poll attempts per revision",
+    )
+    parser.add_argument(
+        "--retry-backoff-seconds",
+        type=float,
+        help="initial retry delay in seconds",
+    )
+    parser.add_argument(
+        "--retry-backoff-multiplier",
+        type=float,
+        help="retry delay multiplier; use 1 for fixed backoff",
+    )
+    parser.add_argument(
+        "--retry-max-backoff-seconds",
+        type=float,
+        help="maximum retry delay in seconds",
+    )
 
 
 def apply_overrides(settings: Settings, args: argparse.Namespace) -> Settings:
@@ -418,6 +579,10 @@ class CliApplication:
         self.parser = parser or build_parser()
 
     def run(self, argv: list[str] | None = None) -> dict:
+        command_line = list(argv) if argv is not None else sys.argv[1:]
+        if command_line and command_line[0] == "publish":
+            return self._run_publishing(command_line[1:])
+
         parsed = self.parser.parse_args(argv)
         if parsed.create_metadata_json or parsed.create_metadata_html:
             return self._create_metadata(parsed)
@@ -483,6 +648,134 @@ class CliApplication:
                 output=output,
             )
         return self._output_payload(job_id, result, output, voiceover)
+
+    def _run_publishing(self, argv: list[str]) -> dict:
+        parser = build_publishing_parser()
+        args = parser.parse_args(argv)
+        record_id = getattr(args, "record_id_option", None) or getattr(
+            args,
+            "publishing_record_id",
+            None,
+        )
+        if record_id is not None:
+            record_id = record_id.strip()
+            if not record_id:
+                parser.error("publishing record ID must not be blank")
+        elif args.publishing_action != "plan":
+            parser.error("a publishing record ID is required")
+
+        if args.publishing_action == "plan":
+            return self._publish_plan(args, parser)
+
+        with open_publisher(**self._publishing_runtime_kwargs(args)) as manager:
+            if args.publishing_action == "result":
+                return manager.result(record_id).model_dump(mode="json")
+            if args.publishing_action == "approve":
+                record = manager.approve(
+                    record_id,
+                    AccountSnapshot(
+                        channel_id=args.channel_id,
+                        channel_title=args.channel_title,
+                    ),
+                    expected_fingerprint=args.expected_fingerprint,
+                    actor_ref=args.actor_ref,
+                    consent_version=args.consent_version,
+                    context_ref=args.context_ref,
+                )
+            elif args.publishing_action == "execute":
+                record = manager.execute(record_id)
+            elif args.publishing_action == "retry":
+                record = manager.retry(record_id)
+            elif args.publishing_action == "status":
+                record = manager.status(record_id)
+            else:
+                record = manager.reconcile(
+                    record_id,
+                    platform_post_id=args.platform_post_id,
+                    remote_operation_absent=args.remote_operation_absent,
+                    thumbnail_applied=args.thumbnail_applied,
+                    actor_ref=args.actor_ref,
+                    context_ref=args.context_ref,
+                )
+            if getattr(args, "normalized_result", False):
+                return manager.result(record.publishing_record_id).model_dump(mode="json")
+            return record.model_dump(mode="json")
+
+    def _publish_plan(
+        self,
+        args: argparse.Namespace,
+        parser: argparse.ArgumentParser,
+    ) -> dict:
+        try:
+            config = PublishingConfig.model_validate_json(
+                args.publishing_config.read_text(encoding="utf-8")
+            )
+        except (OSError, ValueError) as error:
+            parser.error(f"could not load publishing config: {error}")
+
+        runtime_kwargs = self._publishing_runtime_kwargs(args)
+        if args.video_manifest is not None:
+            try:
+                video = VideoToSocialInput.model_validate_json(
+                    args.video_manifest.read_text(encoding="utf-8")
+                )
+            except (OSError, ValueError) as error:
+                parser.error(f"could not load video manifest: {error}")
+            with open_publisher(**runtime_kwargs) as manager:
+                return manager.plan(config, video).model_dump(mode="json")
+
+        job_id = args.job_id.strip()
+        if not job_id:
+            parser.error("--job-id must not be blank")
+        generation_kwargs = {
+            name.removeprefix("generation_"): value
+            for name in (
+                "generation_storage_backend",
+                "generation_sqlite_path",
+                "generation_database_url",
+                "generation_artifact_dir",
+            )
+            if (value := getattr(args, name, None)) is not None
+        }
+        with open_service(Settings.from_env(), **generation_kwargs) as service:
+            try:
+                job_record = service.jobs.get(job_id)
+            except KeyError:
+                parser.error(f"unknown generation job: {job_id}")
+            if job_record.status != "succeeded" or job_record.result is None:
+                parser.error(f"generation job is not persisted as succeeded: {job_id}")
+            result = VideoJobResult.model_validate(
+                {"job_id": job_id, **job_record.result}
+            )
+            adapter = VideoToSocialInputAdapter(
+                service.store,
+                materialization_root=runtime_kwargs.get("materialization_root"),
+            )
+            video = adapter.from_video_result(result, job_record=job_record)
+            with open_publisher(
+                **runtime_kwargs,
+                artifact_store=service.store,
+            ) as manager:
+                return manager.plan(config, video).model_dump(mode="json")
+
+    @staticmethod
+    def _publishing_runtime_kwargs(args: argparse.Namespace) -> dict[str, object]:
+        return {
+            name: getattr(args, name)
+            for name in (
+                "storage_backend",
+                "sqlite_path",
+                "database_url",
+                "checkpoint_path",
+                "artifact_dir",
+                "materialization_root",
+                "credential_prefix",
+                "max_provider_attempts",
+                "retry_backoff_seconds",
+                "retry_backoff_multiplier",
+                "retry_max_backoff_seconds",
+            )
+        }
 
     def _generate_metadata(self, args: argparse.Namespace) -> argparse.Namespace:
         from .schema.metadata_schema import generate_metadata_files

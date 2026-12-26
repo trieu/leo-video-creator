@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://leocdp.com/schemas/publishing.schema.json",
+  "title": "LEO YouTube Publishing Intent",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "job_id",
+    "publishing_revision",
+    "require_approval",
+    "platforms"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "job_id": {
+      "$ref": "#/$defs/nonBlank"
+    },
+    "publishing_revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "require_approval": {
+      "type": "boolean",
+      "default": true
+    },
+    "platforms": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1,
+      "items": {
+        "$ref": "#/$defs/youtube"
+      }
+    }
+  },
+  "$defs": {
+    "nonBlank": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "\\S"
+    },
+    "credentialsRef": {
+      "$ref": "#/$defs/nonBlank"
+    },
+    "youtube": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "platform",
+        "mode",
+        "credentials_ref",
+        "title",
+        "description",
+        "privacy",
+        "self_declared_made_for_kids",
+        "contains_synthetic_media",
+        "paid_product_placement"
+      ],
+      "properties": {
+        "platform": {
+          "type": "string",
+          "const": "youtube"
+        },
+        "mode": {
+          "type": "string",
+          "const": "upload"
+        },
+        "credentials_ref": {
+          "$ref": "#/$defs/credentialsRef"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[^<>]*$"
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 5000,
+          "pattern": "^[^<>]*$"
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "uniqueItems": true,
+          "default": []
+        },
+        "category_id": {
+          "type": "string",
+          "pattern": "^[0-9]+$",
+          "default": "27"
+        },
+        "privacy": {
+          "type": "string",
+          "enum": ["public", "unlisted", "private"]
+        },
+        "scheduled_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "self_declared_made_for_kids": {
+          "type": "boolean"
+        },
+        "contains_synthetic_media": {
+          "type": "boolean"
+        },
+        "paid_product_placement": {
+          "type": "boolean"
+        },
+        "notify_subscribers": {
+          "type": "boolean",
+          "default": true
+        },
+        "thumbnail": {
+          "$ref": "#/$defs/nonBlank"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": ["scheduled_at"]
+          },
+          "then": {
+            "properties": {
+              "privacy": {
+                "const": "private"
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -610,6 +610,31 @@ with VideoCreator.open() as creator:
 the opening credit. `language` controls narration, summaries, subtitles, and the closing card:
 `final_title` and `call_to_action` are translated into that language before `render_scenes`.
 
+## Publish a generated video to YouTube Shorts
+
+Publishing is a separate `video-to-social` LangGraph pipeline. It accepts the unchanged output of a
+succeeded `text-to-video` job, validates the committed MP4, and publishes it to YouTube without
+changing the generation job or re-rendering the media.
+
+The workflow is: configure credentials, create a publishing JSON, plan from the generation
+`job_id`, approve the destination channel, then execute and inspect the publishing record.
+
+```bash
+leo-video-creator publish plan \
+  --config publishing.json \
+  --job-id vid-your-generation-job-id
+leo-video-creator publish approve publish-your-record-id \
+  --channel-id UC_your_channel_id \
+  --channel-title "Your Channel" \
+  --actor-ref "operator:your-name" \
+  --consent-version "youtube-v1"
+leo-video-creator publish execute publish-your-record-id
+leo-video-creator publish result publish-your-record-id
+```
+
+See the [video-to-social user guide](docs/video-to-social.md) for OAuth setup, the complete
+publishing JSON, Python usage, scheduling, retries, and manual reconciliation.
+
 ## CLI
 
 ```bash
@@ -698,6 +723,8 @@ The test suite covers:
 - [Architecture](https://github.com/trieu/leo-video-creator/blob/main/docs/architecture.md)
 - [Kiến trúc hệ thống (Tiếng Việt)](https://github.com/trieu/leo-video-creator/blob/main/docs/architecture-vi.md)
 - [Developer notes](https://github.com/trieu/leo-video-creator/blob/main/docs/developer-notes.md)
+- [Publish videos to YouTube Shorts](docs/video-to-social.md)
+- [Video publishing architecture and release contract](https://github.com/trieu/leo-video-creator/blob/main/docs/video-publishing.md)
 - [Content types and distribution formats](https://github.com/trieu/leo-video-creator/blob/main/docs/content-types.md)
 - [Loại nội dung và định dạng video (Tiếng Việt)](https://github.com/trieu/leo-video-creator/blob/main/docs/content-types-vi.md)
 
@@ -706,6 +733,7 @@ The test suite covers:
 Keep credentials in `.env` or your deployment secret manager. Never commit:
 
 - provider API keys;
+- YouTube OAuth access, refresh, and client secrets;
 - database URLs or passwords;
 - service-account credentials;
 - private source media.
