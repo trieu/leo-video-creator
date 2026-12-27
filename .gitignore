@@ -1,5 +1,7 @@
 .env
 .venv/
+_secret
+
 build/
 dist/
 *.egg-info/

@@ -88,13 +88,14 @@ AdapterFactory = Callable[[PublishingCredentials], PublishAdapter]
 
 def default_youtube_adapter_factory(credentials: PublishingCredentials) -> PublishAdapter:
     """Construct an authorized YouTube client without contacting a credential network."""
+    expiry = credentials.expires_at
     google_credentials = Credentials(
         token=credentials.access_token,
         refresh_token=credentials.refresh_token,
         client_id=credentials.client_id,
         client_secret=credentials.client_secret,
         token_uri=credentials.token_uri,
-        expiry=credentials.expires_at,
+        expiry=expiry.astimezone(UTC).replace(tzinfo=None) if expiry is not None else None,
     )
     service = build(
         "youtube",

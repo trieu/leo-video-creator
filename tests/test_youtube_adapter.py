@@ -320,6 +320,8 @@ def test_default_adapter_passes_token_uri_to_google_refresh_credentials(monkeypa
 
     assert credentials_seen["token_uri"] == "https://oauth2.googleapis.com/token"
     assert credentials_seen["refresh_token"] == "refresh"
+    assert credentials_seen["expiry"] == datetime(2030, 1, 1)
+    assert credentials_seen["expiry"].tzinfo is None
 
 
 def test_refresh_credentials_require_token_uri():

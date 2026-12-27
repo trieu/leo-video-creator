@@ -148,6 +148,22 @@ def test_shorts_preflight_rejects_landscape_and_accepts_youtube_video_codec():
     )
 
 
+def test_shorts_preflight_rejects_video_longer_than_180_seconds():
+    assert (
+        validate_youtube_shorts_media(
+            media(duration_seconds=180),
+            size_bytes=12,
+        )
+        == "video/mp4"
+    )
+
+    with pytest.raises(InvalidPublishingArtifactError, match="cannot exceed 180 seconds"):
+        validate_youtube_shorts_media(
+            media(duration_seconds=180.01),
+            size_bytes=12,
+        )
+
+
 def test_ffprobe_probe_uses_injectable_subprocess():
     calls = []
 

@@ -1,23 +1,105 @@
-# Publish a Video to YouTube Shorts
+# Publish a Generated Video to YouTube Shorts
 
-LEO uses two independent agentic pipelines:
+LEO uses two independent pipelines:
 
-1. `text-to-video` creates and persists the final MP4.
-2. `video-to-social` validates a succeeded generation result and publishes that unchanged MP4 to
+1. `text-to-video` generates and persists the final MP4.
+2. `video-to-social` validates a succeeded generation job and publishes that unchanged MP4 to
    YouTube.
 
-The publishing flow never changes the generation job and never re-renders, crops, or transcodes the
-video. To use the CLI workflow below, the generation job must use durable SQLite or PostgreSQL
-storage so that its completed artifact can be loaded later.
+Publishing is a separate operation. It never rerenders, crops, transcodes, or modifies the
+generation job. The CLI examples below require the completed generation job to be stored in SQLite
+or PostgreSQL.
+
+## Before you start
+
+You need:
+
+- A completed generation job and its `job_id`.
+- A Google account with access to the destination YouTube channel.
+- The YouTube Data API v3 enabled in Google Cloud.
+- A Google OAuth **Desktop app** client.
+- `http://localhost:9191/` registered as the OAuth redirect URI.
+- The project virtual environment at `.venv`.
+
+Run the commands below from the repository root.
+
+## Fast path: plan, approve, and upload in one command
+
+With the default local SQLite storage, publish one generated job:
+
+```bash
+./shell/publish.sh --job-id vid-528d0d8550316aa6d0ea7371
+```
+
+The script uses `sample/publish-youtube/publishing.json` as the upload metadata, replaces its
+`job_id` with the supplied value, loads that exact persisted generation result, validates the actual
+MP4 against the YouTube Shorts rules, resolves the authorized channel from `.env`, and uploads the
+video. The publishing record ID is printed when the script finishes.
+
+The remaining sections show the underlying steps for developers who need to inspect or customize
+the flow.
 
 ## 1. Configure Google OAuth
 
-Enable the YouTube Data API v3 in Google Cloud and authorize an OAuth user for the YouTube channel
-that should receive the upload. The publishing pipeline needs permission to upload the video and
-read its processing status.
+### 1.1 Prepare the Google OAuth client
 
-LEO does not run an OAuth browser flow. Supply OAuth values from your existing authorized-user
-integration through named environment variables:
+In Google Cloud:
+
+1. Enable **YouTube Data API v3**.
+2. Configure the OAuth consent screen and add the channel owner as a test user if the application
+   is still in testing mode.
+3. Create or open an OAuth client of type **Desktop app**.
+4. In the **Authorised redirect URIs** field, add:
+
+   ```text
+   http://localhost:9191/
+   ```
+
+5. Download the client JSON and save it as `_secret/client_secret.json`.
+
+The `_secret` directory is ignored by Git. Do not commit the client JSON or any OAuth token.
+
+### 1.2 Authorize the channel and write `.env`
+
+Run:
+
+```bash
+.venv/bin/python -m leo_auth.youtube --env-file .env
+```
+
+The helper uses port `9191`, opens the Google consent page, and requests offline access. It writes
+the publishing credentials to `.env` and does not print the token values.
+
+For a headless machine, add `--no-open-browser`. The helper prints the authorization URL to the
+terminal:
+
+```bash
+.venv/bin/python -m leo_auth.youtube \
+  --env-file .env \
+  --no-open-browser
+```
+
+The helper can use a different client file or port:
+
+```bash
+.venv/bin/python -m leo_auth.youtube \
+  --client-secret /path/to/client_secret.json \
+  --env-file .env \
+  --port 9191
+```
+
+If you change the port, the redirect URI in Google Cloud must match exactly. For example, port
+`8080` requires `http://localhost:8080/`.
+
+Omit `--env-file` if you want to print dotenv assignments for a deployment secret manager:
+
+```bash
+.venv/bin/python -m leo_auth.youtube
+```
+
+### 1.3 Verify the environment contract
+
+The generated values have this shape:
 
 ```dotenv
 PUBLISHING_CREDENTIAL_PREFIX=PUBLISHING_
@@ -29,13 +111,28 @@ PUBLISHING_YOUTUBE_PRIMARY_TOKEN_URI=https://oauth2.googleapis.com/token
 PUBLISHING_YOUTUBE_PRIMARY_EXPIRES_AT=2026-12-31T23:59:59+00:00
 ```
 
-The example below uses `credentials_ref: YOUTUBE_PRIMARY`, so LEO resolves variables beginning
-with `PUBLISHING_YOUTUBE_PRIMARY_`. Keep these values in `.env` or a deployment secret manager.
-Never put tokens in the publishing JSON.
+The helper writes the six `PUBLISHING_YOUTUBE_PRIMARY_*` values. The credential prefix defaults to
+`PUBLISHING_`, so setting `PUBLISHING_CREDENTIAL_PREFIX` is optional unless you use a different
+prefix.
 
-## 2. Create a publishing configuration
+The publishing configuration in the next step uses:
 
-Save this as `publishing.json`:
+```json
+"credentials_ref": "YOUTUBE_PRIMARY"
+```
+
+That reference is why LEO looks for variables beginning with `PUBLISHING_YOUTUBE_PRIMARY_`.
+Keep credentials in `.env` or a secret manager. Never put OAuth tokens in `publishing.json`.
+
+Re-run the helper if Google revokes the application or the refresh authorization expires.
+
+If a command reports `quotaExceeded`, publishing is blocked by the Google Cloud project's YouTube
+Data API quota. Wait for quota to reset or request an increase in Google Cloud Console; changing
+the LEO command will not create additional quota.
+
+## 2. Create `publishing.json`
+
+Create this file at the repository root:
 
 ```json
 {
@@ -66,10 +163,19 @@ Save this as `publishing.json`:
 }
 ```
 
-Supported privacy values are `public`, `unlisted`, and `private`.
+Replace `vid-your-generation-job-id` with the actual succeeded generation job ID. The JSON
+`job_id` must exactly match the `--job-id` value passed to `publish plan`.
 
-To schedule publication, use `"privacy": "private"` and add a future ISO-8601
-`scheduled_at` value:
+Important fields:
+
+- `privacy`: `public`, `unlisted`, or `private`.
+- `contains_synthetic_media`: set from the actual video and the YouTube altered or synthetic
+  content policy. Do not assume every AI-assisted video uses the same disclosure.
+- `publishing_revision`: increase this when creating a new publishing intent for the same
+  generation job.
+- `require_approval`: `true` binds the destination channel and operator consent before upload.
+
+To schedule a video, set its privacy to `private` and provide a future ISO-8601 timestamp:
 
 ```json
 {
@@ -78,117 +184,138 @@ To schedule publication, use `"privacy": "private"` and add a future ISO-8601
 }
 ```
 
-Set `contains_synthetic_media` according to the actual video and YouTube's altered or synthetic
-content policy. Do not assume that every AI-assisted production requires the same disclosure.
+## 3. Create the publishing plan
 
-## 3. Plan the publishing operation
-
-Create an immutable publishing plan from a succeeded generation job:
+Plan the upload from a succeeded generation job:
 
 ```bash
-leo-video-creator publish plan \
+.venv/bin/leo-video-creator publish plan \
   --config publishing.json \
   --job-id vid-your-generation-job-id
 ```
 
-The command prints a JSON publishing record. Keep its `publishing_record_id` for the remaining
-commands.
-
-With the default generation and publishing SQLite setup, no extra storage options are required.
-If the two flows use different storage locations, provide them explicitly:
+The command prints JSON containing a `publishing_record_id`. Copy that value and reuse it for every
+remaining command:
 
 ```bash
-leo-video-creator publish plan \
+export RECORD_ID=publish-your-record-id
+```
+
+The plan is immutable. If its title, privacy, channel intent, or other publishing settings change,
+create a new publishing revision instead of modifying the existing plan.
+
+### Separate storage locations
+
+The default local setup uses SQLite under `.video_store`, so no storage arguments are required. If
+generation and publishing use different locations, identify them explicitly:
+
+```bash
+.venv/bin/leo-video-creator publish plan \
   --config publishing.json \
   --job-id vid-your-generation-job-id \
   --generation-storage-backend sqlite \
   --generation-sqlite-path .video_store/state.sqlite3 \
   --generation-artifact-dir .video_store \
+  --storage-backend sqlite \
   --sqlite-path .video_store/publishing.sqlite3 \
   --artifact-dir .video_store
 ```
 
-The `--generation-*` options identify where to read the completed generation job. The publishing
-options identify where to store the independent publishing record and checkpoints.
+The `--generation-*` options identify where to load the completed generation job. The publishing
+options identify where to store the publishing record and checkpoints.
 
 ## 4. Approve the destination channel
 
-Approval binds the intended YouTube channel and operator consent to the immutable publishing
-record:
+Approve the intended channel and record operator consent:
 
 ```bash
-leo-video-creator publish approve publish-your-record-id \
+.venv/bin/leo-video-creator publish approve "$RECORD_ID" \
   --channel-id UC_your_channel_id \
   --channel-title "Your Channel" \
   --actor-ref "operator:your-name" \
   --consent-version "youtube-v1"
 ```
 
-## 5. Execute the upload
+Use the channel ID and title belonging to the account authorized during OAuth. Approval validates
+the bound destination before upload.
 
-Start or resume the independent publishing graph:
+## 5. Execute and verify the upload
+
+Start or resume the publishing pipeline:
 
 ```bash
-leo-video-creator publish execute publish-your-record-id
+.venv/bin/leo-video-creator publish execute "$RECORD_ID"
 ```
 
-The publisher validates the committed media, uploads it through YouTube's resumable upload flow,
-polls processing status, and applies a configured thumbnail after processing succeeds.
+LEO then:
 
-Inspect the durable record:
+1. Resolves and validates the committed media.
+2. Checks its bytes, digest, duration, dimensions, frame rate, codecs, and container with FFprobe.
+3. Starts a resumable YouTube upload.
+4. Polls YouTube for processing completion.
+5. Applies the configured thumbnail after processing succeeds, if one was configured.
+6. Stores the normalized result.
+
+Inspect the durable publishing record:
 
 ```bash
-leo-video-creator publish status publish-your-record-id
+.venv/bin/leo-video-creator publish status "$RECORD_ID"
 ```
 
 Retrieve the normalized publishing result:
 
 ```bash
-leo-video-creator publish result publish-your-record-id
+.venv/bin/leo-video-creator publish result "$RECORD_ID"
 ```
 
-## 6. Retry or reconcile safely
+## 6. Retry and recovery
 
-Retry a classified retryable failure:
+For a failure classified as retryable, retry with:
 
 ```bash
-leo-video-creator publish retry publish-your-record-id
+.venv/bin/leo-video-creator publish retry "$RECORD_ID"
 ```
 
-Known operation IDs are reused, so a normal retry does not create another YouTube video. If
-initialization may have succeeded but the response was lost, the record moves to
-`awaiting_manual_reconciliation` instead of automatically retrying the mutation.
+Known YouTube operation IDs are reused, so a normal retry does not create another video.
 
-If an operator confirms the remote video ID:
+If YouTube may have accepted an upload but the response was lost, LEO moves the record to
+`awaiting_manual_reconciliation`. Do **not** blindly retry this state. First check the destination
+YouTube channel and confirm whether the video exists.
+
+If it exists, reconcile using its video ID:
 
 ```bash
-leo-video-creator publish reconcile publish-your-record-id \
-  --platform-post-id youtube-video-id
+.venv/bin/leo-video-creator publish reconcile "$RECORD_ID" \
+  --platform-post-id youtube-video-id \
+  --actor-ref "operator:your-name"
 ```
 
-If an operator confirms that no remote video exists:
+If it does not exist, reconcile the absent remote operation:
 
 ```bash
-leo-video-creator publish reconcile publish-your-record-id \
-  --remote-operation-absent
+.venv/bin/leo-video-creator publish reconcile "$RECORD_ID" \
+  --remote-operation-absent \
+  --actor-ref "operator:your-name"
 ```
 
-## YouTube Shorts behavior
+## How YouTube Shorts classification works
 
-YouTube does not expose a separate Shorts upload endpoint. LEO uploads the committed MP4 through
-`videos.insert`; YouTube classifies an eligible square or vertical video, currently up to three
-minutes, as a Short. Adding `#Shorts` is optional metadata, not the classification mechanism.
+YouTube does not provide a separate Shorts upload endpoint. LEO uploads the MP4 with
+`videos.insert`. YouTube classifies an eligible vertical or square video as a Short. Adding
+`#Shorts` is optional metadata; it is not the classification mechanism.
 
-Before upload, the publishing pipeline checks the actual video bytes, digest, duration, dimensions,
-frame rate, codecs, and container with FFprobe. Publishing never changes the generation artifact to
-make it conform.
+Publishing only validates the existing generation artifact. If the video does not satisfy the
+current YouTube requirements, fix or regenerate it through `text-to-video` and create a new
+publishing plan. The publishing pipeline never modifies the video to make it conform.
 
 ## Python API
 
-The `text-to-video` and `video-to-social` APIs remain separate. After generation, validate the
-completed result and create a publishing plan:
+The generation and publishing APIs remain separate. After generation, adapt the succeeded result
+and create a publishing plan:
 
 ```python
+from pathlib import Path
+
 from leo_video_creator import (
     PublishingConfig,
     VideoCreator,
@@ -197,7 +324,7 @@ from leo_video_creator import (
 )
 
 config = PublishingConfig.model_validate_json(
-    open("publishing.json", encoding="utf-8").read()
+    Path("publishing.json").read_text(encoding="utf-8")
 )
 
 with VideoCreator.open(storage_backend="sqlite") as creator:
@@ -216,8 +343,8 @@ with VideoCreator.open(storage_backend="sqlite") as creator:
         print(record.model_dump(mode="json"))
 ```
 
-For an approval workflow, call `publisher.approve(...)`, then `publisher.execute(...)`. A custom
-application can inject a credential store, media probe, artifact store, or YouTube adapter factory.
+For an approval workflow, call `publisher.approve(...)` and then `publisher.execute(...)`.
+Applications can inject a credential store, media probe, artifact store, or YouTube adapter factory.
 
-See [video-publishing.md](./video-publishing.md) for the technical architecture, schema, release
+See [video-publishing.md](./video-publishing.md) for the technical architecture, schemas, release
 contracts, and platform details.
