@@ -23,18 +23,36 @@ You need:
 
 Run the commands below from the repository root.
 
-## Fast path: plan, approve, and upload in one command
+## Fast path: `./shell/publish.sh --job-id`
 
-With the default local SQLite storage, publish one generated job:
+From the repository root, publish one completed generation job with:
+
+```bash
+./shell/publish.sh --job-id <VIDEO_JOB_ID>
+```
+
+Example:
 
 ```bash
 ./shell/publish.sh --job-id vid-528d0d8550316aa6d0ea7371
 ```
 
+Before running it:
+
+1. Complete the Google OAuth client setup in section 1.
+2. Save the client JSON as `_secret/client_secret.json`, or configure
+   `YOUTUBE_OAUTH_CLIENT_SECRET_FILE`.
+3. Create `sample/publish-youtube/publishing.json` as described in section 2.
+4. Confirm the generation job succeeded and is available under `<VIDEO_JOB_ID>` in
+   `.video_store/state.sqlite3`.
+
 The script uses `sample/publish-youtube/publishing.json` as the upload metadata, replaces its
 `job_id` with the supplied value, loads that exact persisted generation result, validates the actual
 MP4 against the YouTube Shorts rules, resolves the authorized channel from `.env`, and uploads the
-video. The publishing record ID is printed when the script finishes.
+video. Create that file as described in section 2 before running the script. If the required local
+YouTube credentials are missing or invalid, the script opens the Google OAuth flow, writes the
+credentials to `.env`, and resumes after you sign in and grant permission. The publishing record ID
+is printed when the script finishes.
 
 The remaining sections show the underlying steps for developers who need to inspect or customize
 the flow.
@@ -49,13 +67,14 @@ In Google Cloud:
 2. Configure the OAuth consent screen and add the channel owner as a test user if the application
    is still in testing mode.
 3. Create or open an OAuth client of type **Desktop app**.
-4. In the **Authorised redirect URIs** field, add:
+4. Use the loopback redirect configured by the desktop OAuth client:
 
    ```text
    http://localhost:9191/
    ```
 
-5. Download the client JSON and save it as `_secret/client_secret.json`.
+5. Download the client JSON and save it as `_secret/client_secret.json`, the helper's default
+   location.
 
 The `_secret` directory is ignored by Git. Do not commit the client JSON or any OAuth token.
 
@@ -69,6 +88,18 @@ Run:
 
 The helper uses port `9191`, opens the Google consent page, and requests offline access. It writes
 the publishing credentials to `.env` and does not print the token values.
+
+The fast-path publish script runs this helper automatically when the referenced local credential
+configuration cannot be resolved. It uses `_secret/client_secret.json` and opens a browser by
+default. These optional `.env` settings override that behavior:
+
+```dotenv
+YOUTUBE_OAUTH_CLIENT_SECRET_FILE=/path/to/client_secret.json
+YOUTUBE_OAUTH_NO_OPEN_BROWSER=true
+```
+
+`YOUTUBE_OAUTH_NO_OPEN_BROWSER` only changes how the authorization URL is presented. The Google
+account owner must still complete the consent flow.
 
 For a headless machine, add `--no-open-browser`. The helper prints the authorization URL to the
 terminal:
@@ -130,9 +161,10 @@ If a command reports `quotaExceeded`, publishing is blocked by the Google Cloud 
 Data API quota. Wait for quota to reset or request an increase in Google Cloud Console; changing
 the LEO command will not create additional quota.
 
-## 2. Create `publishing.json`
+## 2. Create the publishing configuration
 
-Create this file at the repository root:
+For the fast-path script, create `sample/publish-youtube/publishing.json`. For manual commands, you
+may keep the file at that path or choose another path and pass it with `--config`.
 
 ```json
 {
@@ -190,7 +222,7 @@ Plan the upload from a succeeded generation job:
 
 ```bash
 .venv/bin/leo-video-creator publish plan \
-  --config publishing.json \
+  --config sample/publish-youtube/publishing.json \
   --job-id vid-your-generation-job-id
 ```
 
@@ -211,7 +243,7 @@ generation and publishing use different locations, identify them explicitly:
 
 ```bash
 .venv/bin/leo-video-creator publish plan \
-  --config publishing.json \
+  --config sample/publish-youtube/publishing.json \
   --job-id vid-your-generation-job-id \
   --generation-storage-backend sqlite \
   --generation-sqlite-path .video_store/state.sqlite3 \
@@ -324,7 +356,7 @@ from leo_video_creator import (
 )
 
 config = PublishingConfig.model_validate_json(
-    Path("publishing.json").read_text(encoding="utf-8")
+    Path("sample/publish-youtube/publishing.json").read_text(encoding="utf-8")
 )
 
 with VideoCreator.open(storage_backend="sqlite") as creator:

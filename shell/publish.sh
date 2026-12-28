@@ -56,6 +56,73 @@ PUBLISH_OPTIONS=(
     --artifact-dir .video_store
 )
 
+readarray -t PUBLISHING_CONTEXT < <(
+    .venv/bin/python - "$TEMP_CONFIG" <<'PY'
+import json
+import os
+import sys
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+load_dotenv(".env", override=True)
+config = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+print(config["platforms"][0]["credentials_ref"])
+print(os.getenv("PUBLISHING_CREDENTIAL_PREFIX", "PUBLISHING_"))
+print(os.getenv("YOUTUBE_OAUTH_CLIENT_SECRET_FILE", "_secret/client_secret.json"))
+print(os.getenv("YOUTUBE_OAUTH_NO_OPEN_BROWSER", ""))
+PY
+)
+[[ "${#PUBLISHING_CONTEXT[@]}" -eq 4 ]] ||
+    fail "could not load the YouTube publishing configuration"
+
+CREDENTIALS_REF="${PUBLISHING_CONTEXT[0]}"
+CREDENTIAL_PREFIX="${PUBLISHING_CONTEXT[1]}"
+CLIENT_SECRET_FILE="${PUBLISHING_CONTEXT[2]}"
+OAUTH_NO_OPEN_BROWSER="${PUBLISHING_CONTEXT[3]}"
+
+resolve_youtube_channel() {
+    .venv/bin/python - "$CREDENTIALS_REF" "$CREDENTIAL_PREFIX" <<'PY'
+import json
+import sys
+
+from dotenv import load_dotenv
+
+from leo_video_pipeline.publishing.credentials import (
+    EnvironmentCredentialStore,
+    PublishingCredentialError,
+)
+from leo_video_pipeline.publishing.pipeline import default_youtube_adapter_factory
+
+reference, prefix = sys.argv[1:]
+load_dotenv(".env", override=True)
+try:
+    credentials = EnvironmentCredentialStore(prefix=prefix).resolve(reference)
+except PublishingCredentialError as error:
+    print(f"[publish] YouTube authorization is required: {error}", file=sys.stderr)
+    raise SystemExit(3) from None
+channel = default_youtube_adapter_factory(credentials).get_account_snapshot()
+print(json.dumps(channel.model_dump(mode="json")))
+PY
+}
+
+authorize_youtube() {
+    local no_open_browser=()
+    case "$OAUTH_NO_OPEN_BROWSER" in
+        1|true|TRUE|yes|YES)
+            no_open_browser=(--no-open-browser)
+            ;;
+    esac
+
+    printf '[publish] Opening Google OAuth so you can sign in and grant YouTube access.\n' >&2
+    .venv/bin/python -m leo_auth.youtube \
+        --client-secret "$CLIENT_SECRET_FILE" \
+        --env-file .env \
+        --credentials-ref "$CREDENTIALS_REF" \
+        --credential-prefix "$CREDENTIAL_PREFIX" \
+        "${no_open_browser[@]}"
+}
+
 printf '[publish] Loading and validating job %s\n' "$JOB_ID"
 PLAN_JSON="$(
     .venv/bin/leo-video-creator publish plan \
@@ -72,27 +139,18 @@ RECORD_ID="$(
         'import json, sys; print(json.load(sys.stdin)["publishing_record_id"])'
 )" || fail "could not read publishing_record_id from the plan"
 
-CHANNEL_JSON="$(
-    .venv/bin/python - "$TEMP_CONFIG" <<'PY'
-import json
-import os
-import sys
-from pathlib import Path
-
-from dotenv import load_dotenv
-
-from leo_video_pipeline.publishing.credentials import EnvironmentCredentialStore
-from leo_video_pipeline.publishing.pipeline import default_youtube_adapter_factory
-
-load_dotenv(".env")
-config = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-reference = config["platforms"][0]["credentials_ref"]
-prefix = os.getenv("PUBLISHING_CREDENTIAL_PREFIX", "PUBLISHING_")
-credentials = EnvironmentCredentialStore(prefix=prefix).resolve(reference)
-channel = default_youtube_adapter_factory(credentials).get_account_snapshot()
-print(json.dumps(channel.model_dump(mode="json")))
-PY
-)" || fail "could not resolve the authorized YouTube channel"
+if CHANNEL_JSON="$(resolve_youtube_channel)"; then
+    :
+else
+    CHANNEL_STATUS=$?
+    if [[ "$CHANNEL_STATUS" -eq 3 ]]; then
+        authorize_youtube || fail "YouTube authorization failed"
+        CHANNEL_JSON="$(resolve_youtube_channel)" ||
+            fail "could not resolve the authorized YouTube channel after login"
+    else
+        fail "could not resolve the authorized YouTube channel"
+    fi
+fi
 
 readarray -t CHANNEL < <(
     printf '%s' "$CHANNEL_JSON" | .venv/bin/python -c \

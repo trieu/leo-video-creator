@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>LEO Video Creator</title>
+  <meta name="claude:search"
+    content="A working prototype of a short video production app with sign-in, a collapsible sidebar, a pipeline board, three approval gates, metrics and a segment test calculator. It uses demo data and works as a video content workflow dashboard.">
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script>
+    tailwind.config = { theme: { extend: { colors: { bg: 'var(--bg)', card: 'var(--card)', ink: 'var(--ink)', mute: 'var(--mute)', line: 'var(--line)', brand: 'var(--brand)', go: 'var(--go)', wait: 'var(--wait)' }, fontFamily: { sans: ['"Be Vietnam Pro"', 'system-ui', 'sans-serif'] } } } }
+  </script>
+  <link rel="stylesheet" href="css/app.css">
+</head>
+
+<body class="font-sans text-sm">
+  <div id="login" class="min-h-screen grid place-items-center p-4">
+    <div class="w-full max-w-sm bg-card border border-line rounded-2xl overflow-hidden">
+      <div class="flex items-center gap-3 p-5 text-white" style="background:#08285f"><img src="assets/logo.png" alt=""
+          class="w-14 h-14 rounded-xl">
+        <h1 class="text-xl font-bold leading-tight">LEO<br>Video Creator</h1>
+      </div>
+      <div class="p-5 space-y-3">
+        <label class="block">Email<input id="email" type="email" class="field" value="admin@leo.local"
+            autocomplete="off"></label>
+        <label class="block">Password<input id="password" type="password" class="field" autocomplete="off"></label>
+        <p id="error" role="alert" class="text-wait"></p>
+        <button class="btn pri w-full" data-act="login">Sign in</button>
+        <p class="text-mute">Demo sign-in, password <b>leo123</b>. Do not enter a real password.</p>
+      </div>
+    </div>
+  </div>
+  <div id="app" class="hidden">
+    <header class="top flex items-center gap-2 px-3 bg-card border-b border-line">
+      <button class="btn !px-0 w-11 flex-none" data-act="navtoggle"
+        aria-label="Show or hide navigation">&#9776;</button>
+      <img src="assets/logo.png" alt="" class="w-9 h-9 rounded-lg flex-none">
+      <b class="leading-tight mr-auto">LEO<span class="hidden sm:inline"> Video Creator</span></b>
+      <button class="btn pri whitespace-nowrap" data-act="new">New idea</button>
+      <div class="relative">
+        <button class="flex items-center gap-2 min-h-[44px]" data-act="menu" aria-label="Account menu"><span
+            class="initials grid place-items-center w-9 h-9 rounded-full bg-brand text-white font-bold"></span><span
+            id="uname" class="hidden md:inline"></span></button>
+        <div id="menu" class="hidden absolute right-0 top-12 w-56 bg-card border border-line rounded-xl p-2 shadow-lg">
+          <p id="uinfo" class="px-3 py-2 border-b border-line mb-1 break-words"></p>
+          <button class="item" data-act="profile">Profile</button><button class="item" data-act="theme">Switch light or
+            dark</button><button class="item" data-act="logout">Sign out</button>
+        </div>
+      </div>
+    </header>
+    <div class="flex items-start">
+      <nav id="nav" class="side bg-card border-r border-line p-3 space-y-1" aria-label="Main"></nav>
+      <div id="scrim" data-act="scrim"></div>
+      <main class="flex-1 min-w-0 p-4 md:p-8">
+        <h1 id="heading" class="text-xl md:text-2xl font-bold mb-4"></h1>
+        <div id="view"></div>
+      </main>
+    </div>
+  </div>
+  <div id="drawer" class="hidden fixed inset-0 z-30 bg-black/50">
+    <section role="dialog" aria-modal="true"
+      class="absolute right-0 top-0 bottom-0 w-full max-w-xl overflow-y-auto bg-bg p-4"
+      style="padding-top:calc(env(safe-area-inset-top,0px) + 16px);padding-bottom:calc(env(safe-area-inset-bottom,0px) + 32px)">
+      <button class="btn mb-3" data-act="close">Close</button>
+      <div id="detail"></div>
+    </section>
+  </div>
+  <div id="toast" role="status"
+    class="hidden fixed left-4 right-4 bottom-24 md:left-auto md:bottom-6 z-40 rounded-xl bg-ink text-bg px-4 py-3">
+  </div>
+
+  <script src="https://code.jquery.com/jquery-4.1.0.min.js"></script>
+  <script src="js/constants.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/mock-backend.js"></script>
+  <script src="js/views.js"></script>
+  <script src="js/app.js"></script>
+</body>
+
+</html>
