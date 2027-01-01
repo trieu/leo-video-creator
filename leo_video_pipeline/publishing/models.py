@@ -24,12 +24,12 @@ from .sanitization import (
     sanitize_persistence_text,
 )
 
-type Platform = Literal["youtube"]
-type PublishMode = Literal["upload"]
-type YouTubePrivacy = Literal["public", "unlisted", "private"]
-type ThumbnailMimeType = Literal["image/jpeg", "image/png"]
-type ApprovalStatus = Literal["pending", "approved", "rejected", "expired"]
-type OperationStatus = Literal[
+Platform = Literal["youtube"]
+PublishMode = Literal["upload"]
+YouTubePrivacy = Literal["public", "unlisted", "private"]
+ThumbnailMimeType = Literal["image/jpeg", "image/png"]
+ApprovalStatus = Literal["pending", "approved", "rejected", "expired"]
+OperationStatus = Literal[
     "planned",
     "awaiting_approval",
     "approved",
@@ -43,7 +43,7 @@ type OperationStatus = Literal[
     "waiting_retry",
     "awaiting_manual_reconciliation",
 ]
-type ProcessingStatus = Literal[
+ProcessingStatus = Literal[
     "pending",
     "uploading",
     "processing",
@@ -52,8 +52,8 @@ type ProcessingStatus = Literal[
     "terminated",
     "rejected",
 ]
-type UploadSessionStatus = Literal["initialized", "transferring", "complete"]
-type ErrorCategory = Literal[
+UploadSessionStatus = Literal["initialized", "transferring", "complete"]
+ErrorCategory = Literal[
     "validation",
     "authentication",
     "authorization",

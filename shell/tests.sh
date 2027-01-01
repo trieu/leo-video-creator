@@ -14,8 +14,8 @@ if [[ ! -x "$PYTHON" ]] && ! command -v "$PYTHON" >/dev/null 2>&1; then
     exit 1
 fi
 
-if ! "$PYTHON" -c 'import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 12) else 1)' >/dev/null 2>&1; then
-    echo "ERROR: PYTHON must run Python 3.12: $PYTHON" >&2
+if ! "$PYTHON" -c 'import sys; raise SystemExit(0 if (3, 11) <= sys.version_info[:2] <= (3, 14) else 1)' >/dev/null 2>&1; then
+    echo "ERROR: PYTHON must run Python 3.11 through 3.14: $PYTHON" >&2
     exit 1
 fi
 

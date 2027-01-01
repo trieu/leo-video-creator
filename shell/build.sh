@@ -34,24 +34,31 @@ while [[ $# -gt 0 ]]; do
     shift
 done
 
-require_python_312() {
+require_supported_python() {
     local python="$1"
     if [[ ! -x "$python" ]] && ! command -v "$python" >/dev/null 2>&1; then
         return 1
     fi
-    "$python" -c 'import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 12) else 1)' >/dev/null 2>&1
+    "$python" -c 'import sys; raise SystemExit(0 if (3, 11) <= sys.version_info[:2] <= (3, 14) else 1)' >/dev/null 2>&1
 }
 
-if [[ -n "${PYTHON:-}" ]] && require_python_312 "$PYTHON"; then
+if [[ -n "${PYTHON:-}" ]] && require_supported_python "$PYTHON"; then
     :
 elif [[ -n "${PYTHON:-}" ]]; then
-    echo "ERROR: PYTHON must run Python 3.12: $PYTHON" >&2
+    echo "ERROR: PYTHON must run Python 3.11 through 3.14: $PYTHON" >&2
     exit 1
-elif require_python_312 python3.12; then
-    PYTHON="python3.12"
 else
-    echo "ERROR: Python 3.12 is required. Run ./shell/setup-dev.sh to install it." >&2
-    exit 1
+    PYTHON=""
+    for candidate in python3.11 python3.12 python3.13 python3.14 python3 python; do
+        if require_supported_python "$candidate"; then
+            PYTHON="$candidate"
+            break
+        fi
+    done
+    if [[ -z "$PYTHON" ]]; then
+        echo "ERROR: Python 3.11 through 3.14 is required. Run ./shell/setup-dev.sh to install it." >&2
+        exit 1
+    fi
 fi
 
 RELEASE_ENV="$(mktemp -d "${TMPDIR:-/tmp}/leo-video-creator-release.XXXXXX")"

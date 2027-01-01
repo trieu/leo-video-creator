@@ -17,16 +17,16 @@ fail() {
 
 log "Workspace: $ROOT_DIR"
 
-require_python_312() {
+require_supported_python() {
     local python="$1"
     if ! command -v "$python" >/dev/null 2>&1 && [[ ! -x "$python" ]]; then
         return 1
     fi
-    "$python" -c 'import sys; raise SystemExit(0 if sys.version_info[:2] == (3, 12) else 1)' >/dev/null 2>&1
+    "$python" -c 'import sys; raise SystemExit(0 if (3, 11) <= sys.version_info[:2] <= (3, 14) else 1)' >/dev/null 2>&1
 }
 
 install_python_312() {
-    log "Python 3.12 was not found; installing Python 3.12.16 from source"
+    log "A supported Python was not found; installing Python 3.12.16 from source"
 
     sudo apt update
     sudo apt install -y \
@@ -55,15 +55,20 @@ install_python_312() {
         sudo make altinstall
     )
 
-    require_python_312 python3.12 || fail "Python 3.12 installation did not complete successfully"
+    require_supported_python python3.12 || fail "Python 3.12 installation did not complete successfully"
 }
 
-ensure_python_312() {
-    if require_python_312 python3.12; then
-        return
-    fi
+ensure_python() {
+    local candidate
+    for candidate in "${PYTHON:-}" python3.11 python3.12 python3.13 python3.14 python3 python; do
+        if [[ -n "$candidate" ]] && require_supported_python "$candidate"; then
+            DEV_PYTHON="$candidate"
+            return
+        fi
+    done
 
     install_python_312
+    DEV_PYTHON="python3.12"
 }
 
 if [[ ! -f .env ]]; then
@@ -229,14 +234,14 @@ check_media_tools() {
 
 check_media_tools
 
-ensure_python_312
+ensure_python
 if [[ ! -d .venv ]]; then
     log "Creating Python virtual environment .venv"
-    python3.12 -m venv .venv
+    "$DEV_PYTHON" -m venv .venv
 else
     log "Python virtual environment .venv already exists"
-    if ! require_python_312 .venv/bin/python; then
-        fail "Existing .venv does not use Python 3.12. Recreate it with Python 3.12."
+    if ! require_supported_python .venv/bin/python; then
+        fail "Existing .venv does not use Python 3.11 through 3.14. Recreate it with a supported Python."
     fi
 fi
 

@@ -432,7 +432,7 @@ Choose storage according to deployment scope:
 
 ## Requirements
 
-- Python 3.12 (required for development and production)
+- Python 3.11 through 3.14
 - FFmpeg and `ffprobe`
 - FFmpeg built with `libass`
 - Credentials for at least one configured AI provider
