@@ -1,3 +1,0 @@
--r requirements.txt
-fastapi>=0.168.3
-uvicorn

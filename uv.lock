@@ -259,6 +259,15 @@ wheels = [
 ]
 
 [[package]]
+name = "click"
+version = "8.5.1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/45/37/edbf1b0707709013c0cf2e8317e03d97ed29bf4cac709fe328904ae92a38/click-8.5.1.tar.gz", hash = "sha256:9bbfada76703fd1d784b83eea012e3e8c6a001a876543ef104fa56aaaeb072b4", size = 399151, upload-time = "2026-11-06T17:37:01.021Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/31/7d/164b7ffc8624fe9efb4221bf9af485d5c1e41b9ae118045d2b6dc5457d8b/click-8.5.1-py3-none-any.whl", hash = "sha256:8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37", size = 126163, upload-time = "2026-11-06T17:36:59.287Z" },
+]
+
+[[package]]
 name = "colorama"
 version = "0.4.6"
 source = { registry = "https://pypi.org/simple" }
@@ -1051,6 +1060,7 @@ dependencies = [
 [package.optional-dependencies]
 app = [
     { name = "fastapi" },
+    { name = "uvicorn" },
 ]
 dev = [
     { name = "build" },
@@ -1095,6 +1105,7 @@ requires-dist = [
     { name = "python-dotenv", specifier = ">=1.0.1" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6" },
     { name = "typing-extensions", specifier = ">=4.12.0" },
+    { name = "uvicorn", marker = "extra == 'app'" },
 ]
 provides-extras = ["dev", "test", "app"]
 
@@ -1952,6 +1963,19 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/c7/7f/6c7c02fdd751690bfcd251c9d3711de155ae6901da77bdefe5af040d0bd2/uuid_utils-1.3.0-cp314-cp314t-win32.whl", hash = "sha256:04586449b70d5027a441f6ce7eb4668f3bee0d12029bd761e60660395af73516", size = 181395, upload-time = "2026-11-27T20:42:10.907Z" },
     { url = "https://files.pythonhosted.org/packages/e7/38/f6a5e42d4946b794b0d6e98a94770944a077ac085ecc23cb04ed1a92dd14/uuid_utils-1.3.0-cp314-cp314t-win_amd64.whl", hash = "sha256:39f881aff0adca2ccb0a8e3f4b6b3ac1319c7376c900ed35a16be7af221b4a7d", size = 182188, upload-time = "2026-11-27T20:42:12.086Z" },
     { url = "https://files.pythonhosted.org/packages/08/b2/a036874c5d6ceebdb8f9db1529552c8cf1666dc5487ddbf29d53619602b5/uuid_utils-1.3.0-cp314-cp314t-win_arm64.whl", hash = "sha256:fb90630d1020c3af7522be4ad58ad6a85e34e3bf898b660827483c5617923338", size = 181162, upload-time = "2026-11-27T20:42:13.252Z" },
+]
+
+[[package]]
+name = "uvicorn"
+version = "0.58.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "click" },
+    { name = "h11" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/2c/8f/89bff6f7703a2663a234374ee3ae9ec6b99815cb4cfbec2b9f78f781b749/uvicorn-0.58.0.tar.gz", hash = "sha256:fa388b2da85283ab6fe2d656cff2c5e067c510b10db907ef71b5903deca4c62f", size = 119380, upload-time = "2026-12-16T10:15:27.532Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0c/91/6f86d2781c752382f77f9b7f1dbbbaafd5172e9cc7b36a9804f99a0d9007/uvicorn-0.58.0-py3-none-any.whl", hash = "sha256:438461e63406d4d7688c70cfe5b83ac9bbb3dae0554e653fe4d154c64665603e", size = 89603, upload-time = "2026-12-16T10:15:26.102Z" },
 ]
 
 [[package]]

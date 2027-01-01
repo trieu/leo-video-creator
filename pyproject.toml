@@ -71,6 +71,7 @@ test = [
 ]
 app = [
     "fastapi>=0.168.3",
+    "uvicorn",
 ]
 
 [project.scripts]

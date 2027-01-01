@@ -1,6 +1,8 @@
 # LEO Video Creator Web App
 
-Run: `pip install -r requirements-app.txt && uvicorn main:app --reload`, then open http://127.0.0.1:8000.
+From the repository root, run:
+`python -m pip install -e ".[app]" && cd apps && uvicorn main:app --reload`
+Then open http://127.0.0.1:8000.
 Demo sign-in: admin@leo.local / leo123.
 
 ## Files
