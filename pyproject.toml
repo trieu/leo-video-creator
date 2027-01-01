@@ -69,10 +69,6 @@ test = [
     "pytest-cov>=5",
     "pytest-xdist>=3.6",
 ]
-app = [
-    "fastapi>=0.168.3",
-    "uvicorn",
-]
 
 [project.scripts]
 leo-video-creator = "leo_video_pipeline.cli:main"

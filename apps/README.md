@@ -1,7 +1,20 @@
 # LEO Video Creator Web App
 
-From the repository root, run:
-`python -m pip install -e ".[app]" && cd apps && uvicorn main:app --reload`
+The web app is independent of the published `leo-video-creator` package:
+
+- FastAPI provides the web/API application and Uvicorn serves the ASGI app.
+- `requirements-app.txt` owns the web app's runtime dependencies.
+- The core Python package does not include FastAPI or Uvicorn, so installing
+  `leo-video-creator` remains lightweight and does not change as a web deployment.
+
+From the repository root:
+
+```bash
+python -m pip install -r requirements-app.txt
+cd apps
+uvicorn main:app --reload
+```
+
 Then open http://127.0.0.1:8000.
 Demo sign-in: admin@leo.local / leo123.
 

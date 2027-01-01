@@ -52,14 +52,8 @@ def test_pyproject_dependencies_match_requirements_files():
         parsed.name.casefold(): str(parsed)
         for parsed in map(Requirement, project["optional-dependencies"]["dev"])
     } == _requirements(root / "requirements-dev.txt")
-    app_dependencies = {
-        parsed.name.casefold(): str(parsed)
-        for parsed in map(Requirement, project["optional-dependencies"]["app"])
-    }
-    assert app_dependencies == {
-        "fastapi": "fastapi>=0.168.3",
-        "uvicorn": "uvicorn",
-    }
+    assert "app" not in project["optional-dependencies"]
+    assert {"fastapi", "uvicorn"} <= _requirements(root / "requirements-app.txt").keys()
 
 
 def test_alias_package_exposes_public_api():

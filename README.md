@@ -534,6 +534,12 @@ python -m pip install --upgrade leo-video-creator
 
 For a reproducible deployment, pin the desired published version in your dependency lock file.
 
+The optional web demo in [`apps/`](./apps/)
+is intentionally independent from the published Python package. It uses FastAPI to
+host the static frontend and API routes, and Uvicorn as the local ASGI server.
+FastAPI and Uvicorn are declared in `requirements-app.txt`; they are not package
+dependencies or package extras.
+
 Load environment configuration and create a request from a local directory:
 
 ```python
