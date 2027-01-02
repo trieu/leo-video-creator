@@ -15,6 +15,9 @@ from leo_video_pipeline.image import (
     GENERATED_IMAGE_METADATA_NAME,
     GENERATED_IMAGE_NAME,
     IMAGE_ASPECT_RATIO,
+    GoogleImageProvider,
+    OpenAIImageProvider,
+    OpenRouterImageProvider,
     _fingerprint,
     _fit_three_four,
     _google_image,
@@ -42,12 +45,8 @@ def test_scene_images_are_reused_changed_and_removed(tmp_path, monkeypatch):
         lambda prompt, _settings: calls.append(prompt) or image_bytes(),
     )
 
-    assert ensure_scene_images(tmp_path, Settings(), {1: "First scene"}) == {
-        1: "generated-scene-1.png"
-    }
-    assert ensure_scene_images(tmp_path, Settings(), {1: "First scene"}) == {
-        1: "generated-scene-1.png"
-    }
+    assert ensure_scene_images(tmp_path, Settings(), {1: "First scene"}) == {1: "generated-scene-1.png"}
+    assert ensure_scene_images(tmp_path, Settings(), {1: "First scene"}) == {1: "generated-scene-1.png"}
     assert calls == ["First scene"]
 
     ensure_scene_images(tmp_path, Settings(), {1: "Changed scene", 3: "Third scene"})
@@ -65,9 +64,7 @@ def test_scene_image_generation_validates_count_and_prompts(tmp_path, monkeypatc
     Image.new("RGB", (10, 10)).save(tmp_path / "source.png")
     monkeypatch.setattr(
         "leo_video_pipeline.image.generate_topic_image",
-        lambda *_args: (_ for _ in ()).throw(
-            AssertionError("validation must precede generation")
-        ),
+        lambda *_args: (_ for _ in ()).throw(AssertionError("validation must precede generation")),
     )
 
     with pytest.raises(ValueError, match="MAX_IMAGES=1"):
@@ -126,9 +123,7 @@ def test_existing_generated_topic_images_only_fill_the_missing_count(
     monkeypatch,
 ):
     Image.new("RGB", (10, 10)).save(tmp_path / "cover.png")
-    Image.new("RGB", (10, 10)).save(
-        tmp_path / "generated-topic-1.png"
-    )
+    Image.new("RGB", (10, 10)).save(tmp_path / "generated-topic-1.png")
     calls = []
     monkeypatch.setattr(
         "leo_video_pipeline.image.generate_topic_image",
@@ -143,11 +138,7 @@ def test_existing_generated_topic_images_only_fill_the_missing_count(
     )
 
     assert len(calls) == 2
-    assert [
-        path.name
-        for path in _source_images(tmp_path)
-        if path.name.startswith("generated-topic-")
-    ] == [
+    assert [path.name for path in _source_images(tmp_path) if path.name.startswith("generated-topic-")] == [
         "generated-topic-1.png",
         "generated-topic-2.png",
         "generated-topic-3.png",
@@ -220,9 +211,7 @@ def test_requested_generated_images_respect_max_image_limit(
     Image.new("RGB", (10, 10)).save(tmp_path / "cover.png")
     monkeypatch.setattr(
         "leo_video_pipeline.image.generate_topic_image",
-        lambda *_args: (_ for _ in ()).throw(
-            AssertionError("must validate before generation")
-        ),
+        lambda *_args: (_ for _ in ()).throw(AssertionError("must validate before generation")),
     )
 
     with pytest.raises(ValueError, match="MAX_IMAGES=2"):
@@ -313,14 +302,17 @@ def test_managed_topic_images_are_reused_for_the_same_complete_request(tmp_path,
         language="vi",
         total_generated_images=2,
     )
-    assert ensure_topic_image(
-        tmp_path,
-        "Agentic city",
-        Settings(),
-        content_type="learning",
-        language="vi",
-        total_generated_images=2,
-    ) is None
+    assert (
+        ensure_topic_image(
+            tmp_path,
+            "Agentic city",
+            Settings(),
+            content_type="learning",
+            language="vi",
+            total_generated_images=2,
+        )
+        is None
+    )
     assert len(calls) == 2
 
 
@@ -361,14 +353,10 @@ def test_untracked_excess_generated_images_are_trimmed_to_requested_count(
     monkeypatch,
 ):
     for index in range(1, 4):
-        Image.new("RGB", (10, 10)).save(
-            tmp_path / f"generated-topic-{index}.png"
-        )
+        Image.new("RGB", (10, 10)).save(tmp_path / f"generated-topic-{index}.png")
     monkeypatch.setattr(
         "leo_video_pipeline.image.generate_topic_image",
-        lambda *_args: (_ for _ in ()).throw(
-            AssertionError("excess images should not trigger generation")
-        ),
+        lambda *_args: (_ for _ in ()).throw(AssertionError("excess images should not trigger generation")),
     )
 
     ensure_topic_image(
@@ -378,11 +366,7 @@ def test_untracked_excess_generated_images_are_trimmed_to_requested_count(
         total_generated_images=2,
     )
 
-    assert [
-        path.name
-        for path in _source_images(tmp_path)
-        if path.name.startswith("generated-topic-")
-    ] == [
+    assert [path.name for path in _source_images(tmp_path) if path.name.startswith("generated-topic-")] == [
         "generated-topic-1.png",
         "generated-topic-2.png",
     ]
@@ -408,9 +392,7 @@ def test_existing_images_cannot_exceed_maximum_before_reconciliation(
     Image.new("RGB", (10, 10)).save(tmp_path / "two.png")
     monkeypatch.setattr(
         "leo_video_pipeline.image.generate_topic_image",
-        lambda *_args: (_ for _ in ()).throw(
-            AssertionError("must validate before generation")
-        ),
+        lambda *_args: (_ for _ in ()).throw(AssertionError("must validate before generation")),
     )
 
     with pytest.raises(ValueError, match="Input image count 2 exceeds MAX_IMAGES=1"):
@@ -421,9 +403,7 @@ def test_existing_images_cannot_exceed_maximum_before_reconciliation(
         )
 
 
-def test_topic_image_prompt_uses_content_purpose_language_and_image_index(
-    tmp_path, monkeypatch
-):
+def test_topic_image_prompt_uses_content_purpose_language_and_image_index(tmp_path, monkeypatch):
     prompts = []
     monkeypatch.setattr(
         "leo_video_pipeline.image.generate_topic_image",
@@ -538,12 +518,19 @@ def test_generate_topic_image_dispatches_supported_provider(monkeypatch, provide
     seen = []
 
     monkeypatch.setattr(
-        "leo_video_pipeline.image._google_image",
-        lambda prompt, settings: seen.append(("google", prompt, settings)) or b"google",
+        GoogleImageProvider,
+        "generate",
+        lambda self, prompt: seen.append(("google", prompt, self.settings)) or b"google",
     )
     monkeypatch.setattr(
-        "leo_video_pipeline.image._openai_image",
-        lambda prompt, settings: seen.append(("openai", prompt, settings)) or b"openai",
+        OpenAIImageProvider,
+        "generate",
+        lambda self, prompt: seen.append(("openai", prompt, self.settings)) or b"openai",
+    )
+    monkeypatch.setattr(
+        OpenRouterImageProvider,
+        "generate",
+        lambda self, prompt: seen.append(("openrouter", prompt, self.settings)) or b"openai",
     )
     settings = Settings(ai_provider=provider)
 
@@ -567,11 +554,7 @@ def test_google_image_uses_api_key_and_returns_inline_data(monkeypatch):
                 candidates=[
                     SimpleNamespace(
                         content=SimpleNamespace(
-                            parts=[
-                                SimpleNamespace(
-                                    inline_data=SimpleNamespace(data=b"google-image")
-                                )
-                            ]
+                            parts=[SimpleNamespace(inline_data=SimpleNamespace(data=b"google-image"))]
                         )
                     )
                 ]
@@ -612,11 +595,7 @@ def test_google_image_uses_vertex_configuration(monkeypatch):
     seen = {}
 
     class Client:
-        models = SimpleNamespace(
-            generate_content=lambda **kwargs: SimpleNamespace(
-                candidates=[]
-            )
-        )
+        models = SimpleNamespace(generate_content=lambda **kwargs: SimpleNamespace(candidates=[]))
 
         def close(self):
             seen["closed"] = True
@@ -634,6 +613,7 @@ def test_google_image_uses_vertex_configuration(monkeypatch):
         GenerateContentConfig=lambda **kwargs: SimpleNamespace(**kwargs),
         ImageConfig=lambda **kwargs: SimpleNamespace(**kwargs),
     )
+
     def fake_client(**kwargs):
         seen["client"] = kwargs
         return Client()
@@ -658,9 +638,7 @@ def test_openai_image_supports_openai_and_openrouter(monkeypatch):
     class Images:
         def generate(self, **kwargs):
             created.append(kwargs)
-            return SimpleNamespace(
-                data=[SimpleNamespace(b64_json=base64.b64encode(b"provider-image").decode())]
-            )
+            return SimpleNamespace(data=[SimpleNamespace(b64_json=base64.b64encode(b"provider-image").decode())])
 
     class Client:
         def __init__(self, **kwargs):
@@ -686,12 +664,21 @@ def test_openai_image_supports_openai_and_openrouter(monkeypatch):
         Settings(
             image_provider="openrouter",
             openrouter_api_key="secret",
+            openrouter_image_model="black-forest-labs/custom-flux",
+            openrouter_image_size="768",
+            openrouter_image_aspect_ratio="3:4",
         ),
     )
 
     assert openai_result == b"provider-image"
     assert openrouter_result == b"provider-image"
     assert created[-1] == "closed"
+    image_requests = [item for item in created if isinstance(item, dict) and item.get("prompt") == "prompt"]
+    assert image_requests[0]["size"] == "1024x1536"
+    assert "extra_body" not in image_requests[0]
+    assert image_requests[1]["model"] == "black-forest-labs/custom-flux"
+    assert image_requests[1]["size"] == "768"
+    assert image_requests[1]["extra_body"] == {"aspect_ratio": IMAGE_ASPECT_RATIO}
 
 
 @pytest.mark.parametrize(
@@ -777,3 +764,16 @@ def test_fingerprint_distinguishes_provider_model_and_prompts():
 
     assert first != second
     assert len(first) == 64
+
+
+def test_fingerprint_distinguishes_openrouter_image_size():
+    first = _fingerprint(
+        ("prompt",),
+        Settings(ai_provider="openrouter", openrouter_image_size="768"),
+    )
+    second = _fingerprint(
+        ("prompt",),
+        Settings(ai_provider="openrouter", openrouter_image_size="2K"),
+    )
+
+    assert first != second

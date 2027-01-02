@@ -1,4 +1,5 @@
 """Maintain AI-generated topic images alongside local user-supplied images."""
+
 from __future__ import annotations
 
 import base64
@@ -9,6 +10,7 @@ import json
 import logging
 import re
 import uuid
+from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -43,111 +45,220 @@ def _source_images(input_dir: Path) -> list[Path]:
     if not input_dir.is_dir():
         raise FileNotFoundError(f"Input directory not found: {input_dir}")
     return sorted(
-        path
-        for path in input_dir.iterdir()
-        if path.is_file() and path.suffix.lower() in SUPPORTED_EXTENSIONS
+        path for path in input_dir.iterdir() if path.is_file() and path.suffix.lower() in SUPPORTED_EXTENSIONS
     )
 
 
-def _google_image(prompt: str, settings: Settings) -> bytes:
-    from google import genai
-    from google.genai import types
+class ImageProvider(ABC):
+    """Provider-neutral interface for generated topic and scene images."""
 
-    if settings.gemini_api_key:
-        client = genai.Client(api_key=settings.gemini_api_key)
-    else:
-        project = _require_project(settings)
-        _ensure_adc(project)
-        client = genai.Client(
-            vertexai=True,
-            project=project,
-            location=settings.gemini_location,
-        )
-    try:
-        response = with_retry(
-            lambda: client.models.generate_content(
-                model=settings.gemini_image_model_id,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    response_modalities=["IMAGE"],
-                    image_config=types.ImageConfig(aspect_ratio=IMAGE_ASPECT_RATIO),
+    provider_name: str
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+
+    @property
+    @abstractmethod
+    def model(self) -> str:
+        """Configured model identifier."""
+
+    @property
+    @abstractmethod
+    def size(self) -> str:
+        """Provider-specific image size or resolution tier."""
+
+    @abstractmethod
+    def generate(self, prompt: str) -> bytes:
+        """Generate PNG-compatible image bytes."""
+
+    def cache_identity(self) -> dict[str, object]:
+        return {
+            "provider": self.provider_name,
+            "model": self.model,
+            "aspect_ratio": IMAGE_ASPECT_RATIO,
+            "size": self.size,
+        }
+
+
+class GoogleImageProvider(ImageProvider):
+    """Google Gemini image provider."""
+
+    provider_name = "google"
+
+    @property
+    def model(self) -> str:
+        return self.settings.gemini_image_model_id
+
+    @property
+    def size(self) -> str:
+        return IMAGE_ASPECT_RATIO
+
+    def generate(self, prompt: str) -> bytes:
+        from google import genai
+        from google.genai import types
+
+        if self.settings.gemini_api_key:
+            client = genai.Client(api_key=self.settings.gemini_api_key)
+        else:
+            project = _require_project(self.settings)
+            _ensure_adc(project)
+            client = genai.Client(
+                vertexai=True,
+                project=project,
+                location=self.settings.gemini_location,
+            )
+        try:
+            response = with_retry(
+                lambda: client.models.generate_content(
+                    model=self.model,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        response_modalities=["IMAGE"],
+                        image_config=types.ImageConfig(aspect_ratio=IMAGE_ASPECT_RATIO),
+                    ),
                 ),
-            ),
-            settings.max_retries,
-        )
-    finally:
-        client.close()
+                self.settings.max_retries,
+            )
+        finally:
+            client.close()
 
-    for candidate in response.candidates or ():
-        content = candidate.content
-        for part in (content.parts if content else ()) or ():
-            inline = part.inline_data
-            if inline and inline.data:
-                return inline.data
-    raise RuntimeError("Google image model returned no image data")
+        for candidate in response.candidates or ():
+            content = candidate.content
+            for part in (content.parts if content else ()) or ():
+                inline = part.inline_data
+                if inline and inline.data:
+                    return inline.data
+        raise RuntimeError("Google image model returned no image data")
+
+
+class OpenAIImageProvider(ImageProvider):
+    """Shared implementation for OpenAI-compatible image endpoints."""
+
+    provider_name = "openai"
+
+    @property
+    def model(self) -> str:
+        return self.settings.openai_image_model
+
+    @property
+    def size(self) -> str:
+        return OPENAI_IMAGE_SIZE
+
+    def create_client(self):
+        from openai import OpenAI
+
+        if not self.settings.openai_api_key:
+            raise RuntimeError("Set OPENAI_API_KEY in .env to generate an image")
+        options = {
+            "api_key": self.settings.openai_api_key,
+            "timeout": self.settings.http_timeout,
+            "max_retries": 0,
+        }
+        if self.settings.openai_base_url:
+            options["base_url"] = self.settings.openai_base_url
+        return OpenAI(**options)
+
+    def request_options(self, prompt: str) -> dict[str, object]:
+        return {
+            "model": self.model,
+            "prompt": prompt,
+            "n": 1,
+            "size": self.size,
+            "output_format": "png",
+            "response_format": "b64_json",
+        }
+
+    def generate(self, prompt: str) -> bytes:
+        client = self.create_client()
+        try:
+            response = with_retry(
+                lambda: client.images.generate(**self.request_options(prompt)),
+                self.settings.max_retries,
+            )
+        finally:
+            client.close()
+
+        if not response.data or not response.data[0].b64_json:
+            raise RuntimeError(f"{self.provider_name} image model returned no image data")
+        try:
+            return base64.b64decode(response.data[0].b64_json, validate=True)
+        except (binascii.Error, ValueError) as error:
+            raise RuntimeError(f"{self.provider_name} image model returned invalid base64 data") from error
+
+
+class OpenRouterImageProvider(OpenAIImageProvider):
+    """OpenRouter image models use OpenAI-compatible calls with provider-specific fields."""
+
+    provider_name = "openrouter"
+
+    @property
+    def model(self) -> str:
+        # OPENROUTER_IMAGE_MODEL is the complete model route, not a provider alias.
+        return self.settings.openrouter_image_model
+
+    @property
+    def size(self) -> str:
+        return self.settings.openrouter_image_size
+
+    def cache_identity(self) -> dict[str, object]:
+        identity = super().cache_identity()
+        identity["aspect_ratio"] = self.settings.openrouter_image_aspect_ratio
+        return identity
+
+    def create_client(self):
+        from openai import OpenAI
+
+        if not self.settings.openrouter_api_key:
+            raise RuntimeError("Set OPENROUTER_API_KEY in .env to generate an image")
+        return OpenAI(
+            api_key=self.settings.openrouter_api_key,
+            base_url=self.settings.openrouter_base_url,
+            timeout=self.settings.http_timeout,
+            max_retries=0,
+        )
+
+    def request_options(self, prompt: str) -> dict[str, object]:
+        options = super().request_options(prompt)
+        # FLUX-style OpenRouter models need a tier plus aspect ratio instead of pixel dimensions.
+        options["extra_body"] = {
+            "aspect_ratio": self.settings.openrouter_image_aspect_ratio,
+        }
+        return options
+
+
+class ImageProviderFactory:
+    """Build the configured image provider."""
+
+    @staticmethod
+    def create(settings: Settings) -> ImageProvider:
+        provider = settings.image_provider or settings.ai_provider
+        if provider == "google":
+            return GoogleImageProvider(settings)
+        if provider == "openai":
+            return OpenAIImageProvider(settings)
+        if provider == "openrouter":
+            return OpenRouterImageProvider(settings)
+        raise RuntimeError(
+            f"Image provider {provider!r} cannot generate images; set IMAGE_PROVIDER to google, openai, or openrouter"
+        )
+
+
+def _google_image(prompt: str, settings: Settings) -> bytes:
+    """Backward-compatible wrapper for the Google provider."""
+    return GoogleImageProvider(settings).generate(prompt)
 
 
 def _openai_image(prompt: str, settings: Settings) -> bytes:
-    from openai import OpenAI
-
+    """Backward-compatible wrapper for OpenAI-compatible providers."""
     provider = settings.image_provider or settings.ai_provider
     if provider == "openrouter":
-        if not settings.openrouter_api_key:
-            raise RuntimeError("Set OPENROUTER_API_KEY in .env to generate an image")
-        client = OpenAI(
-            api_key=settings.openrouter_api_key,
-            base_url=settings.openrouter_base_url,
-            timeout=settings.http_timeout,
-            max_retries=0,
-        )
-        model = settings.openrouter_image_model
-    else:
-        if not settings.openai_api_key:
-            raise RuntimeError("Set OPENAI_API_KEY in .env to generate an image")
-        options = {
-            "api_key": settings.openai_api_key,
-            "timeout": settings.http_timeout,
-            "max_retries": 0,
-        }
-        if settings.openai_base_url:
-            options["base_url"] = settings.openai_base_url
-        client = OpenAI(**options)
-        model = settings.openai_image_model
-
-    try:
-        response = with_retry(
-            lambda: client.images.generate(
-                model=model,
-                prompt=prompt,
-                n=1,
-                size=OPENAI_IMAGE_SIZE,
-                output_format="png",
-                response_format="b64_json",
-            ),
-            settings.max_retries,
-        )
-    finally:
-        client.close()
-
-    if not response.data or not response.data[0].b64_json:
-        raise RuntimeError(f"{provider} image model returned no image data")
-    try:
-        return base64.b64decode(response.data[0].b64_json, validate=True)
-    except (binascii.Error, ValueError) as error:
-        raise RuntimeError(f"{provider} image model returned invalid base64 data") from error
+        return OpenRouterImageProvider(settings).generate(prompt)
+    return OpenAIImageProvider(settings).generate(prompt)
 
 
 def generate_topic_image(prompt: str, settings: Settings) -> bytes:
     """Call the configured text-to-image provider and return encoded image bytes."""
-    provider = settings.image_provider or settings.ai_provider
-    if provider == "google":
-        return _google_image(prompt, settings)
-    if provider in {"openai", "openrouter"}:
-        return _openai_image(prompt, settings)
-    raise RuntimeError(
-        f"Image provider {provider!r} cannot generate images; "
-        "set IMAGE_PROVIDER to google, openai, or openrouter"
-    )
+    return ImageProviderFactory.create(settings).generate(prompt)
 
 
 def _fit_three_four(image: Image.Image) -> Image.Image:
@@ -177,17 +288,10 @@ def _save_image(data: bytes, target: Path) -> None:
 
 
 def _fingerprint(prompts: tuple[str, ...], settings: Settings) -> str:
-    provider = settings.image_provider or settings.ai_provider
-    model = {
-        "google": settings.gemini_image_model_id,
-        "openai": settings.openai_image_model,
-        "openrouter": settings.openrouter_image_model,
-    }.get(provider, "")
+    provider = ImageProviderFactory.create(settings)
     identity = {
-        "aspect_ratio": IMAGE_ASPECT_RATIO,
-        "model": model,
+        **provider.cache_identity(),
         "prompts": prompts,
-        "provider": provider,
     }
     encoded = json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()
     return hashlib.sha256(encoded).hexdigest()
@@ -212,10 +316,7 @@ def _managed_images_are_current(
     fingerprint: str,
 ) -> bool:
     recorded = _read_fingerprint(metadata)
-    return (
-        recorded == fingerprint
-        and set(images) == set(targets)
-    )
+    return recorded == fingerprint and set(images) == set(targets)
 
 
 def _generated_image_targets(directory: Path, total: int) -> tuple[Path, ...]:
@@ -223,10 +324,7 @@ def _generated_image_targets(directory: Path, total: int) -> tuple[Path, ...]:
         raise ValueError("total_generated_images must be an integer of at least 1")
     if total == 1:
         return (directory / GENERATED_IMAGE_NAME,)
-    return tuple(
-        directory / f"generated-topic-{index}.png"
-        for index in range(1, total + 1)
-    )
+    return tuple(directory / f"generated-topic-{index}.png" for index in range(1, total + 1))
 
 
 def _topic_image_prompts(
@@ -265,11 +363,7 @@ def _remove_stale_generated_images(existing: list[Path], targets: tuple[Path, ..
 
 
 def _managed_source_images(images: list[Path]) -> list[Path]:
-    return [
-        path
-        for path in images
-        if _MANAGED_IMAGE_NAME.fullmatch(path.name)
-    ]
+    return [path for path in images if _MANAGED_IMAGE_NAME.fullmatch(path.name)]
 
 
 def _read_fingerprint(metadata: Path) -> str | None:
@@ -356,17 +450,9 @@ class TopicImageReconciler(ManagedImageReconciler):
             total_generated_images,
         )
         if len(existing) > settings.max_images:
-            raise ValueError(
-                f"Input image count {len(existing)} exceeds MAX_IMAGES={settings.max_images}"
-            )
-        if (
-            len(existing) - len(managed) + total_generated_images
-            > settings.max_images
-        ):
-            raise ValueError(
-                "Requested generated image count would exceed "
-                f"MAX_IMAGES={settings.max_images}"
-            )
+            raise ValueError(f"Input image count {len(existing)} exceeds MAX_IMAGES={settings.max_images}")
+        if len(existing) - len(managed) + total_generated_images > settings.max_images:
+            raise ValueError(f"Requested generated image count would exceed MAX_IMAGES={settings.max_images}")
         return cls(
             directory=directory,
             settings=settings,
@@ -417,22 +503,14 @@ class SceneImageReconciler(ManagedImageReconciler):
     ) -> SceneImageReconciler:
         directory = Path(input_dir).expanduser().resolve()
         existing = tuple(_source_images(directory))
-        managed = tuple(
-            path for path in existing if _SCENE_IMAGE_NAME.fullmatch(path.name)
-        )
-        image_names = tuple(
-            (scene_number, f"generated-scene-{scene_number}.png")
-            for scene_number in sorted(prompts)
-        )
+        managed = tuple(path for path in existing if _SCENE_IMAGE_NAME.fullmatch(path.name))
+        image_names = tuple((scene_number, f"generated-scene-{scene_number}.png") for scene_number in sorted(prompts))
         targets = tuple(directory / name for _, name in image_names)
         ordered_prompts = tuple(prompts[number] for number in sorted(prompts))
         if any(not prompt.strip() for prompt in ordered_prompts):
             raise ValueError("Visual direction prompts must not be empty")
         if len(existing) - len(managed) + len(targets) > settings.max_images:
-            raise ValueError(
-                "Authored scene image count would exceed "
-                f"MAX_IMAGES={settings.max_images}"
-            )
+            raise ValueError(f"Authored scene image count would exceed MAX_IMAGES={settings.max_images}")
         fingerprint = _fingerprint(ordered_prompts, settings)
         return cls(
             settings=settings,

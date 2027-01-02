@@ -280,11 +280,18 @@ OPENAI_IMAGE_MODEL=gpt-image-2.6-flare
 # openrouter
 IMAGE_PROVIDER=openrouter
 OPENROUTER_IMAGE_MODEL=meta/muse-image-2
+OPENROUTER_IMAGE_SIZE=768
+OPENROUTER_IMAGE_ASPECT_RATIO=3:4
 ```
 
+`OPENROUTER_IMAGE_MODEL` accepts any model route exposed by the configured OpenRouter account.
+The resolution tier and aspect ratio are independent settings, allowing FLUX-style and other
+OpenRouter models to be configured without changing library code.
+
 Google output is requested directly at 3:4. OpenAI-compatible outputs use a portrait generation
-size and are center-cropped locally to 3:4. Python/API requests remain image-free unless the caller
-supplies image bytes; automatic directory generation is a local CLI behavior.
+size and are center-cropped locally to 3:4. OpenRouter outputs use `OPENROUTER_IMAGE_SIZE` and
+`OPENROUTER_IMAGE_ASPECT_RATIO`, then are center-cropped locally to 3:4. Python/API requests remain
+image-free unless the caller supplies image bytes; automatic directory generation is a local CLI behavior.
 
 ### 🖼️ Content-aware visual rendering
 
