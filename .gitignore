@@ -24,6 +24,7 @@ photos
 
 
 # Sample input and output files for testing
+data/
 sample/input
 sample/output
 sample/input7

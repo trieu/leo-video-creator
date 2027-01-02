@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import copy
 import io
 import re
 import wave
@@ -50,12 +51,30 @@ def check(response: httpx.Response) -> httpx.Response:
     except ValueError:
         error = None
     if response.status_code >= 400 or error:
-        error = error if isinstance(error, dict) else {}
-        code = response.status_code if response.status_code >= 400 else error.get("code")
-        message = error.get("message") or response.text[:500]
+        error_details = error if isinstance(error, dict) else {}
+        raw_code = response.status_code if response.status_code >= 400 else error_details.get("code")
+        code = int(raw_code) if isinstance(raw_code, int | str) and str(raw_code).isdigit() else None
+        raw_message = (
+            error_details.get("message")
+            or (error if not isinstance(error, dict) else "")
+            or response.text[:500]
+        )
+        message = str(raw_message)
         retryable = code == 402 and "in-flight" in message.casefold()
         raise OpenRouterError(code, message, retryable)
     return response
+
+
+def remove_unsupported_schema_formats(value: object) -> None:
+    """Remove Pydantic JSON Schema formats rejected by OpenRouter providers."""
+    if isinstance(value, dict):
+        if value.get("format") == "path":
+            value.pop("format", None)
+        for child in value.values():
+            remove_unsupported_schema_formats(child)
+    elif isinstance(value, list):
+        for child in value:
+            remove_unsupported_schema_formats(child)
 
 
 class OpenRouterLLM(LLMProvider):
@@ -78,12 +97,14 @@ class OpenRouterLLM(LLMProvider):
             data = base64.b64encode(raw).decode()
             content.append({"type": "image_url", "image_url": {
                 "url": f"data:{mime};base64,{data}", "detail": _DETAIL[request.media]}})
+        schema = copy.deepcopy(request.schema.model_json_schema())
+        remove_unsupported_schema_formats(schema)
         body = {
             "model": self.model,
             "messages": [{"role": "user", "content": content}],
             "response_format": {"type": "json_schema", "json_schema": {
                 "name": request.schema.__name__, "strict": True,
-                "schema": request.schema.model_json_schema()}},
+                "schema": schema}},
             # Only route to hosts that honour the schema.
             "provider": {"require_parameters": True},
         }
@@ -108,10 +129,13 @@ class OpenRouterLLM(LLMProvider):
         usage = data.get("usage") or {}
         if not isinstance(usage, dict):
             usage = {}
+        completion_details = usage.get("completion_tokens_details") or {}
+        if not isinstance(completion_details, dict):
+            completion_details = {}
         return LLMResponse(
             choice["message"].get("content") or "",
             prompt_tokens=usage.get("prompt_tokens"), output_tokens=usage.get("completion_tokens"),
-            thought_tokens=(usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
+            thought_tokens=completion_details.get("reasoning_tokens"),
             total_tokens=usage.get("total_tokens"), cost=usage.get("cost"))
 
 

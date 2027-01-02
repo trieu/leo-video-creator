@@ -6,10 +6,11 @@ import pytest
 from conftest import responses
 from PIL import Image
 
-from leo_video_pipeline.ai.base import is_transient, speech_direction, with_retry
+from leo_video_pipeline.ai.base import LLMRequest, is_transient, speech_direction, with_retry
 from leo_video_pipeline.ai.openrouter import OpenRouterError, OpenRouterLLM, OpenRouterTTS
 from leo_video_pipeline.audio import Pcm
 from leo_video_pipeline.models import VisionResult
+from leo_video_pipeline.schema.metadata_schema import GeneratedMetadata
 
 
 def client(handler):
@@ -35,6 +36,25 @@ def test_llm_sends_schema_image_and_reasoning(tmp_path):
     url = body["messages"][0]["content"][1]["image_url"]["url"]
     assert base64.b64decode(url.split(",")[1]) == (tmp_path / "a.jpg").read_bytes()
     assert result.image_facts[0].i == 0 and usage["cost"] == 0.001
+
+
+def test_openrouter_payload_removes_path_format():
+    llm = OpenRouterLLM(client(lambda _: httpx.Response(200)), "m")
+    body = llm.payload(LLMRequest("p", GeneratedMetadata))
+    schema = body["response_format"]["json_schema"]["schema"]
+
+    def formats(node):
+        if isinstance(node, dict):
+            if "format" in node:
+                yield node["format"]
+            for value in node.values():
+                yield from formats(value)
+        elif isinstance(node, list):
+            for value in node:
+                yield from formats(value)
+
+    assert "path" not in set(formats(schema))
+    assert GeneratedMetadata.model_json_schema()["properties"]["output"]["format"] == "path"
 
 
 def _objects(node):
@@ -94,6 +114,17 @@ def test_errors_are_classified(status, body, transient):
     assert is_transient(caught.value) is transient
 
 
+def test_string_upstream_error_is_preserved():
+    llm = OpenRouterLLM(
+        client(lambda _: httpx.Response(502, json={"error": "upstream unavailable"})),
+        "m",
+        max_retries=1,
+    )
+
+    with pytest.raises(OpenRouterError, match="upstream unavailable"):
+        llm.generate("p", VisionResult)
+
+
 def test_in_flight_credit_error_is_retried_until_request_succeeds():
     error = OpenRouterError(
         402,
@@ -142,6 +173,23 @@ def test_llm_rejects_non_json_success_response():
 
     with pytest.raises(OpenRouterError, match="not valid JSON"):
         llm.generate("p", VisionResult)
+
+
+def test_llm_ignores_malformed_optional_token_details():
+    body = {
+        "choices": [{"message": {"content": responses()[VisionResult].model_dump_json()}}],
+        "usage": {
+            "prompt_tokens": 1,
+            "completion_tokens": 2,
+            "completion_tokens_details": "invalid",
+        },
+    }
+    llm = OpenRouterLLM(client(lambda _: httpx.Response(200, json=body)), "m")
+
+    result, usage = llm.generate("p", VisionResult)
+
+    assert result == responses()[VisionResult]
+    assert usage["thought_tokens"] is None
 
 
 @pytest.mark.parametrize(
